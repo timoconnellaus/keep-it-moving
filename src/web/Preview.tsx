@@ -457,7 +457,7 @@ export function Preview({
 export function PinMark({ pin }: { pin: PinView }) {
   return (
     <div className="pin-at" style={{ left: pin.x, top: pin.y }}>
-      <span className="pin">{pin.n}</span>
+      <span className={`pin pin-${pin.state ?? "open"}`}>{pin.n}</span>
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -25,6 +26,7 @@ import {
   findBrowser,
   NoBrowser,
   renderDesignSvg,
+  renderLiveShot,
   renderScreenshot,
   viewerFiles,
 } from "./render.js";
@@ -65,6 +67,7 @@ import {
   type HookPayload,
   type InboxNews,
   type StopWaitOutcome,
+  type Batch,
   type TakeOutcome,
 } from "./hook.js";
 import {
@@ -99,6 +102,23 @@ import type { DesignType } from "./shared/designs.js";
 import type { ArtifactView } from "./shared/schema.js";
 import { frameSize } from "./shared/workspace.js";
 import { DESIGN_VIEWER_PATH } from "./server/designPage.js";
+import { COMMENTS_SOURCE } from "./server/artifactView.js";
+import {
+  locateSource,
+  mapSource,
+  REVIEW_PATH,
+  serverUrlIn,
+  startReviewProxy,
+  type ShotRequest,
+} from "./review.js";
+import { PIN_COLOURS } from "./reviewPage.js";
+import { createReviewHandler } from "./reviewServer.js";
+import {
+  isReviewId,
+  newReviewId,
+  ReviewStore,
+  type AgentPin,
+} from "./reviewStore.js";
 import {
   applyWrites,
   defaultPath,
@@ -130,6 +150,9 @@ const defaultBase = (
 async function main(args: string[]): Promise<void> {
   // Hooks run between an agent's steps: no housekeeping, and never an error.
   if (args[0] === "hook") return hookCommand(args[1]);
+  // A review is served by a detached kim, for as long as it runs.
+  if (args[0] === "review" && args[1] === "__daemon")
+    return reviewDaemon(args.slice(2));
   housekeeping(args[0]);
   if (!args.length || args.includes("--help") || args[0] === "help")
     return printHelp();
@@ -151,6 +174,8 @@ async function main(args: string[]): Promise<void> {
   if (group === "cloud") return cloudCommand(action, rest);
   if (group === "skill") return skillCommand(action, rest);
   if (group === "inbox") return inboxCommand(action, rest);
+  if (group === "review") return reviewCommand(action, rest);
+  if (group === "pin") return pinCommand(action, rest);
   if (group === "draft")
     return draftCommand(
       [action, ...rest].filter((value): value is string => Boolean(value)),
@@ -226,8 +251,9 @@ async function sessionCommand(action: string | undefined, args: string[]) {
     const result = (await api(`/api/sessions/${id}/${action}`, {
       method: "POST",
     })) as Record<string, unknown>;
-    if (action === "stop") forgetBinding(id);
-    else bindToAgentSession(id);
+    if (action === "stop") {
+      forgetBinding(id);
+    } else bindToAgentSession(id);
     if (!write) return output(result);
     const wrote: Record<string, unknown> = { ...write };
     delete wrote.conflicts;
@@ -978,6 +1004,820 @@ async function inboxCommand(action: string | undefined, args: string[]) {
 }
 
 /**
+ * Reviewing a running app: `kim review start` runs a detached kim that
+ * starts the dev server (with --run), a proxy in front of it, and the
+ * review's page on that proxy. All of it stays on this machine. The state
+ * file says where it is and holds the agent's token; the data file holds
+ * the pins, and outlives the review.
+ */
+interface ReviewState {
+  reviewId: string;
+  title: string;
+  /** Stopped: not served now, and `kim review resume` carries it on. */
+  status: "starting" | "ready" | "failed" | "stopped";
+  /** The detached kim serving the review. */
+  pid: number;
+  /** A dev server kim started with --run, which it stops too. */
+  serverPid: number | null;
+  command: string | null;
+  /** The dev server's URL: as given, or as the server printed it. */
+  target: string | null;
+  /** The URL `--url` gave, which a resumed review goes back to. */
+  given: string | null;
+  /** The review's page. */
+  url: string | null;
+  /** The app through the proxy, with the picker. */
+  app: string | null;
+  port: number | null;
+  /** What the agent's requests to the review carry. */
+  token: string;
+  /** Routes the agent asked the user to look at; the first is where the page starts. */
+  routes: string[];
+  /** Carried on from an earlier run, on the port it had if it's free. */
+  resumed?: boolean;
+  interview: { title: string; url: string } | null;
+  agent: string | null;
+  cwd: string;
+  timeoutMs: number;
+  log: string;
+  startedAt: string;
+  error?: string;
+  /** How a dev server kim started ended, if it has. */
+  serverExited?: string;
+}
+
+const reviewFile = (id: string) => configFile(join("reviews", `${id}.json`));
+const reviewData = (id: string) =>
+  configFile(join("reviews", `${id}.data.json`));
+const reviewLog = (id: string) => configFile(join("reviews", `${id}.log`));
+
+/** A review's id from the arguments: it names files, so it must look like one. */
+function reviewRef(args: string[]): string {
+  const id = positional(args, 0);
+  if (!isReviewId(id))
+    throw new Error(
+      `${id} isn't a review's id (rv_…). \`kim review status\` lists the ones running.`,
+    );
+  return id;
+}
+
+function readReview(id: string): ReviewState | null {
+  try {
+    return JSON.parse(readFileSync(reviewFile(id), "utf8")) as ReviewState;
+  } catch {
+    return null;
+  }
+}
+
+function writeReview(state: ReviewState) {
+  const file = reviewFile(state.reviewId);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temp, file);
+}
+
+function alive(pid: number | null | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Stops a process and, where it leads one, its group (a shell's children). */
+function killTree(pid: number, signal: NodeJS.Signals) {
+  try {
+    if (process.platform !== "win32") process.kill(-pid, signal);
+    else process.kill(pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Where a review keeps the screenshots taken when pins are placed. */
+const shotsFolder = () => dirname(configFile(join("reviews", "shots", "x")));
+
+/** The review, if it is being served now. */
+function servedReview(id: string): ReviewState | null {
+  const state = readReview(id);
+  return state?.status === "ready" && state.port && alive(state.pid)
+    ? state
+    : null;
+}
+
+function runningReview(id: string): ReviewState {
+  const state = servedReview(id);
+  if (!state)
+    throw new Error(
+      `Review ${id} isn't running. Start one with \`kim review start --run "<dev command>"\`.`,
+    );
+  return state;
+}
+
+/** A request to a running review, as its agent. */
+async function reviewFetch(
+  state: ReviewState,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return fetch(`http://127.0.0.1:${state.port}/__kim/api/agent/${path}`, {
+    ...init,
+    headers: {
+      authorization: `Bearer ${state.token}`,
+      ...(init.body ? { "content-type": "application/json" } : {}),
+    },
+  });
+}
+
+async function reviewApi(
+  state: ReviewState,
+  path: string,
+  body?: unknown,
+): Promise<unknown> {
+  const response = await reviewFetch(
+    state,
+    path,
+    body === undefined ? {} : { method: "POST", body: JSON.stringify(body) },
+  );
+  const value = (await response.json().catch(() => ({}))) as {
+    error?: string;
+  };
+  if (!response.ok)
+    throw new Error(value.error ?? `The review answered ${response.status}.`);
+  return value;
+}
+
+/**
+ * `pin seen|fixed <session> <pin>…`: where comments pinned to an
+ * interview's mockups are in the loop. `<pin>` is its number or its
+ * message's id. (A review's pins are `kim review seen|fixed`.)
+ */
+async function pinCommand(action: string | undefined, args: string[]) {
+  const id = positional(args, 0);
+  if (action === "list") {
+    const session = (await api(`/api/sessions/${id}`)) as {
+      chat: Array<{
+        id: string;
+        text: string;
+        pin: Record<string, unknown> | null;
+      }>;
+    };
+    return output({
+      pins: session.chat
+        .filter((message) => message.pin)
+        .map((message) => ({
+          ...message.pin,
+          messageId: message.id,
+          comment: message.text,
+        })),
+    });
+  }
+  if (action !== "seen" && action !== "fixed")
+    throw new Error(
+      `Unknown pin action: ${action ?? ""} (seen, fixed or list)`,
+    );
+  const pins = positionals(args).slice(1);
+  if (!pins.length) throw new Error("Name a pin: its number or message id.");
+  const changed: unknown[] = [];
+  for (const pin of pins)
+    changed.push(
+      await api(`/api/sessions/${id}/pins/${encodeURIComponent(pin)}/state`, {
+        method: "POST",
+        body: JSON.stringify({ state: action }),
+      }),
+    );
+  return output({ pins: changed });
+}
+
+async function reviewCommand(action: string | undefined, args: string[]) {
+  if (action === "start") return reviewStart(args);
+  if (action === "resume") return reviewResume(args);
+  if (action === "status") {
+    const folder = dirname(reviewFile("x"));
+    const ids = positionals(args)[0]
+      ? [reviewRef(args)]
+      : existsSync(folder)
+        ? readdirSync(folder)
+            .filter((name) => /^rv_[a-z0-9]{12}\.json$/.test(name))
+            .map((name) => name.slice(0, -".json".length))
+        : [];
+    return output({
+      reviews: ids
+        .map(readReview)
+        .filter((state): state is ReviewState => state !== null)
+        // Stopped ones too when asked for, or named.
+        .filter(
+          (state) =>
+            alive(state.pid) ||
+            args.includes("--all") ||
+            Boolean(positionals(args)[0]),
+        )
+        .map((state) => ({
+          ...state,
+          // The agent's, not for printing.
+          token: undefined,
+          running: alive(state.pid),
+        })),
+    });
+  }
+  const id = reviewRef(args);
+  if (action === "stop") {
+    const pins = await reviewPins(id).catch(() => null);
+    const stopped = await stopReview(id);
+    forgetBinding(id);
+    return output({
+      reviewId: id,
+      ...(stopped ?? {
+        stopped: false,
+        reason: "This review isn't running.",
+      }),
+      ...(pins
+        ? {
+            pins: pins.pins.length,
+            notClosed: pins.pins
+              .filter((pin) => pin.state !== "closed")
+              .map((pin) => pin.n),
+          }
+        : {}),
+    });
+  }
+  if (action === "pins") return output(await reviewPins(id));
+  if (action === "wait") return reviewWait(id, args);
+  if (action === "seen" || action === "fixed") {
+    const state = runningReview(id);
+    const pins = positionals(args).slice(1);
+    if (!pins.length) throw new Error("Name a pin by its number.");
+    const reply = flag(args, "--reply");
+    const changed: unknown[] = [];
+    for (const pin of pins) {
+      const n = Number(pin.replace(/^#/, ""));
+      if (!Number.isInteger(n) || n < 1)
+        throw new Error(`A pin is named by its number: ${pin}`);
+      if (reply) await reviewApi(state, "messages", { text: reply, pin: n });
+      changed.push(
+        await reviewApi(state, `pins/${n}/state`, { state: action }),
+      );
+    }
+    return output({ reviewId: id, pins: changed });
+  }
+  if (action === "reply") {
+    const state = runningReview(id);
+    const text = positionals(args).slice(1).join(" ");
+    if (!text) throw new Error("Say something: kim review reply <id> <text>");
+    const pin = flag(args, "--pin");
+    return output(
+      await reviewApi(state, "messages", {
+        text,
+        ...(pin ? { pin: Number(pin.replace(/^#/, "")) } : {}),
+      }),
+    );
+  }
+  throw new Error(
+    `Unknown review action: ${action ?? ""} (start, resume, wait, pins, seen, fixed, reply, stop or status)`,
+  );
+}
+
+/** Every pin of a review: from the review while it runs, else from what it left. */
+async function reviewPins(id: string): Promise<{
+  reviewId: string;
+  status: string;
+  running: boolean;
+  pins: AgentPin[];
+}> {
+  const state = servedReview(id);
+  if (state) {
+    const live = (await reviewApi(state, "pins")) as {
+      status: string;
+      pins: AgentPin[];
+    };
+    return {
+      reviewId: id,
+      status: live.status,
+      running: true,
+      pins: live.pins,
+    };
+  }
+  if (!existsSync(reviewData(id)))
+    throw new Error(`No review ${id} on this machine.`);
+  const store = new ReviewStore(reviewData(id), { id, title: "" });
+  return {
+    reviewId: id,
+    status: store.status,
+    running: false,
+    pins: store.agentPins(),
+  };
+}
+
+/**
+ * `review wait <id> [--timeout S]`: prints what the user did since the
+ * agent last looked, once there is something, as the hooks would hand it
+ * over. An empty batch says the time ran out.
+ */
+async function reviewWait(id: string, args: string[]) {
+  const seconds = Number(flag(args, "--timeout") ?? 600);
+  if (!Number.isFinite(seconds) || seconds < 0)
+    throw new Error("--timeout is in seconds.");
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const state = runningReview(id);
+    const left = Math.max(0, deadline - Date.now());
+    const batch = (await reviewApi(
+      state,
+      `wait?timeout=${Math.min(50_000, left)}`,
+    )) as Batch;
+    if (batch.events?.length || left <= 50_000) return output(batch);
+  }
+}
+
+/** What to call the agent running this command, when its environment says. */
+const reviewAgentName = () =>
+  process.env.CLAUDE_CODE_SESSION_ID
+    ? "Claude"
+    : process.env.CODEX_THREAD_ID
+      ? "Codex"
+      : null;
+
+/**
+ * `review start --url <url> | --run "<command>"`: starts the detached kim
+ * that serves the review, and prints the review's page once it answers, or
+ * why it couldn't.
+ */
+async function reviewStart(args: string[]) {
+  const target = flag(args, "--url");
+  const command = flag(args, "--run");
+  if (!target && !command)
+    throw new Error('Pass --url <dev server URL>, or --run "<command>".');
+  if (target && !/^https?:\/\//i.test(target))
+    throw new Error(`--url needs an http or https URL: ${target}`);
+  const timeout = Number(flag(args, "--timeout") ?? 120);
+  if (!Number.isFinite(timeout) || timeout <= 0)
+    throw new Error("--timeout is in seconds and must be positive.");
+  const port = flag(args, "--port");
+  if (port !== undefined && !/^\d{2,5}$/.test(port))
+    throw new Error(`--port needs a port number: ${port}`);
+  const routes = flags(args, "--route");
+  for (const route of routes)
+    if (!route.startsWith("/"))
+      throw new Error(
+        `A route is a path on the app, starting with /: ${route}`,
+      );
+  const cwd = resolve(flag(args, "--cwd") ?? process.cwd());
+  const from = flag(args, "--interview");
+  let interview: ReviewState["interview"] = null;
+  if (from) {
+    const session = (await api(`/api/sessions/${from}`)) as {
+      title?: string;
+      url?: string;
+    };
+    if (session.url)
+      interview = { title: session.title ?? "the interview", url: session.url };
+  }
+
+  const id = newReviewId();
+  return launchReview({
+    reviewId: id,
+    title: flag(args, "--title") ?? interview?.title ?? basename(cwd),
+    status: "starting",
+    pid: 0,
+    serverPid: null,
+    command: command ?? null,
+    target: target ?? null,
+    given: target ?? null,
+    url: null,
+    app: null,
+    port: port ? Number(port) : null,
+    token: randomBytes(24).toString("hex"),
+    routes,
+    interview,
+    agent: reviewAgentName(),
+    cwd,
+    timeoutMs: timeout * 1000,
+    log: reviewLog(id),
+    startedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * `review resume <review> [--run "<command>" | --url <url>]`: serves a
+ * stopped review again, with its pins as they were, the way it was started
+ * unless told otherwise, and on the port it had when that's free, so the
+ * page the user has open carries on. A finished review is open again.
+ */
+async function reviewResume(args: string[]) {
+  const id = reviewRef(args);
+  const running = servedReview(id);
+  if (running)
+    return output({
+      reviewId: id,
+      url: running.url,
+      app: running.app,
+      resumed: false,
+      reason: "This review is already running.",
+    });
+  if (!existsSync(reviewData(id)))
+    throw new Error(`No review ${id} on this machine.`);
+  const before = readReview(id);
+  const command = flag(args, "--run") ?? null;
+  const url = flag(args, "--url") ?? null;
+  if (url && !/^https?:\/\//i.test(url))
+    throw new Error(`--url needs an http or https URL: ${url}`);
+  if (!before && !command && !url)
+    throw new Error(
+      'kim no longer knows how this review was started. Pass --run "<command>" or --url <dev server URL>.',
+    );
+  const timeout = flag(args, "--timeout");
+  if (timeout !== undefined && !(Number(timeout) > 0))
+    throw new Error("--timeout is in seconds and must be positive.");
+  const cwd = resolve(flag(args, "--cwd") ?? before?.cwd ?? process.cwd());
+  // Either flag replaces how it was started; neither keeps it.
+  const given = command || url ? url : (before?.given ?? null);
+  return launchReview({
+    reviewId: id,
+    title: before?.title ?? basename(cwd),
+    status: "starting",
+    pid: 0,
+    serverPid: null,
+    command: command || url ? command : (before?.command ?? null),
+    target: given,
+    given,
+    url: null,
+    app: null,
+    port: before?.port ?? null,
+    resumed: true,
+    token: randomBytes(24).toString("hex"),
+    routes: before?.routes ?? [],
+    interview: before?.interview ?? null,
+    agent: reviewAgentName() ?? before?.agent ?? null,
+    cwd,
+    timeoutMs: timeout
+      ? Number(timeout) * 1000
+      : (before?.timeoutMs ?? 120_000),
+    log: reviewLog(id),
+    startedAt: new Date().toISOString(),
+  });
+}
+
+/** Starts the detached kim that serves a review, and prints where once it answers. */
+async function launchReview(initial: ReviewState) {
+  const id = initial.reviewId;
+  const { log, cwd } = initial;
+  writeReview(initial);
+  const fd = openSync(log, initial.resumed ? "a" : "w", 0o600);
+  let pid: number | undefined;
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        ...process.execArgv,
+        fileURLToPath(import.meta.url),
+        "review",
+        "__daemon",
+        id,
+      ],
+      { cwd, detached: true, stdio: ["ignore", fd, fd], windowsHide: true },
+    );
+    pid = child.pid;
+    child.unref();
+  } finally {
+    closeSync(fd);
+  }
+
+  const deadline = Date.now() + initial.timeoutMs + 10_000;
+  while (Date.now() < deadline) {
+    await pause(200);
+    const state = readReview(id);
+    if (state?.status === "ready") {
+      bindToAgentSession(id);
+      return output({
+        reviewId: id,
+        url: state.url,
+        app: state.app,
+        target: state.target,
+        command: state.command,
+        serverPid: state.serverPid,
+        ...(initial.resumed ? { resumed: true } : {}),
+        log,
+      });
+    }
+    if (state?.status === "failed") {
+      // A resumed review that couldn't start is still there to resume.
+      if (initial.resumed) writeReview(stoppedReview(state));
+      else rmSync(reviewFile(id), { force: true });
+      throw new Error(
+        `${state.error ?? "The review couldn't start."} ${logTail(log)}`,
+      );
+    }
+    if (!alive(state?.pid || pid)) break;
+  }
+  await stopReview(id);
+  throw new Error(`The review didn't start. ${logTail(log)}`);
+}
+
+function logTail(log: string): string {
+  try {
+    const lines = readFileSync(log, "utf8").trimEnd().split("\n").slice(-15);
+    return lines.length && lines[0]
+      ? `Last lines of ${log}:\n${lines.join("\n")}`
+      : `Log: ${log}`;
+  } catch {
+    return `Log: ${log}`;
+  }
+}
+
+/**
+ * Stops serving a review, and a dev server it started, if it is running. A
+ * server it only attached to keeps running, and the review's pins stay in
+ * its data file.
+ */
+/** A review's state once nothing serves it: what `review resume` starts from. */
+const stoppedReview = (state: ReviewState): ReviewState => ({
+  ...state,
+  status: "stopped",
+  pid: 0,
+  serverPid: null,
+  url: null,
+  app: null,
+  target: state.given,
+});
+
+async function stopReview(id: string): Promise<{
+  stopped: true;
+  serverStopped: boolean;
+  /** Where the review's pins are kept. */
+  data: string;
+} | null> {
+  const state = readReview(id);
+  if (!state || state.status === "stopped") return null;
+  if (alive(state.pid)) {
+    process.kill(state.pid, "SIGTERM");
+    for (let i = 0; i < 50 && alive(state.pid); i++) await pause(100);
+    if (alive(state.pid)) process.kill(state.pid, "SIGKILL");
+  }
+  // The detached kim stops its server, unless it died first.
+  if (alive(state.serverPid)) killTree(state.serverPid!, "SIGTERM");
+  writeReview(stoppedReview(state));
+  return {
+    stopped: true,
+    serverStopped: Boolean(state.serverPid),
+    data: reviewData(id),
+  };
+}
+
+/** After the user finishes a review, how long its page stays up for the agent to stop it. */
+const REVIEW_LINGER_MS = 30 * 60_000;
+
+/** The detached kim: starts the dev server if asked, then the proxy with the review on it. */
+async function reviewDaemon(args: string[]) {
+  const id = reviewRef(args);
+  const state = readReview(id);
+  if (!state) throw new Error(`No review ${id} to serve.`);
+  const { command } = state;
+  const deadline = Date.now() + state.timeoutMs;
+  state.pid = process.pid;
+  writeReview(state);
+  const say = (text: string) =>
+    process.stdout.write(`[kim ${new Date().toISOString()}] ${text}\n`);
+  const store = new ReviewStore(reviewData(id), { id, title: state.title });
+
+  // The user reviews again what they had finished.
+  store.reopen();
+  let files: string[] | null = null;
+  /** The repo's files, from the folder the review started in, to place a source by. */
+  const trackedFiles = () => {
+    if (!files)
+      try {
+        files = execFileSync("git", ["ls-files"], {
+          cwd: state.cwd,
+          encoding: "utf8",
+          maxBuffer: 64 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "ignore"],
+        })
+          .split("\n")
+          .filter(Boolean);
+      } catch {
+        files = [];
+      }
+    return files;
+  };
+
+  let server: ReturnType<typeof spawn> | null = null;
+  let proxy: Awaited<ReturnType<typeof startReviewProxy>> | null = null;
+  let ending = false;
+  // One screenshot at a time, each in its own headless browser; a burst
+  // beyond a few is dropped rather than queued for minutes.
+  let shooting = Promise.resolve();
+  let queued = 0;
+  const takeShot = (request: ShotRequest, cookie: string | null) => {
+    if (!proxy || queued >= 3) return;
+    const folder = shotsFolder();
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const file = join(folder, `${request.id}.png`);
+    queued++;
+    shooting = shooting.then(async () => {
+      // React 19 says where an element is written in the compiled module:
+      // the dev server's source map says where in the source.
+      if (request.source && state.target) {
+        const target = state.target;
+        const mapped = await mapSource(
+          request.source,
+          (path) =>
+            fetch(new URL(path, target), { signal: AbortSignal.timeout(5_000) })
+              .then((response) => (response.ok ? response.text() : null))
+              .catch(() => null),
+          state.cwd,
+        ).catch(() => null);
+        if (mapped)
+          store.resolveShot(request.id, {
+            source: locateSource(
+              mapped,
+              (path) => existsSync(join(state.cwd, path)),
+              trackedFiles,
+            ),
+            compiledSource: request.source,
+          });
+      }
+      try {
+        const png = await renderLiveShot({
+          url: proxy!.origin + request.route,
+          cookie,
+          width: request.width,
+          height: request.height,
+          scrollX: request.scrollX,
+          scrollY: request.scrollY,
+          x: request.x,
+          y: request.y,
+        });
+        writeFileSync(file, png, { mode: 0o600 });
+        store.resolveShot(request.id, { screenshot: file });
+        say(`Screenshot ${request.id} of ${request.route}`);
+      } catch (error) {
+        store.resolveShot(request.id, {
+          screenshotError: (error as Error).message,
+        });
+        say(`Screenshot ${request.id} failed: ${(error as Error).message}`);
+      } finally {
+        queued--;
+      }
+    });
+  };
+  const stopServer = async () => {
+    if (!server?.pid || server.exitCode !== null || server.signalCode) return;
+    killTree(server.pid, "SIGTERM");
+    for (let i = 0; i < 30 && alive(server.pid); i++) await pause(100);
+    if (alive(server.pid)) killTree(server.pid, "SIGKILL");
+  };
+  const end = async (reason: string) => {
+    if (ending) return;
+    ending = true;
+    say(`Stopping: ${reason}`);
+    await proxy?.close().catch(() => undefined);
+    await stopServer();
+    if (readReview(id)?.pid === process.pid) writeReview(stoppedReview(state));
+    process.exit(0);
+  };
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
+    process.on(signal, () => void end(signal));
+
+  try {
+    let url = state.target;
+    if (command) {
+      say(`Starting the dev server: ${command}`);
+      const child = spawn(command, {
+        shell: true,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        // Plain output, and no browser tab of its own.
+        env: {
+          ...process.env,
+          FORCE_COLOR: "0",
+          NO_COLOR: "1",
+          BROWSER: "none",
+        },
+      });
+      server = child;
+      state.serverPid = child.pid ?? null;
+      writeReview(state);
+      let seen = "";
+      const printed = new Promise<string>((resolveUrl, reject) => {
+        const read = (chunk: Buffer) => {
+          process.stdout.write(chunk);
+          seen = (seen + chunk.toString("utf8")).slice(-16_384);
+          const found = serverUrlIn(seen);
+          if (found) resolveUrl(found);
+        };
+        child.stdout!.on("data", read);
+        child.stderr!.on("data", read);
+        child.once("exit", (code, signal) =>
+          reject(
+            new Error(
+              `The dev server exited (${signal ?? `code ${code}`}) before it was ready.`,
+            ),
+          ),
+        );
+      });
+      printed.catch(() => undefined);
+      child.on("exit", (code, signal) => {
+        if (ending) return;
+        state.serverExited = signal ?? `code ${code}`;
+        writeReview(state);
+        say(
+          `The dev server exited (${state.serverExited}); the review stays up.`,
+        );
+      });
+      if (!url)
+        url = await Promise.race([
+          printed,
+          pause(state.timeoutMs).then(() => {
+            throw new Error(
+              `The dev server printed no localhost URL within ${state.timeoutMs / 1000}s. Pass --url with it.`,
+            );
+          }),
+        ]);
+    }
+    const target = new URL(url!);
+    say(`Waiting for ${target.href} to answer`);
+    for (;;) {
+      if (server && (server.exitCode !== null || server.signalCode))
+        throw new Error("The dev server exited before it answered.");
+      const answered = await fetch(target, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(5_000),
+      }).then(
+        () => true,
+        () => false,
+      );
+      if (answered) break;
+      if (Date.now() > deadline)
+        throw new Error(`Nothing answered at ${target.href}.`);
+      await pause(300);
+    }
+    const start = state.routes[0] ?? target.pathname + target.search;
+    const serve = (port: number | undefined) =>
+      startReviewProxy({
+        target,
+        port,
+        script: `${COMMENTS_SOURCE}(window, ${JSON.stringify({ live: true, ...PIN_COLOURS })});`,
+        onShot: (request, cookie) => takeShot(request, cookie),
+        local: createReviewHandler({
+          store,
+          token: state.token,
+          info: () => ({
+            start,
+            routes: state.routes,
+            target: target.href,
+            command,
+            serverExited: state.serverExited ?? null,
+            interview: state.interview,
+            agent: state.agent,
+          }),
+        }),
+      });
+    // A resumed review asks for the port it had, so the page the user has
+    // open carries on; when something else took it, any port will do.
+    proxy = await serve(state.port ?? undefined).catch((error: unknown) => {
+      if (!state.resumed || !state.port) throw error;
+      return serve(undefined);
+    });
+    Object.assign(state, {
+      status: "ready",
+      target: target.href,
+      app: proxy.url,
+      url: proxy.origin + REVIEW_PATH,
+      port: Number(new URL(proxy.origin).port),
+    });
+    writeReview(state);
+    say(`Reviewing ${target.href} at ${state.url}`);
+  } catch (error) {
+    state.status = "failed";
+    state.error = (error as Error).message;
+    writeReview(state);
+    say(state.error);
+    ending = true;
+    await stopServer();
+    process.exit(1);
+  }
+
+  // A finished review waits for its agent to stop it, but not for ever.
+  let linger: NodeJS.Timeout | undefined;
+  store.onChange(() => {
+    if (store.status === "finished")
+      linger ??= setTimeout(
+        () => void end("the review was finished"),
+        REVIEW_LINGER_MS,
+      );
+  });
+}
+
+/**
  * `draft <interview> <question> [answer…]`: a draft answer the user
  * reviews and sends in the browser, or with --send their answer now.
  * The question is its id or number; choices take --option, repeated, and
@@ -1640,8 +2480,8 @@ const skillPaths = (): SkillPaths => ({
 });
 
 /**
- * `skill install` copies the bundled skill to ~/.agents/skills and links it
- * into the chosen agents' skills folders: picked from a checklist in a
+ * `skill install` copies the bundled skills to ~/.agents/skills and links
+ * them into the chosen agents' skills folders: picked from a checklist in a
  * terminal, else `--agents claude,codex` or `--all` (every agent found
  * here), else the agents chosen
  * last time, else Claude Code. `skill uninstall` removes only what it made;
@@ -1707,7 +2547,7 @@ async function chooseAgents(
       ...SKILL_AGENTS.filter((agent) => !present.includes(agent.id)),
     ];
     return checkbox(
-      "Install the interviewer skill for which agents?",
+      "Install kim's skills (interviewer, live-review) for which agents?",
       agents.map((agent) => ({
         value: agent.id,
         label: `${agent.name} (~/${skillsFolder(agent)})`,
@@ -1842,7 +2682,11 @@ async function hookCommand(argument: string | undefined) {
           return runHook(event, payload, {
             stateFile: configFile("hooks.json"),
             take: (id, binding) =>
-              binding.inbox ? takeInbox(id) : takeAnswers(id),
+              binding.inbox
+                ? takeInbox(id)
+                : isReviewId(id)
+                  ? takeReview(id)
+                  : takeAnswers(id),
             heldDir: heldDir(),
           });
         })().catch(() => ({})),
@@ -1971,6 +2815,7 @@ async function stopWait(
   deadline: number,
   signal: AbortSignal,
 ): Promise<StopWaitOutcome> {
+  if (isReviewId(id)) return stopWaitReview(id, deadline, signal);
   let batch: unknown;
   try {
     await watchSocket(
@@ -2018,12 +2863,15 @@ async function sessionEndHookCommand() {
     const bindings = readBindings(file);
     endSession(file, sessionId);
     await Promise.all(
-      liveBindings(bindings, sessionId).map((binding) =>
-        authorizedFetch(
-          `/api/sessions/${encodeURIComponent(binding.interviewId)}/away`,
-          { method: "POST", signal: AbortSignal.timeout(TAKE_TIMEOUT_MS) },
-        ).catch(() => null),
-      ),
+      liveBindings(bindings, sessionId)
+        // A review is on this machine: its page sees the agent stop asking.
+        .filter((binding) => !isReviewId(binding.interviewId))
+        .map((binding) =>
+          authorizedFetch(
+            `/api/sessions/${encodeURIComponent(binding.interviewId)}/away`,
+            { method: "POST", signal: AbortSignal.timeout(TAKE_TIMEOUT_MS) },
+          ).catch(() => null),
+        ),
     );
   } catch {
     // Closing the session matters more.
@@ -2072,6 +2920,52 @@ async function takeAnswers(id: string): Promise<TakeOutcome> {
   if (response.status === 404) return "gone";
   if (!response.ok) return null;
   return encryption.open((await response.json()) as TakeOutcome);
+}
+
+/** What the user did in a review since its agent last looked, without waiting. */
+async function takeReview(id: string): Promise<TakeOutcome> {
+  const state = servedReview(id);
+  if (!state) return "gone";
+  const response = await reviewFetch(state, "take", {
+    method: "POST",
+    body: "{}",
+    signal: AbortSignal.timeout(TAKE_TIMEOUT_MS),
+  });
+  if (!response.ok) return null;
+  return { batch: (await response.json()) as Batch };
+}
+
+/** A review's batch for the Stop hook: asks again until something comes. */
+async function stopWaitReview(
+  id: string,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<StopWaitOutcome> {
+  while (!signal.aborted) {
+    const state = servedReview(id);
+    if (!state) return "gone";
+    const left = deadline - Date.now();
+    if (left <= 0) return null;
+    let batch: Batch;
+    try {
+      const response = await reviewFetch(
+        state,
+        `wait?timeout=${Math.min(50_000, left)}`,
+        { signal },
+      );
+      if (!response.ok) return null;
+      batch = (await response.json()) as Batch;
+    } catch {
+      // Cut short, or the review went away: the next turn of the loop says which.
+      if (signal.aborted) break;
+      await pause(500);
+      continue;
+    }
+    if (batch.events?.length) return { batch };
+    // Finished, and the agent has everything: nothing more will come.
+    if (batch.status === "finished") return "gone";
+  }
+  return "replaced";
 }
 
 /** What changed in an interview sent to the user since its agent last looked. */
@@ -2689,6 +3583,26 @@ Commands:
   artifact delete <session> <artifact>
   stage open|close <session>   show or hide the workspace column
 
+Reviewing a running app (on this machine; nothing leaves it, and no sign-in is needed):
+  review start --run "<command>" | --url <dev server URL> [--title T] [--route <path>]… [--interview <session>]
+      [--port N] [--timeout S] [--cwd <dir>]
+    serves the app with the review's page beside it and prints the page's \`url\` for the user to open: there they
+    click through the app at desktop, tablet and phone widths and pin comments to it. It runs detached until
+    \`review stop\`, which also stops a server it started. --route names pages to look at; the first is where it opens
+  review wait <review> [--timeout S]   what the user did since you last looked: new and reopened \`pins\` (each with
+    its route, element, React component and source line, and a screenshot's path), \`closed\` ones, and \`messages\`
+  review pins <review>   every pin, with its state and thread
+  review seen <review> <pin>…   you picked these pins up
+  review fixed <review> <pin>… [--reply <text>]   the change is in, and what you changed; the user closes or reopens it
+  review reply <review> [--pin <n>] <text>   a message on a pin, or about the whole review
+  review stop <review>   its pins are kept, and \`review resume\` carries it on
+  review resume <review> [--run "<command>" | --url <url>]   serves a stopped (or finished) review again, as it was started
+  review status [<review>] [--all]   the reviews running; --all adds the stopped ones
+Comments pinned to an interview's mockups:
+  pin seen|fixed <session> <pin>…   move pinned comments on: seen when you pick one up, fixed when it's done;
+    only the user closes or reopens one (a reopened pin comes back in a batch's \`pins\`)
+  pin list <session>   every pinned comment, with its state
+
 The repo's .kim/ folder (designs, mockups, design system, plans; run these inside the repo):
   design list   what .kim/ holds, to pull what the conversation needs
   design pull <session> <.kim/ file>… [--keep] [--show] [--title T]   a copy, compared with the repo as it changes
@@ -2718,7 +3632,7 @@ Cloud sessions (claude.ai/code):
 
 Setup:
   skill install [--agents claude,codex,cursor | --all] [--force] [--hooks | --no-hooks]
-    copy the interviewer skill to ~/.agents/skills and link it into each agent's
+    copy kim's skills (interviewer, live-review) to ~/.agents/skills and link them into each agent's
     skills folder; asks which agents in a terminal, and remembers the choice.
     --all means every agent found on this machine. It never replaces a link
     or folder it didn't make unless --force. For Claude Code and Codex it

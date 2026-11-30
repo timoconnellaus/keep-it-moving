@@ -21,6 +21,8 @@
   --yellow: #ffd23f;
   --yellow-soft: #fff3c4;
   --pink: #f2357b;
+  --pin-seen: #c27c00;
+  --pin-fixed: #1f8a4c;
   --green: #2fbf71;
   --canvas: #eef0f3;
   --danger: #b42318;
@@ -1233,6 +1235,16 @@ h3 {
   transform-origin: 0 100%;
   pointer-events: none;
 }
+/* Where a pin is in the review loop; closed pins aren't drawn on frames. */
+.pin.pin-seen {
+  background: var(--pin-seen);
+}
+.pin.pin-fixed {
+  background: var(--pin-fixed);
+}
+.pin.pin-closed {
+  display: none;
+}
 .row-node {
   position: relative;
   width: 1px;
@@ -1856,6 +1868,38 @@ html.previewing-full body {
   border-left: 3px solid var(--yellow);
   font-size: 11px;
   opacity: 0.85;
+}
+.pin-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.pin-state-label {
+  font-weight: 600;
+}
+.pin-state-seen .pin-state-label {
+  color: var(--pin-seen);
+}
+.pin-state-fixed .pin-state-label {
+  color: var(--pin-fixed);
+}
+.pin-state-closed .pin-state-label {
+  color: var(--muted, #6b7280);
+}
+.pin-state button {
+  font: inherit;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.pin-state button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .chat-chip.pinned {
   border-left-color: var(--pink);

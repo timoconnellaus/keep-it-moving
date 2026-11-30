@@ -365,6 +365,10 @@ describe("the CLI package", () => {
       "package/dist/hook.js",
       "package/dist/hooks.js",
       "package/dist/render.js",
+      "package/dist/review.js",
+      "package/dist/reviewPage.js",
+      "package/dist/reviewServer.js",
+      "package/dist/reviewStore.js",
       "package/dist/sealedApi.js",
       "package/dist/server/artifactView.js",
       "package/dist/server/designPage.js",
@@ -383,6 +387,7 @@ describe("the CLI package", () => {
       "package/dist/update.js",
       "package/package.json",
       "package/skills/interviewer/SKILL.md",
+      "package/skills/live-review/SKILL.md",
     ]);
     const manifest = JSON.parse(
       (await exec("tar", ["-xzOf", tarball, "package/package.json"])).stdout,
@@ -1041,5 +1046,214 @@ describe("design", { timeout: 30_000 }, () => {
     );
     expect(failed.code).toBe(1);
     expect(failed.stderr).toContain("past plan");
+  });
+});
+
+describe("review start", () => {
+  it("serves a running app with its review, takes the user's pins to the agent, and stops both", async () => {
+    // A review is all on this machine: the service is never asked.
+    const address = "http://127.0.0.1:9";
+    const dir = tempDir();
+    const server = join(dir, "dev-server.mjs");
+    writeFileSync(
+      server,
+      `import { createServer } from "node:http";
+const server = createServer((request, response) => {
+  response.writeHead(200, { "content-type": "text/html" });
+  response.end("<!doctype html><html><head><title>Dev</title></head><body>Hi</body></html>");
+});
+server.listen(0, "127.0.0.1", () => {
+  console.log("  Local: http://localhost:" + server.address().port + "/");
+});
+`,
+    );
+    const extra = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") };
+    const run = async (...args: string[]) =>
+      JSON.parse((await kimWith(address, extra, ...args)).stdout);
+
+    const started = await run(
+      "review",
+      "start",
+      "--run",
+      `"${process.execPath}" "${server}"`,
+      "--title",
+      "Checkout",
+      "--route",
+      "/cart",
+      "--timeout",
+      "20",
+    );
+    const id: string = started.reviewId;
+    expect(id).toMatch(/^rv_[a-z0-9]{12}$/);
+    expect(started.url).toMatch(/^http:\/\/localhost:\d+\/__kim\/review$/);
+    expect(started.target).toMatch(/^http:\/\/localhost:\d+\/$/);
+
+    // The app, with the picker, framed only by the review beside it.
+    const app = await fetch(started.app);
+    expect(await app.text()).toContain('<script src="/__kim/picker.js">');
+    expect(app.headers.get("content-security-policy")).toBe(
+      "frame-ancestors 'self'",
+    );
+    const picker = await (
+      await fetch(new URL("/__kim/picker.js", started.url))
+    ).text();
+    expect(picker).toContain("kim-picked");
+    expect(await (await fetch(started.url)).text()).toContain("Finish review");
+
+    const status = await run("review", "status", id);
+    expect(status.reviews).toEqual([
+      expect.objectContaining({
+        reviewId: id,
+        title: "Checkout",
+        status: "ready",
+        running: true,
+      }),
+    ]);
+    expect(status.reviews[0]).not.toHaveProperty("token");
+
+    // The page, as the user: a pin on the app.
+    const page = (path: string, body: unknown) =>
+      fetch(new URL(`/__kim/api/${path}`, started.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-kim": "1" },
+        body: JSON.stringify(body),
+      });
+    const shot = "abcdefghij0123456789wxyz";
+    expect(
+      (
+        await page("pins", {
+          comment: "Bigger",
+          element: 'button "Pay"',
+          selector: "#pay",
+          fx: 0.5,
+          fy: 0.5,
+          x: 20,
+          y: 20,
+          width: 800,
+          route: "/cart",
+          component: "PayButton < Cart",
+          source: "/src/Cart.tsx:42",
+          shot,
+        })
+      ).status,
+    ).toBe(200);
+
+    const batch = await run("review", "wait", id, "--timeout", "10");
+    expect(batch).toMatchObject({ reviewId: id, openPins: 1, closed: [] });
+    expect(batch.pins).toEqual([
+      expect.objectContaining({
+        n: 1,
+        state: "open",
+        comment: "Bigger",
+        element: 'button "Pay"',
+        route: "/cart",
+        component: "PayButton < Cart",
+        source: "/src/Cart.tsx:42",
+        thread: [],
+      }),
+    ]);
+    // Delivered: the next wait has nothing.
+    expect((await run("review", "wait", id, "--timeout", "0")).pins).toEqual(
+      [],
+    );
+
+    expect((await run("review", "seen", id, "1")).pins[0].state).toBe("seen");
+    expect(
+      (await run("review", "fixed", id, "1", "--reply", "Made it bigger"))
+        .pins[0].state,
+    ).toBe("fixed");
+    await run("review", "reply", id, "On", "to", "the", "rest");
+    const [listed] = (await run("review", "pins", id)).pins;
+    expect(listed).toMatchObject({
+      n: 1,
+      state: "fixed",
+      thread: [{ author: "agent", text: "Made it bigger" }],
+    });
+
+    // The user reopens it by saying what's still wrong, then finishes.
+    await page("messages", { text: "Still small on a phone", pin: 1 });
+    await page("finish", {});
+    const last = await run("review", "wait", id, "--timeout", "10");
+    expect(last).toMatchObject({ finished: true, status: "finished" });
+    expect(last.pins).toEqual([
+      expect.objectContaining({ n: 1, state: "open" }),
+    ]);
+    expect(last.messages).toEqual([
+      expect.objectContaining({ text: "Still small on a phone", pin: 1 }),
+    ]);
+
+    const stopped = await run("review", "stop", id);
+    expect(stopped).toMatchObject({
+      reviewId: id,
+      stopped: true,
+      serverStopped: true,
+      pins: 1,
+      notClosed: [1],
+    });
+    await expect(fetch(started.url)).rejects.toThrow();
+    await expect(fetch(started.target)).rejects.toThrow();
+    expect((await run("review", "status")).reviews).toEqual([]);
+    // What it left can still be read.
+    expect(await run("review", "pins", id)).toMatchObject({
+      running: false,
+      pins: [expect.objectContaining({ n: 1, comment: "Bigger" })],
+    });
+    expect((await run("review", "status", "--all")).reviews).toEqual([
+      expect.objectContaining({ reviewId: id, status: "stopped" }),
+    ]);
+
+    // Resumed, it is served as it was started, on the page the user had
+    // open, with its pins, and open for review again though it was finished.
+    const resumed = await run("review", "resume", id);
+    expect(resumed).toMatchObject({
+      reviewId: id,
+      url: started.url,
+      resumed: true,
+    });
+    expect((await fetch(resumed.app)).ok).toBe(true);
+    expect(await run("review", "pins", id)).toMatchObject({
+      status: "active",
+      running: true,
+      pins: [expect.objectContaining({ n: 1, comment: "Bigger" })],
+    });
+    expect(await run("review", "resume", id)).toMatchObject({
+      resumed: false,
+      url: started.url,
+    });
+    await run("review", "stop", id);
+    await expect(fetch(started.url)).rejects.toThrow();
+  }, 60_000);
+
+  it("refuses an id that isn't a review's, and a review that isn't running", async () => {
+    const dir = tempDir();
+    const extra = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") };
+    await expect(
+      kimWith("http://127.0.0.1:9", extra, "review", "pins", "../../etc"),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("isn't a review's id"),
+    });
+    await expect(
+      kimWith(
+        "http://127.0.0.1:9",
+        extra,
+        "review",
+        "seen",
+        "rv_aaaaaaaaaaaa",
+        "1",
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("isn't running"),
+    });
+    await expect(
+      kimWith(
+        "http://127.0.0.1:9",
+        extra,
+        "review",
+        "resume",
+        "rv_aaaaaaaaaaaa",
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("No review rv_aaaaaaaaaaaa"),
+    });
   });
 });

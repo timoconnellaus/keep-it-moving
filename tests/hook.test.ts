@@ -919,6 +919,103 @@ describe("the Stop hook", () => {
   });
 });
 
+describe("a review of a running app", () => {
+  const REVIEW = "rv_abcdefghijkl";
+  const reviewBatch = (extra: Partial<Batch> = {}): Batch => ({
+    reviewId: REVIEW,
+    status: "active",
+    pins: [{ n: 1, comment: "Bigger", element: 'button "Pay"' }],
+    closed: [],
+    messages: [],
+    openPins: 1,
+    events: [{ type: "pin.added" }],
+    ...extra,
+  });
+
+  it("binds from what review start prints and the commands that name it, and unbinds on stop", () => {
+    expect(
+      bindingChanges(
+        bash(
+          'kim review start --run "npm run dev"',
+          JSON.stringify({ reviewId: REVIEW, url: "http://localhost:1/" }),
+        ),
+      ),
+    ).toEqual({ bind: [REVIEW], unbind: [], inbox: [], started: [REVIEW] });
+    expect(bindingChanges(bash(`kim review seen ${REVIEW} 1`)).bind).toEqual([
+      REVIEW,
+    ]);
+    expect(bindingChanges(bash(`kim review stop ${REVIEW}`))).toMatchObject({
+      bind: [],
+      unbind: [REVIEW],
+    });
+  });
+
+  it("brings the user's comments in between the agent's steps, said to be a review's", async () => {
+    const { run, take } = setup();
+    await run(
+      "PostToolUse",
+      bash(
+        "kim review start --url http://localhost:5173",
+        JSON.stringify({ reviewId: REVIEW }),
+      ),
+    );
+    take.mockResolvedValueOnce({ batch: reviewBatch() });
+    const response = await run("PostToolUse", bash("ls"));
+    const context = (
+      response.hookSpecificOutput as { additionalContext: string }
+    ).additionalContext;
+    expect(context).toMatch(
+      new RegExp(
+        `^Keep it moving: comments on review ${REVIEW} arrived while you were working. Act on them exactly as on \`kim review wait\` output.`,
+      ),
+    );
+    expect(context).toContain('"comment":"Bigger"');
+    expect(context).not.toContain('"events"');
+  });
+
+  it("wakes the agent from the Stop hook for pins, closes and the finish, and names its own stop", async () => {
+    const { run, stateFile } = setup();
+    await run(
+      "PostToolUse",
+      bash(
+        "kim review start --url http://localhost:5173",
+        JSON.stringify({ reviewId: REVIEW }),
+      ),
+    );
+    const stop = (outcome: StopWaitOutcome) => {
+      let time = 1_000;
+      return runStop(
+        { session_id: "s1" },
+        {
+          stateFile,
+          wait: async () => {
+            time += 60_000;
+            return outcome;
+          },
+          waitMs: 60_000,
+          now: 1_000,
+          clock: () => time,
+        },
+      );
+    };
+    for (const batch of [
+      reviewBatch(),
+      reviewBatch({ pins: [], closed: [{ n: 1 }] }),
+      reviewBatch({ pins: [], finished: true, status: "finished" }),
+    ]) {
+      const result = await stop({ batch });
+      expect(result?.answered).toBe(true);
+      expect(result?.text).toContain(`comments on review ${REVIEW}`);
+    }
+    const waiting = await stop(null);
+    expect(waiting?.text).toContain(`review ${REVIEW} is still running`);
+    expect(waiting?.text).toContain(`kim review stop ${REVIEW}`);
+    // The review went away: the session may stop.
+    expect(await stop("gone")).toBeNull();
+    expect(readBindings(stateFile)).toEqual([]);
+  });
+});
+
 describe("answers a hook took but could not hand over", () => {
   it("never go to a subagent: its hooks share the session id, and their context is the subagent's", async () => {
     const { run, take, stateFile } = setup();

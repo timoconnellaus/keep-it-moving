@@ -124,11 +124,26 @@ export const APPLIER_SOURCE = `(function (window, initial) {
  * follow the element as the page scrolls or reflows. Esc goes up to the
  * framing page as `kim-key`, so it backs out even when the frame has
  * focus. Its marks live in one layer over the page and change nothing in
- * it.
+ * it. Pins are drawn in their state's colour, and closed ones not at all.
+ *
+ * Run as `(source)(window, { live: true })` in a running app (`kim review
+ * start` adds it to every page), it also says which route the element is
+ * on and, in a React dev build, which components it is in and where it is
+ * written; it asks the proxy for a screenshot of the moment, by an id it
+ * sends with the pick; and it draws only the pins placed on the route it
+ * is showing. There `{ type: "kim-hover", x, y }` outlines the element
+ * under that point (no point clears it), and `{ type: "kim-focus", n }`
+ * scrolls to pin n's element. `colours` and `inks` in the options give
+ * each pin state its own.
  */
-export const COMMENTS_SOURCE = `(function (window) {
+export const COMMENTS_SOURCE = `(function (window, options) {
   var document = window.document;
+  var live = Boolean(options && options.live);
   var PINK = "#f2357b";
+  var STATE_COLOURS = (options && options.colours) || { open: PINK, seen: "#c27c00", fixed: "#1f8a4c" };
+  var INKS = (options && options.inks) || {};
+  var MARK = STATE_COLOURS.open || PINK;
+  var hovered = null;
   var BLOCK = "button, a, input, select, textarea, label, summary, h1, h2, h3, h4, h5, h6, p, li, td, th, img, svg, figure, figcaption, blockquote";
   var TEXTUAL = /^(button|a|label|summary|h[1-6]|p|li|td|th|figcaption|blockquote)$/;
   var layer = null;
@@ -193,10 +208,91 @@ export const COMMENTS_SOURCE = `(function (window) {
     }
     return layer;
   }
+  function route() {
+    return window.location.pathname + window.location.search + window.location.hash;
+  }
+  // Where a path or URL from this app is, without the origin or a cache-busting query.
+  function shorten(file) {
+    try {
+      var url = new URL(file, window.location.href);
+      if (url.origin === window.location.origin || /^(localhost|127\\.0\\.0\\.1|\\[::1\\])$/.test(url.hostname)) file = url.pathname;
+      else file = url.href;
+    } catch (error) {}
+    return String(file).replace(/[?#].*$/, "").replace(/^\\/@fs\\//, "/");
+  }
+  // React 18 and older record where each element was written; React 19
+  // keeps the stack that made it, at a line of the compiled module, which
+  // the proxy maps back to the source (so it says so: compiled).
+  function sourceOf(fiber) {
+    var written = fiber._debugSource;
+    if (written && written.fileName)
+      return { at: shorten(written.fileName) + ":" + written.lineNumber + (written.columnNumber ? ":" + written.columnNumber : ""), compiled: false };
+    var stack = fiber._debugStack && fiber._debugStack.stack;
+    if (typeof stack !== "string") return null;
+    var lines = stack.split("\\n");
+    for (var i = 0; i < lines.length; i++) {
+      var frame = /((?:https?|file):\\/\\/[^\\s()]+?):(\\d+):(\\d+)\\)?\\s*$/.exec(lines[i]);
+      if (!frame || /node_modules|\\/\\.vite\\/deps\\/|react-dom|react_jsx|jsx-dev-runtime|jsx-runtime|\\/_next\\/static\\/chunks\\//.test(frame[1])) continue;
+      return { at: shorten(frame[1]) + ":" + frame[2] + ":" + frame[3], compiled: true };
+    }
+    return null;
+  }
+  function nameOf(type) {
+    if (!type || typeof type === "string") return null;
+    var name = type.displayName || type.name || (type.render && (type.render.displayName || type.render.name)) || (type.type && (type.type.displayName || type.type.name));
+    return name && !/^(Fragment|Suspense|StrictMode|Profiler|Provider|Consumer|Context)$/.test(name) ? name : null;
+  }
+  function reactOf(el) {
+    for (var node = el; node; node = node.parentElement) {
+      var keys = Object.keys(node);
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].indexOf("__reactFiber$") !== 0 && keys[i].indexOf("__reactInternalInstance$") !== 0) continue;
+        var names = [];
+        var source = null;
+        for (var fiber = node[keys[i]]; fiber && (names.length < 3 || !source); fiber = fiber["return"]) {
+          if (!source) source = sourceOf(fiber);
+          var name = nameOf(fiber.type);
+          if (name && names.length < 3 && names.indexOf(name) < 0) names.push(name);
+        }
+        return { component: names.length ? names.join(" < ") : null, source: source ? source.at : null, compiled: Boolean(source && source.compiled) };
+      }
+    }
+    return { component: null, source: null, compiled: false };
+  }
+  function shotId() {
+    var bytes = new Uint8Array(24);
+    window.crypto.getRandomValues(bytes);
+    var id = "";
+    for (var i = 0; i < bytes.length; i++) id += (bytes[i] % 36).toString(36);
+    return id;
+  }
+  // The proxy renders the page as it is now, signed in with this frame's cookies, and keeps the PNG for the agent.
+  function askForShot(id, data, compiledSource) {
+    try {
+      window.fetch("/__kim/shot", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-kim-shot": "1" },
+        body: JSON.stringify({
+          id: id,
+          route: route(),
+          width: document.documentElement.clientWidth || window.innerWidth,
+          height: window.innerHeight,
+          scrollX: window.scrollX,
+          scrollY: window.scrollY,
+          x: data.x,
+          y: data.y,
+          source: compiledSource
+        })
+      })["catch"](function () {});
+    } catch (error) {}
+  }
   function draw() {
     var host = overlay();
     host.replaceChildren();
     pins.forEach(function (pin) {
+      if (pin.state === "closed") return;
+      if (live && pin.route && pin.route !== route()) return;
       var el = find(pin);
       var x = pin.x;
       var y = pin.y;
@@ -207,17 +303,39 @@ export const COMMENTS_SOURCE = `(function (window) {
       }
       var mark = document.createElement("span");
       mark.textContent = String(pin.n);
-      mark.style.cssText = "position:absolute;left:" + x + "px;top:" + y + "px;transform:translateY(-100%);display:grid;place-items:center;width:26px;height:26px;border-radius:50% 50% 50% 0;background:" + PINK + ";color:#fff;font:700 12px/1 system-ui,sans-serif;box-shadow:0 0 0 2px #fff,0 6px 14px -4px rgb(14 15 17 / .4)";
+      mark.style.cssText = "position:absolute;left:" + x + "px;top:" + y + "px;transform:translateY(-100%);display:grid;place-items:center;width:26px;height:26px;border-radius:50% 50% 50% 0;background:" + (STATE_COLOURS[pin.state] || MARK) + ";color:" + (INKS[pin.state] || "#fff") + ";font:700 12px/1 system-ui,sans-serif;box-shadow:0 0 0 2px #fff,0 6px 14px -4px rgb(14 15 17 / .4)";
       host.appendChild(mark);
     });
   }
   function flash(rect) {
     var box = document.createElement("div");
-    box.style.cssText = "position:absolute;left:" + (rect.left + window.scrollX - 4) + "px;top:" + (rect.top + window.scrollY - 4) + "px;width:" + (rect.width + 8) + "px;height:" + (rect.height + 8) + "px;border:3px solid " + PINK + ";border-radius:6px;box-sizing:border-box";
+    box.style.cssText = "position:absolute;left:" + (rect.left + window.scrollX - 4) + "px;top:" + (rect.top + window.scrollY - 4) + "px;width:" + (rect.width + 8) + "px;height:" + (rect.height + 8) + "px;border:3px solid " + MARK + ";border-radius:6px;box-sizing:border-box";
     overlay().appendChild(box);
     setTimeout(function () {
       box.remove();
     }, 900);
+  }
+  // The element a comment would land on, outlined while the pointer is over it.
+  function hover(data) {
+    if (hovered) hovered.remove();
+    hovered = null;
+    if (typeof data.x !== "number" || typeof data.y !== "number") return;
+    var found = elementAt(data.x, data.y);
+    if (found.el === document.body) return;
+    var r = found.el.getBoundingClientRect();
+    hovered = document.createElement("div");
+    hovered.style.cssText = "position:absolute;left:" + (r.left + window.scrollX - 2) + "px;top:" + (r.top + window.scrollY - 2) + "px;width:" + (r.width + 4) + "px;height:" + (r.height + 4) + "px;border:2px solid " + MARK + ";border-radius:5px;box-sizing:border-box";
+    overlay().appendChild(hovered);
+  }
+  function focus(n) {
+    var pin = null;
+    pins.forEach(function (item) {
+      if (item.n === n) pin = item;
+    });
+    var el = pin && find(pin);
+    if (!el) return;
+    if (el.scrollIntoView) el.scrollIntoView({ block: "center" });
+    flash(el.getBoundingClientRect());
   }
   function pick(data) {
     var found = elementAt(data.x, data.y);
@@ -226,7 +344,7 @@ export const COMMENTS_SOURCE = `(function (window) {
     var within = function (value) {
       return Math.min(1, Math.max(0, value));
     };
-    window.parent.postMessage({
+    var picked = {
       type: "kim-picked",
       req: data.req,
       element: found.element,
@@ -236,7 +354,16 @@ export const COMMENTS_SOURCE = `(function (window) {
       x: data.x + window.scrollX,
       y: data.y + window.scrollY,
       width: document.documentElement.clientWidth || window.innerWidth
-    }, "*");
+    };
+    if (live) {
+      var react = reactOf(found.el);
+      picked.route = route();
+      picked.component = react.component;
+      picked.source = react.source;
+      picked.shot = shotId();
+      askForShot(picked.shot, data, react.compiled ? react.source : null);
+    }
+    window.parent.postMessage(picked, "*");
   }
   var queued = false;
   function redraw() {
@@ -250,6 +377,15 @@ export const COMMENTS_SOURCE = `(function (window) {
   window.addEventListener("scroll", redraw, { passive: true });
   window.addEventListener("resize", redraw);
   window.addEventListener("load", redraw);
+  // A running app changes route without reloading: draw that route's pins.
+  if (live) {
+    var shown = window.location.href;
+    setInterval(function () {
+      if (window.location.href === shown) return;
+      shown = window.location.href;
+      if (pins.length) draw();
+    }, 400);
+  }
   window.addEventListener("message", function (event) {
     var data = event.data;
     if (event.source !== window.parent || !data) return;
@@ -258,6 +394,8 @@ export const COMMENTS_SOURCE = `(function (window) {
       pins = data.pins;
       draw();
     }
+    if (live && data.type === "kim-hover") hover(data);
+    if (live && data.type === "kim-focus") focus(data.n);
   });
   window.addEventListener("keydown", function (event) {
     if (event.key === "Escape") window.parent.postMessage({ type: "kim-key", key: "Escape" }, "*");

@@ -31,6 +31,9 @@ import {
   type FramePosition,
   type OriginView,
   type PinView,
+  PIN_STATES_BY,
+  PinStateInputSchema,
+  type PinState,
   type ProjectView,
   type SessionSummary,
   type StageSource,
@@ -121,6 +124,8 @@ const ATTRIBUTION_COLUMNS = [
   ["artifacts", "format"],
   // A sealed artifact's keyed hash, compared with its repo copy's.
   ["artifacts", "content_tag"],
+  // Where a pinned comment is in the review loop (PinState); null is open.
+  ["chat_messages", "pin_state"],
 ] as const;
 
 type Binding = Pick<QuestionView, "optionValues" | "control" | "unit">;
@@ -702,8 +707,59 @@ export class InterviewStore {
         deliveredAt: optional(row.delivered_at),
         createdAt: String(row.created_at),
         authorEmail: optional(row.author_email),
-        pin: row.pin ? json<PinView>(row.pin) : null,
+        pin: row.pin
+          ? {
+              ...json<PinView>(row.pin),
+              state: (optional(row.pin_state) as PinState | null) ?? "open",
+            }
+          : null,
       }));
+  }
+
+  /**
+   * Moves a pinned comment on in the review loop: the agent marks it seen
+   * or fixed, the user closes or reopens it. `pin` is its number or its
+   * message's id. A user's move reaches the agent with the next batch.
+   */
+  setPinState(
+    sessionId: string,
+    pin: string,
+    by: ChatAuthor,
+    input: unknown,
+  ): PinView {
+    this.requireActive(sessionId);
+    const { state } = PinStateInputSchema.parse(input);
+    if (!PIN_STATES_BY[by].includes(state))
+      throw new Error(
+        by === "agent"
+          ? `The agent marks a pin ${PIN_STATES_BY.agent.join(" or ")}; only the user closes or reopens it`
+          : `Only the agent marks a pin ${PIN_STATES_BY.agent.join(" or ")}`,
+      );
+    const message = this.chat(sessionId).find(
+      (item) =>
+        item.pin &&
+        (item.id === pin || String(item.pin.n) === pin.replace(/^#/, "")),
+    );
+    if (!message?.pin) throw new Error(`No pin ${pin} in this session`);
+    this.sql.all(
+      "UPDATE chat_messages SET pin_state = ? WHERE id = ? AND session_id = ?",
+      state === "open" ? null : state,
+      message.id,
+      sessionId,
+    );
+    this.emit(
+      sessionId,
+      by === "user"
+        ? `pin.${state === "open" ? "reopened" : state}`
+        : `pin.${state}`,
+      {
+        messageId: message.id,
+        n: message.pin.n,
+        state,
+        by,
+      },
+    );
+    return { ...message.pin, state };
   }
 
   /**

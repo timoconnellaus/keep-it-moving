@@ -56,9 +56,9 @@ kim skill install
 kim login
 ```
 
-`skill install` asks which agents get the interviewer skill: Claude Code, Codex, Pi, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Amp, Factory Droid, Windsurf, Antigravity, Goose, Kiro CLI, Roo Code, Kilo Code or Qwen Code, with the ones on this machine listed first and ticked. Agents that read `~/.agents/skills` themselves, such as Cline, Warp and Zed, get it without being picked. Then ask Claude to interview you about something, such as "interview me about this feature", and answer in the browser.
+`skill install` asks which agents get kim's skills (the interviewer, and live-review for reviewing a running app): Claude Code, Codex, Pi, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Amp, Factory Droid, Windsurf, Antigravity, Goose, Kiro CLI, Roo Code, Kilo Code or Qwen Code, with the ones on this machine listed first and ticked. Agents that read `~/.agents/skills` themselves, such as Cline, Warp and Zed, get it without being picked. Then ask Claude to interview you about something, such as "interview me about this feature", and answer in the browser.
 
-The skill lives in `~/.agents/skills/interviewer`, a copy kim made (marked by `.installed-by-kim`), and each chosen agent's skills folder links to it. Every `kim` run refreshes that copy when the CLI's bundled skill has changed, so the agents stay current. Outside a terminal, pick agents with `--agents claude,codex,cursor` (`kim skill agents` lists the ids and folders) or `--all` for every agent found on the machine; without either it uses the last choice, or Claude Code. It never replaces a link or folder it didn't make, such as a dev checkout's links, unless `--force`. `kim skill uninstall` removes what it made.
+Each skill lives in `~/.agents/skills/<name>` (`interviewer`, `live-review`), a copy kim made (marked by `.installed-by-kim`), and each chosen agent's skills folder links to it. Every `kim` run refreshes those copies when the CLI's bundled skills have changed, and adds a skill kim has gained since, so the agents stay current. Outside a terminal, pick agents with `--agents claude,codex,cursor` (`kim skill agents` lists the ids and folders) or `--all` for every agent found on the machine; without either it uses the last choice, or Claude Code. It never replaces a link or folder it didn't make, such as a dev checkout's links, unless `--force`. `kim skill uninstall` removes what it made.
 
 For Claude Code and Codex, kim also installs its agent hooks, and keeps them current the way it keeps the skill copy current: `skill install`, `skill refresh`, `kim update` and every other `kim` run make sure each chosen agent that has hooks has kim's entries, rewriting them when their definition changes (kim records a hash of the entries per hooks file in `hooks-install.json` in its config folder, and checks the hooks file still has them, so entries something else removed come back on the next run). It never installs them for an agent you didn't choose for the skill, never fails or slows a command over them, and leaves a hooks file it can't parse as it is. To opt out, `kim hooks uninstall` (or `skill install --no-hooks`): runs then leave them out until `kim hooks install` opts back in. `kim hooks status` says which events have them, and `--agents claude,codex` picks agents for `hooks install`. [Answers while the agent works](#answers-while-the-agent-works) has how they work.
 
@@ -362,6 +362,20 @@ kim session delete --stopped      # every stopped interview
 A quick question can skip the steps: `kim ask --title "Run the migration?" --prompt "Back up first?" --type yes-no` (or `--json` with questions) creates the interview, adds the questions, prints the URL to stderr, then waits like `wait` and prints the batch with its `interviewId`.
 
 CLI output is JSON except for the long-running NDJSON attachment stream and `--help`.
+
+## Reviewing a running app
+
+Once something runs, the agent can put the app itself in front of you instead of a mockup. This is a review, separate from an interview: it lives on your machine, needs no sign-in, and nothing in it reaches the service.
+
+```sh
+kim review start --run "npm run dev" --title "Checkout" --route /checkout
+```
+
+kim starts the dev server, puts a proxy in front of it, and prints the review's page, such as `http://localhost:61170/__kim/review`. Open it in a browser on the same machine. The app fills the page, at a desktop, tablet or phone width, and you click through it as usual. Turn on **Comment** (or press C) and click anything to pin a comment to it. The pins are listed beside the app, grouped by page.
+
+Each pin reaches the agent with its element, the page it is on, the React component and source line (in a React dev build), and a screenshot of what you saw. The agent marks a pin as picked up, then as fixed with a note on what changed; you close it, or reopen it by saying what is still wrong. **Finish review** tells the agent you are done.
+
+The agent's side is `kim review wait | pins | seen | fixed | reply | stop`, and its hooks bring your comments in while it works, as they do an interview's answers. A stopped review keeps its pins, and `kim review resume <id>` serves it again on the same URL. The live-review skill teaches agents all of this.
 
 ## Home page, projects and switching interviews
 

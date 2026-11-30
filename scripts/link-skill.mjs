@@ -11,14 +11,17 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const source = resolve(repo, "skills/interviewer");
-const canonical = resolve(homedir(), ".agents/skills/interviewer");
-const links = [
-  [canonical, source],
-  [resolve(homedir(), ".claude/skills/interviewer"), canonical],
-  [resolve(homedir(), ".codex/skills/interviewer"), canonical],
-  [resolve(homedir(), ".pi/agent/skills/interviewer"), canonical],
-];
+// Each skill kim ships: the canonical folder links to this checkout, and
+// each agent's skills folder links to the canonical one.
+const links = ["interviewer", "live-review"].flatMap((name) => {
+  const canonical = resolve(homedir(), ".agents/skills", name);
+  return [
+    [canonical, resolve(repo, "skills", name)],
+    [resolve(homedir(), ".claude/skills", name), canonical],
+    [resolve(homedir(), ".codex/skills", name), canonical],
+    [resolve(homedir(), ".pi/agent/skills", name), canonical],
+  ];
+});
 const unlink = process.argv.includes("--unlink"); // Remove only links created by this script.
 
 const orderedLinks = unlink ? [...links].reverse() : links;

@@ -245,9 +245,11 @@ type Send = (
  * runs `work` on it. The browser and its profile go however it ends.
  */
 async function inBrowser<T>(
-  input: RenderInput,
+  input: RenderInput | null,
   browser: string,
   work: (send: Send) => Promise<T>,
+  opener: (cdp: ReturnType<typeof devtools>) => Promise<Send> = (cdp) =>
+    open(cdp, input!),
 ): Promise<T> {
   const profile = mkdtempSync(join(tmpdir(), "kim-browser-"));
   const child = spawn(
@@ -261,6 +263,9 @@ async function inBrowser<T>(
       "--disable-gpu",
       "--hide-scrollbars",
       "--mute-audio",
+      // Never the system keychain: a fresh HOME (a sandbox, a test) makes it wait.
+      "--use-mock-keychain",
+      "--password-store=basic",
       // Chrome refuses its sandbox as root, as in most containers.
       ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
       "about:blank",
@@ -293,7 +298,7 @@ async function inBrowser<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      open(cdp, input).then(work),
+      opener(cdp).then(work),
       exited,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -422,6 +427,108 @@ async function capture(
     format: "png",
   })) as { data: string };
   return { png: Buffer.from(data, "base64"), height };
+}
+
+/** A running app's page, as a review (`kim review start`) sees it when a pin is placed. */
+export interface LiveShot {
+  /** The page through the review proxy. */
+  url: string;
+  /** The frame's cookies, so the page is signed in as the user sees it. */
+  cookie: string | null;
+  width: number;
+  height: number;
+  scrollX: number;
+  scrollY: number;
+  /** The pin, in the viewport's pixels, marked on the screenshot. */
+  x: number;
+  y: number;
+}
+
+/** Scrolls to where the user was, and rings the pin's spot. */
+const PLACE_AND_MARK = (shot: LiveShot) => `(async () => {
+  if (document.fonts) await document.fonts.ready;
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  window.scrollTo(${Number(shot.scrollX)}, ${Number(shot.scrollY)});
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const ring = document.createElement("div");
+  ring.style.cssText = "position:fixed;left:${Math.round(shot.x) - 18}px;top:${Math.round(shot.y) - 18}px;width:36px;height:36px;border:3px solid #f2357b;border-radius:50%;box-shadow:0 0 0 2px #fff;z-index:2147483647;pointer-events:none";
+  document.documentElement.appendChild(ring);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return true;
+})()`;
+
+/**
+ * A screenshot of a running app's page at the size and scroll the user
+ * had, the pin's spot ringed. The page loads from the review proxy, with
+ * the frame's cookies added to its own requests only.
+ */
+export function renderLiveShot(
+  shot: LiveShot,
+  browser = findBrowser(),
+): Promise<Buffer> {
+  const origin = new URL(shot.url).origin;
+  return inBrowser(
+    null,
+    browser,
+    async (send) => {
+      await send("Runtime.evaluate", {
+        expression: PLACE_AND_MARK(shot),
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      const { data } = (await send("Page.captureScreenshot", {
+        format: "png",
+      })) as { data: string };
+      return Buffer.from(data, "base64");
+    },
+    async (cdp) => {
+      const { targetId } = (await cdp.send("Target.createTarget", {
+        url: "about:blank",
+      })) as { targetId: string };
+      const { sessionId } = (await cdp.send("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      })) as { sessionId: string };
+      const send = (method: string, params: Record<string, unknown> = {}) =>
+        cdp.send(method, params, sessionId);
+      let loaded: () => void;
+      const load = new Promise<void>((resolve) => (loaded = resolve));
+      cdp.on((message) => {
+        if (message.sessionId !== sessionId) return;
+        if (message.method === "Page.loadEventFired") loaded();
+        if (message.method !== "Fetch.requestPaused") return;
+        const request = message.params!.request as {
+          headers: Record<string, string>;
+        };
+        const headers = Object.entries(request.headers)
+          .filter(([name]) => name.toLowerCase() !== "cookie")
+          .map(([name, value]) => ({ name, value }));
+        if (shot.cookie) headers.push({ name: "Cookie", value: shot.cookie });
+        void send("Fetch.continueRequest", {
+          requestId: String(message.params!.requestId),
+          headers,
+        }).catch(() => undefined);
+      });
+      await send("Emulation.setDeviceMetricsOverride", {
+        width: shot.width,
+        height: shot.height,
+        deviceScaleFactor: 1,
+        mobile: shot.width < 600,
+      });
+      if (shot.cookie)
+        await send("Fetch.enable", {
+          patterns: [{ urlPattern: `${origin}/*` }],
+        });
+      await send("Page.enable");
+      await send("Page.navigate", { url: shot.url });
+      // A dev server's page may keep loading (HMR); a few seconds will do.
+      await Promise.race([
+        load,
+        new Promise((resolve) => setTimeout(resolve, 8_000)),
+      ]);
+      return send;
+    },
+  );
 }
 
 /** Waits for the design viewer to draw, then asks it for the design as SVG. */
