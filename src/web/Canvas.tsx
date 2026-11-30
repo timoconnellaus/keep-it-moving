@@ -35,7 +35,6 @@ import type {
   QuestionView,
   SessionView,
 } from "../shared/schema.js";
-import { framed } from "../shared/workspace.js";
 import { plainText } from "./inline.js";
 import { labelSpace, layoutCanvas, PAGE_HEIGHT } from "./canvasLayout.js";
 import {
@@ -212,9 +211,7 @@ function FrameNode({
 }: NodeProps<FrameNodeType>) {
   const live = useContext(LiveContext)!;
   const { artifact, w, h, option } = data;
-  const html = framed(artifact);
-  // A running app draws its own pins, on the route each was placed on.
-  const app = artifact.format === "live";
+  const html = artifact.format === "html";
   const mounted = useStore(
     useCallback(
       (s: ReactFlowState) => {
@@ -253,7 +250,7 @@ function FrameNode({
   const copy = option !== undefined && live.compare ? live.compare : null;
   const values = copy
     ? copy.valuesFor(option!)
-    : artifact.format === "html"
+    : html
       ? live.valuesFor(artifact.id)
       : undefined;
   const frame = useFrameValues(values);
@@ -277,15 +274,6 @@ function FrameNode({
           Math.abs(pin.width - w) <= 1 &&
           (h === null || pin.y <= h),
       );
-  const pinsKey = app ? JSON.stringify(pins) : "";
-  const showPins = () => {
-    if (app)
-      frame.ref.current?.contentWindow?.postMessage(
-        { type: "kim-pins", pins: JSON.parse(pinsKey) as PinView[] },
-        "*",
-      );
-  };
-  useEffect(showPins, [pinsKey]);
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (live.mode !== "comment") return;
     const box = event.currentTarget.getBoundingClientRect();
@@ -378,10 +366,7 @@ function FrameNode({
         ) : mounted ? (
           <iframe
             ref={frame.ref}
-            onLoad={() => {
-              frame.onLoad();
-              showPins();
-            }}
+            onLoad={frame.onLoad}
             title={data.title}
             tabIndex={-1}
             // A served page needs no sandbox attribute: the server's CSP
@@ -395,7 +380,9 @@ function FrameNode({
             </span>
           </div>
         )}
-        {!app && pins.map((pin) => <PinMark key={pin.n} pin={pin} />)}
+        {pins.map((pin) => (
+          <PinMark key={pin.n} pin={pin} />
+        ))}
       </div>
     </div>
   );
@@ -764,7 +751,7 @@ function Board({
             nodeColor={(node) =>
               node.type === "row"
                 ? "transparent"
-                : framed(node.data.artifact)
+                : node.data.artifact.format === "html"
                   ? "#d9dee6"
                   : "#ffffff"
             }

@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { findBrowser, renderLiveShot } from "../src/render.js";
 import {
-  framedCookie,
   injectPicker,
+  locateSource,
   mapSource,
   PICKER_PATH,
   serverUrlIn,
@@ -206,13 +206,37 @@ describe("startReviewProxy", () => {
   });
 });
 
-describe("framedCookie", () => {
-  it("makes a cookie work in the interviewer's frame", () => {
-    expect(framedCookie("sid=abc; Path=/; HttpOnly; SameSite=Lax")).toBe(
-      "sid=abc; Path=/; HttpOnly; SameSite=None; Secure; Partitioned",
+describe("locateSource", () => {
+  const tracked = () => [
+    "src/web/Home.tsx",
+    "src/web/Chat.tsx",
+    "docs/Home.tsx.md",
+    "apps/a/src/Page.tsx",
+    "apps/b/src/Page.tsx",
+  ];
+  it("names a source from the folder the agent works in, not the dev server's root", () => {
+    expect(locateSource("/Home.tsx:94", () => false, tracked)).toBe(
+      "/src/web/Home.tsx:94",
     );
-    expect(framedCookie("a=1; Secure; SameSite=Strict")).toBe(
-      "a=1; SameSite=None; Secure; Partitioned",
+    expect(locateSource("/web/Chat.tsx:7:3", () => false, tracked)).toBe(
+      "/src/web/Chat.tsx:7:3",
+    );
+  });
+  it("leaves one that is already right, or that none or several files match", () => {
+    expect(
+      locateSource(
+        "/src/web/Home.tsx:94",
+        (path) => path === "src/web/Home.tsx",
+        () => {
+          throw new Error("not asked");
+        },
+      ),
+    ).toBe("/src/web/Home.tsx:94");
+    expect(locateSource("/Gone.tsx:1", () => false, tracked)).toBe(
+      "/Gone.tsx:1",
+    );
+    expect(locateSource("/src/Page.tsx:5", () => false, tracked)).toBe(
+      "/src/Page.tsx:5",
     );
   });
 });
@@ -243,13 +267,44 @@ describe("shotRequest", () => {
 });
 
 describe("the proxy's screenshots and cookies", () => {
-  it("rewrites the app's cookies for the frame", async () => {
+  it("leaves the app's cookies as they are: the review frames it on its own origin", async () => {
     const app = await devServer();
     const proxy = await proxied(app.url);
     const response = await fetch(new URL("/login", proxy.origin));
     expect(response.headers.getSetCookie()).toEqual([
-      "sid=abc; Path=/; HttpOnly; SameSite=None; Secure; Partitioned",
+      "sid=abc; Path=/; HttpOnly; SameSite=Lax",
     ]);
+  });
+
+  it("lets only its own origin frame the app, unless told who may", async () => {
+    const app = await devServer();
+    const proxy = await startReviewProxy({ target: app.url, script: "" });
+    cleanups.push(() => proxy.close());
+    const page = await fetch(proxy.url);
+    expect(page.headers.get("content-security-policy")).toBe(
+      "script-src 'self'; frame-ancestors 'self'",
+    );
+  });
+
+  it("keeps /__kim/ for kim: the review's handler answers, and nothing there reaches the app", async () => {
+    const app = await devServer();
+    const proxy = await startReviewProxy({
+      target: app.url,
+      script: "",
+      local: (incoming, outgoing, origin) => {
+        if (incoming.url !== "/__kim/review") return false;
+        outgoing.writeHead(200, { "content-type": "text/plain" }).end(origin);
+        return true;
+      },
+    });
+    cleanups.push(() => proxy.close());
+    const before = app.seen.length;
+    const review = await fetch(new URL("/__kim/review", proxy.origin));
+    expect(await review.text()).toBe(proxy.origin);
+    expect((await fetch(new URL("/__kim/else", proxy.origin))).status).toBe(
+      404,
+    );
+    expect(app.seen).toHaveLength(before);
   });
 
   it("takes a screenshot request from the picker, with the frame's cookies", async () => {

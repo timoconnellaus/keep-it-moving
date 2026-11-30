@@ -141,20 +141,11 @@ The repo's `.kim/` folder holds what earlier interviews kept: `designs/`, `mocku
 - **Mockups that use it link it** (`<link rel="stylesheet" href="../design-system/tokens.css">`) and use `var(--…)`. In the interview they are drawn with its current tokens, and `kim design pull` brings the tokens along with such a mockup. The tokens stay out of sight until you change them: then they appear on the Design canvas with the change highlighted, and every mockup using them redraws. When the user asks for a visual change ("make it blue"), decide whether it's the brand (change the token) or one screen (change that mockup), and say which in your reply, e.g. "changed `--accent` in the design system, which affects 3 mockups".
 - **Stopping writes them.** Run `kim session stop` inside the repo: it writes the kept items to `.kim/`, each design with an `.svg` preview drawn in a Chrome, Edge or Chromium on this machine (without one, the design is written and `previewsFailed` says why), (pulled items to their own path, new ones under `designs/`, `mockups/` or `plans/`), for the user to commit with the code. If a file changed since you pulled it, nothing is written and the interview stays running. Merge the saved `ours`, `theirs` and `base` versions, run `kim design rebase <session> <artifact> --file <merged>`, tell the user what you merged (the canvas now compares with the repo's current version), and stop again.
 
-## Review a running app
+## Reviewing what you built
 
-When the user should review what you built, not a mockup, put the running app itself on the canvas. It is framed from its dev server on this machine, so the user clicks through it, checks it at desktop, tablet and phone widths, and pins comments to it as on a mockup. It works only in a browser on the machine running the dev server.
+A mockup shows a design before it is built. Once the app runs, have the user review the running app itself with the live-review skill (`kim review start`): they click through it at each width and pin comments to it, and each one reaches you with its source line and a screenshot.
 
-```sh
-kim review serve <session-id> --run "npm run dev"     # or --url http://localhost:5173 for one already running
-kim review add <session-id> --route /checkout --route /cart --title "Checkout" --show
-```
-
-- `review serve` starts a proxy in front of the dev server, which adds kim's comment picker to every page, and prints its `url`. With `--run`, kim starts the server and reads the localhost URL it prints (`--url` overrides; `--timeout` gives it longer to start). The proxy keeps running while you work and stops with `kim session stop`, as does a server kim started. One it only attached to keeps running. A second `review serve` replaces the first, and `review status` and `review stop` cover the rest. If it fails, it prints the end of its log.
-- `review add` puts a live frame on the canvas for each route (the page at `url` when you give none). Size it as a mockup: say mobile or tablet in the title or description. Hot reload keeps working, so a frame shows your changes as you save them. When the dev server isn't answering, the frame says so. Start it again and the user reloads the frame.
-- **The first time**, Chrome may ask the user to allow the interviewer to reach apps on their device. Tell them to allow it. The app's sign-in cookies are kept for the frame alone, so they sign in once inside it.
-- **A pin on a live frame** also carries the `route` it was placed on, the React `component` it is in (`PayButton < Checkout`) and its `source` (`/src/Checkout.tsx:42`, in a React dev build; with React 19 it is mapped back through the dev server's source map, and `compiledSource` keeps the compiled position). It also carries the path of a `screenshot` of what the user saw, with the spot ringed: open that PNG to look. `screenshotError` says why there isn't one.
-- **The review loop:** when you pick up a pin, run `kim pin seen <session-id> <n>`. Once the change is in, run `kim pin fixed <session-id> <n>` and reply in the chat saying what you changed. The user then closes it or reopens it. A batch's `pins` lists the ones they closed or reopened since the last batch. A reopened pin still needs work, so read its `comment` and the chat. `kim pin list <session-id>` shows every pin and its state. Use the same loop for pins on mockups.
+Comments pinned to an interview's mockups have a loop of their own: when you pick up a pin, run `kim pin seen <session-id> <n>`; once the change is in, run `kim pin fixed <session-id> <n>` and reply in the chat saying what you changed. The user then closes it or reopens it. `kim pin list <session-id>` shows every pin and its state.
 
 ## Watch and adapt
 

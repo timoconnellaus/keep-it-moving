@@ -231,12 +231,95 @@ describe("kim skill install", () => {
     await kim(home, "skill", "install", "--agents", "claude,codex");
 
     const removed = await kim(home, "skill", "uninstall");
+    // Each skill kim ships, the interviewer first.
+    const review = (agent: string) =>
+      join(home, agent, "skills", "live-review");
     expect(removed.result.removed).toEqual([
       linkOf(home, ".claude"),
       linkOf(home, ".codex"),
       canonicalSkill(home),
+      review(".claude"),
+      review(".codex"),
+      canonicalSkill(home, "live-review"),
     ]);
   }, 30_000);
+});
+
+describe("the skills kim ships beside the interviewer", () => {
+  /** The bundled skills, with live-review beside the interviewer. */
+  function both(): SkillPaths {
+    const paths = setup();
+    const review = join(paths.source, "..", "live-review");
+    mkdirSync(review, { recursive: true });
+    writeFileSync(join(review, "SKILL.md"), "---\nname: live-review\n---\n");
+    return paths;
+  }
+  const reviewLink = (home: string, agent: string) =>
+    join(home, agent, "skills", "live-review");
+
+  it("are installed and linked with it, and removed with it", () => {
+    const paths = both();
+    const { home } = paths;
+    const result = installSkill(paths, ["claude", "pi"]);
+    const canonical = canonicalSkill(home, "live-review");
+    expect(skillText(canonical)).toContain("name: live-review");
+    expect(result.linked).toEqual([
+      linkOf(home, ".claude"),
+      linkOf(home, ".pi/agent"),
+      reviewLink(home, ".claude"),
+      reviewLink(home, ".pi/agent"),
+    ]);
+    expect(readlinkSync(reviewLink(home, ".claude"))).toBe(canonical);
+
+    // Dropping an agent drops both skills from it.
+    expect(installSkill(paths, ["claude"]).unlinked).toEqual([
+      linkOf(home, ".pi/agent"),
+      reviewLink(home, ".pi/agent"),
+    ]);
+    uninstallSkill(paths);
+    expect(existsSync(canonical)).toBe(false);
+    expect(existsSync(reviewLink(home, ".claude"))).toBe(false);
+  });
+
+  it("reach an install made before kim had them, where the interviewer is linked", () => {
+    const paths = setup();
+    const { home } = paths;
+    installSkill(paths, ["claude"]);
+    // A folder of the user's own in another agent stays theirs.
+    mkdirSync(linkOf(home, ".codex"), { recursive: true });
+    const review = join(paths.source, "..", "live-review");
+    mkdirSync(review, { recursive: true });
+    writeFileSync(join(review, "SKILL.md"), "one");
+
+    expect(refreshSkill(paths)).toBe(true);
+    const canonical = canonicalSkill(home, "live-review");
+    expect(skillText(canonical)).toBe("one");
+    expect(readlinkSync(reviewLink(home, ".claude"))).toBe(canonical);
+    expect(existsSync(reviewLink(home, ".codex"))).toBe(false);
+    expect(refreshSkill(paths)).toBe(false);
+
+    // And each is kept current on its own.
+    writeFileSync(join(review, "SKILL.md"), "two");
+    expect(refreshSkill(paths)).toBe(true);
+    expect(skillText(canonical)).toBe("two");
+  });
+
+  it("leave a folder of that name that kim didn't make", () => {
+    const paths = both();
+    const { home } = paths;
+    const canonical = canonicalSkill(home, "live-review");
+    mkdirSync(canonical, { recursive: true });
+    writeFileSync(join(canonical, "SKILL.md"), "mine");
+    const result = installSkill(paths, ["claude"]);
+    expect(result.skipped).toEqual([
+      expect.objectContaining({ path: canonical }),
+    ]);
+    // The interviewer still went in.
+    expect(result.linked).toEqual([linkOf(home, ".claude")]);
+    expect(skillText(canonical)).toBe("mine");
+    expect(refreshSkill(paths)).toBe(false);
+    expect(skillText(canonical)).toBe("mine");
+  });
 });
 
 describe("the agent checklist", () => {

@@ -10,6 +10,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { HookEvent } from "./hooks.js";
+import { isReviewId, REVIEW_ID } from "./reviewStore.js";
 
 /**
  * `kim hook <event>`: what an agent's hook runs. It remembers which
@@ -85,6 +86,9 @@ export const BINDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const CONTEXT_MAX = 9_500;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** An interview's id, or a review's: an agent session follows both. */
+const followed = (word: unknown): word is string =>
+  typeof word === "string" && (UUID.test(word) || REVIEW_ID.test(word));
 /** An interview sent to the user, by its token or its page's URL. */
 const SENT = /^(?:https?:\/\/[^\s]*\/s\/)?([A-Za-z0-9_-]{32})$/;
 /** Inbox commands that name the interview first. */
@@ -177,29 +181,42 @@ export function bindingChanges(payload: HookPayload): {
       if (token) inbox.push(token);
       continue;
     }
-    const ids = [action, ...rest].filter(
-      (word): word is string => word !== undefined && UUID.test(word),
-    );
-    if (group === "session" && (action === "stop" || action === "delete"))
+    const ids = [action, ...rest].filter(followed);
+    if (
+      (group === "session" && (action === "stop" || action === "delete")) ||
+      (group === "review" && action === "stop")
+    )
       unbind.push(...ids);
     else if (ids[0]) bind.push(ids[0]);
     if (group === "session" && action === "resume" && ids[0])
       started.push(ids[0]);
     if (group === "session" && ["create", "resume", "show"].includes(action!))
       printsSession = true;
-    if (group === "ask" || (group === "session" && action === "create"))
+    if (
+      group === "ask" ||
+      (group === "session" && action === "create") ||
+      (group === "review" && action === "start")
+    )
       startsNew = true;
   }
   for (const line of responseText(payload.tool_response).split("\n")) {
     if (!line.trim().startsWith("{")) continue;
     try {
-      const value = JSON.parse(line) as { interviewId?: unknown; id?: unknown };
+      const value = JSON.parse(line) as {
+        interviewId?: unknown;
+        reviewId?: unknown;
+        id?: unknown;
+      };
       const id =
         typeof value.interviewId === "string" && UUID.test(value.interviewId)
           ? value.interviewId
-          : printsSession && typeof value.id === "string" && UUID.test(value.id)
-            ? value.id
-            : null;
+          : typeof value.reviewId === "string" && REVIEW_ID.test(value.reviewId)
+            ? value.reviewId
+            : printsSession &&
+                typeof value.id === "string" &&
+                UUID.test(value.id)
+              ? value.id
+              : null;
       if (!id) continue;
       bind.push(id);
       if (startsNew) started.push(id);
@@ -231,6 +248,10 @@ export function formatBatch(
   interviewId: string,
   batch: Batch,
 ): string {
+  if (isReviewId(interviewId)) {
+    const json = JSON.stringify({ ...batch, events: undefined });
+    return `Keep it moving: comments on review ${interviewId} ${ARRIVED[event]}. Act on them exactly as on \`kim review wait\` output.\n${json.length > CONTEXT_MAX ? `${json.slice(0, CONTEXT_MAX)}… (cut short; run \`kim review pins ${interviewId}\`)` : json}`;
+  }
   const intro = `Keep it moving: answers to interview ${interviewId} ${ARRIVED[event]}. Act on them exactly as on \`kim wait\` output.`;
   let json = JSON.stringify({ interviewId, ...batch });
   // The answers and messages matter; the raw events can go.
@@ -491,7 +512,11 @@ export type StopWaitOutcome =
 const fromUser = (batch: Batch) =>
   Boolean(
     (Array.isArray(batch.answers) && batch.answers.length) ||
-    (Array.isArray(batch.messages) && batch.messages.length),
+    (Array.isArray(batch.messages) && batch.messages.length) ||
+    // A review's: pins placed, reopened or closed, or the review finished.
+    (Array.isArray(batch.pins) && batch.pins.length) ||
+    (Array.isArray(batch.closed) && batch.closed.length) ||
+    batch.finished === true,
   );
 
 /** After the first interview's answers, how long the others get to send theirs too. */
@@ -598,10 +623,14 @@ export async function runStop(
   if (!waiting.length || clock() - started < deps.waitMs / 2) return null;
   const ids = waiting.map(({ interviewId }) => interviewId);
   const [only] = ids;
+  const stop = (id: string) =>
+    isReviewId(id) ? `kim review stop ${id}` : `kim session stop ${id}`;
   const text =
     ids.length === 1
-      ? `interview ${only} is still running and nothing new has arrived. If you have nothing else to do, end your turn again to keep waiting; when the interview is done, stop it with \`kim session stop ${only}\`.`
-      : `interviews ${ids.join(", ")} are still running and nothing new has arrived. If you have nothing else to do, end your turn again to keep waiting; when one is done, stop it with \`kim session stop <id>\`.`;
+      ? `${isReviewId(only!) ? "review" : "interview"} ${only} is still running and nothing new has arrived. If you have nothing else to do, end your turn again to keep waiting; when ${isReviewId(only!) ? "the review" : "the interview"} is done, stop it with \`${stop(only!)}\`.`
+      : ids.some(isReviewId)
+        ? `${ids.join(", ")} are still running and nothing new has arrived. If you have nothing else to do, end your turn again to keep waiting; when one is done, stop it with ${ids.map((id) => `\`${stop(id)}\``).join(" or ")}.`
+        : `interviews ${ids.join(", ")} are still running and nothing new has arrived. If you have nothing else to do, end your turn again to keep waiting; when one is done, stop it with \`kim session stop <id>\`.`;
   return { text: `Keep it moving: ${text}` };
 }
 

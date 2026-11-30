@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { findBrowser } from "../src/render.js";
@@ -366,6 +366,9 @@ describe("the CLI package", () => {
       "package/dist/hooks.js",
       "package/dist/render.js",
       "package/dist/review.js",
+      "package/dist/reviewPage.js",
+      "package/dist/reviewServer.js",
+      "package/dist/reviewStore.js",
       "package/dist/sealedApi.js",
       "package/dist/server/artifactView.js",
       "package/dist/server/designPage.js",
@@ -375,7 +378,6 @@ describe("the CLI package", () => {
       "package/dist/shared/bindings.js",
       "package/dist/shared/crypto.js",
       "package/dist/shared/designs.js",
-      "package/dist/shared/live.js",
       "package/dist/shared/questions.js",
       "package/dist/shared/remote.js",
       "package/dist/shared/schema.js",
@@ -385,6 +387,7 @@ describe("the CLI package", () => {
       "package/dist/update.js",
       "package/package.json",
       "package/skills/interviewer/SKILL.md",
+      "package/skills/live-review/SKILL.md",
     ]);
     const manifest = JSON.parse(
       (await exec("tar", ["-xzOf", tarball, "package/package.json"])).stdout,
@@ -1046,10 +1049,10 @@ describe("design", { timeout: 30_000 }, () => {
   });
 });
 
-describe("review serve", () => {
-  it("starts the dev server and a proxy, and session stop stops both", async () => {
-    const { address, store } = await listeningHarness();
-    const session = store.createSession("", { title: "Review" });
+describe("review start", () => {
+  it("serves a running app with its review, takes the user's pins to the agent, and stops both", async () => {
+    // A review is all on this machine: the service is never asked.
+    const address = "http://127.0.0.1:9";
     const dir = tempDir();
     const server = join(dir, "dev-server.mjs");
     writeFileSync(
@@ -1068,131 +1071,189 @@ server.listen(0, "127.0.0.1", () => {
     const run = async (...args: string[]) =>
       JSON.parse((await kimWith(address, extra, ...args)).stdout);
 
-    const served = await run(
+    const started = await run(
       "review",
-      "serve",
-      session.id,
+      "start",
       "--run",
       `"${process.execPath}" "${server}"`,
-      "--timeout",
-      "20",
-    );
-    expect(served.url).toMatch(/^http:\/\/localhost:\d+\/$/);
-    expect(served.target).toMatch(/^http:\/\/localhost:\d+\/$/);
-    const page = await fetch(served.url);
-    expect(await page.text()).toContain('<script src="/__kim/picker.js">');
-    expect(page.headers.get("content-security-policy")).toBe(
-      `frame-ancestors ${new URL(address).origin}`,
-    );
-    const picker = await (
-      await fetch(new URL("/__kim/picker.js", served.url))
-    ).text();
-    expect(picker).toContain("kim-picked");
-
-    const status = await run("review", "status", session.id);
-    expect(status.reviews).toEqual([
-      expect.objectContaining({ status: "ready", running: true }),
-    ]);
-
-    // Serving again replaces it on the same port: frames that name it still work.
-    const again = await run(
-      "review",
-      "serve",
-      session.id,
-      "--run",
-      `"${process.execPath}" "${server}"`,
-      "--timeout",
-      "20",
-    );
-    expect(again.url).toBe(served.url);
-    await expect(fetch(served.target)).rejects.toThrow();
-    expect((await fetch(again.url)).ok).toBe(true);
-
-    // A live frame per route, framed by the proxy's URL.
-    const added = await run(
-      "review",
-      "add",
-      session.id,
-      "--route",
-      "/",
+      "--title",
+      "Checkout",
       "--route",
       "/cart",
-      "--title",
-      "Shop",
+      "--timeout",
+      "20",
     );
-    expect(
-      added.artifacts.map((item: { title: string; kind: string }) => [
-        item.kind,
-        item.title,
-      ]),
-    ).toEqual([
-      ["live", "Shop · /"],
-      ["live", "Shop · /cart"],
-    ]);
-    expect(
-      store
-        .getSession(session.id, "")
-        .artifacts.map((artifact) => artifact.content),
-    ).toEqual([served.url, new URL("/cart", served.url).href]);
+    const id: string = started.reviewId;
+    expect(id).toMatch(/^rv_[a-z0-9]{12}$/);
+    expect(started.url).toMatch(/^http:\/\/localhost:\d+\/__kim\/review$/);
+    expect(started.target).toMatch(/^http:\/\/localhost:\d+\/$/);
 
-    // A pin's screenshot, as the proxy saves it, reaches the agent as a path
-    // (the proxy's own part is tested with the renderer, in review.test.ts).
-    const shot = "abcdefghij0123456789wxyz";
-    const shots = join(dirname(served.log), "shots");
-    mkdirSync(shots, { recursive: true });
-    writeFileSync(join(shots, `${shot}.png`), PNG);
-    store.addChatMessage(session.id, "user", {
-      text: "Bigger",
-      pin: {
-        artifactId: added.artifacts[0].id,
-        element: "page",
-        x: 20,
-        y: 20,
-        fx: 0,
-        fy: 0,
-        width: 800,
-        route: "/",
-        shot,
-      },
-    });
-    expect((await run("pin", "seen", session.id, "1")).pins[0].state).toBe(
-      "seen",
+    // The app, with the picker, framed only by the review beside it.
+    const app = await fetch(started.app);
+    expect(await app.text()).toContain('<script src="/__kim/picker.js">');
+    expect(app.headers.get("content-security-policy")).toBe(
+      "frame-ancestors 'self'",
     );
-    const [listed] = (await run("pin", "list", session.id)).pins;
+    const picker = await (
+      await fetch(new URL("/__kim/picker.js", started.url))
+    ).text();
+    expect(picker).toContain("kim-picked");
+    expect(await (await fetch(started.url)).text()).toContain("Finish review");
+
+    const status = await run("review", "status", id);
+    expect(status.reviews).toEqual([
+      expect.objectContaining({
+        reviewId: id,
+        title: "Checkout",
+        status: "ready",
+        running: true,
+      }),
+    ]);
+    expect(status.reviews[0]).not.toHaveProperty("token");
+
+    // The page, as the user: a pin on the app.
+    const page = (path: string, body: unknown) =>
+      fetch(new URL(`/__kim/api/${path}`, started.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-kim": "1" },
+        body: JSON.stringify(body),
+      });
+    const shot = "abcdefghij0123456789wxyz";
+    expect(
+      (
+        await page("pins", {
+          comment: "Bigger",
+          element: 'button "Pay"',
+          selector: "#pay",
+          fx: 0.5,
+          fy: 0.5,
+          x: 20,
+          y: 20,
+          width: 800,
+          route: "/cart",
+          component: "PayButton < Cart",
+          source: "/src/Cart.tsx:42",
+          shot,
+        })
+      ).status,
+    ).toBe(200);
+
+    const batch = await run("review", "wait", id, "--timeout", "10");
+    expect(batch).toMatchObject({ reviewId: id, openPins: 1, closed: [] });
+    expect(batch.pins).toEqual([
+      expect.objectContaining({
+        n: 1,
+        state: "open",
+        comment: "Bigger",
+        element: 'button "Pay"',
+        route: "/cart",
+        component: "PayButton < Cart",
+        source: "/src/Cart.tsx:42",
+        thread: [],
+      }),
+    ]);
+    // Delivered: the next wait has nothing.
+    expect((await run("review", "wait", id, "--timeout", "0")).pins).toEqual(
+      [],
+    );
+
+    expect((await run("review", "seen", id, "1")).pins[0].state).toBe("seen");
+    expect(
+      (await run("review", "fixed", id, "1", "--reply", "Made it bigger"))
+        .pins[0].state,
+    ).toBe("fixed");
+    await run("review", "reply", id, "On", "to", "the", "rest");
+    const [listed] = (await run("review", "pins", id)).pins;
     expect(listed).toMatchObject({
       n: 1,
-      state: "seen",
-      comment: "Bigger",
-      screenshot: join(shots, `${shot}.png`),
+      state: "fixed",
+      thread: [{ author: "agent", text: "Made it bigger" }],
     });
 
-    const stopped = await run("session", "stop", session.id, "--no-write");
-    expect(stopped.review).toMatchObject({
+    // The user reopens it by saying what's still wrong, then finishes.
+    await page("messages", { text: "Still small on a phone", pin: 1 });
+    await page("finish", {});
+    const last = await run("review", "wait", id, "--timeout", "10");
+    expect(last).toMatchObject({ finished: true, status: "finished" });
+    expect(last.pins).toEqual([
+      expect.objectContaining({ n: 1, state: "open" }),
+    ]);
+    expect(last.messages).toEqual([
+      expect.objectContaining({ text: "Still small on a phone", pin: 1 }),
+    ]);
+
+    const stopped = await run("review", "stop", id);
+    expect(stopped).toMatchObject({
+      reviewId: id,
       stopped: true,
       serverStopped: true,
+      pins: 1,
+      notClosed: [1],
     });
-    await expect(fetch(served.url)).rejects.toThrow();
-    await expect(fetch(again.target)).rejects.toThrow();
+    await expect(fetch(started.url)).rejects.toThrow();
+    await expect(fetch(started.target)).rejects.toThrow();
     expect((await run("review", "status")).reviews).toEqual([]);
-  }, 40_000);
+    // What it left can still be read.
+    expect(await run("review", "pins", id)).toMatchObject({
+      running: false,
+      pins: [expect.objectContaining({ n: 1, comment: "Bigger" })],
+    });
+    expect((await run("review", "status", "--all")).reviews).toEqual([
+      expect.objectContaining({ reviewId: id, status: "stopped" }),
+    ]);
 
-  it("refuses a stopped interview", async () => {
-    const { address, store } = await listeningHarness();
-    const session = store.createSession("", { title: "Done" });
-    store.setSessionStatus(session.id, "stopped");
+    // Resumed, it is served as it was started, on the page the user had
+    // open, with its pins, and open for review again though it was finished.
+    const resumed = await run("review", "resume", id);
+    expect(resumed).toMatchObject({
+      reviewId: id,
+      url: started.url,
+      resumed: true,
+    });
+    expect((await fetch(resumed.app)).ok).toBe(true);
+    expect(await run("review", "pins", id)).toMatchObject({
+      status: "active",
+      running: true,
+      pins: [expect.objectContaining({ n: 1, comment: "Bigger" })],
+    });
+    expect(await run("review", "resume", id)).toMatchObject({
+      resumed: false,
+      url: started.url,
+    });
+    await run("review", "stop", id);
+    await expect(fetch(started.url)).rejects.toThrow();
+  }, 60_000);
+
+  it("refuses an id that isn't a review's, and a review that isn't running", async () => {
     const dir = tempDir();
+    const extra = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") };
+    await expect(
+      kimWith("http://127.0.0.1:9", extra, "review", "pins", "../../etc"),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("isn't a review's id"),
+    });
     await expect(
       kimWith(
-        address,
-        { HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") },
+        "http://127.0.0.1:9",
+        extra,
         "review",
-        "serve",
-        session.id,
-        "--url",
-        "http://localhost:5173",
+        "seen",
+        "rv_aaaaaaaaaaaa",
+        "1",
       ),
     ).rejects.toMatchObject({
       stderr: expect.stringContaining("isn't running"),
+    });
+    await expect(
+      kimWith(
+        "http://127.0.0.1:9",
+        extra,
+        "review",
+        "resume",
+        "rv_aaaaaaaaaaaa",
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("No review rv_aaaaaaaaaaaa"),
     });
   });
 });

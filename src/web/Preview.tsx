@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ControlValues } from "../shared/bindings.js";
 import type { ArtifactView, PinView } from "../shared/schema.js";
-import { framed } from "../shared/workspace.js";
 import { frameSize } from "./canvasLayout.js";
 import {
   ArtifactDocument,
@@ -197,18 +196,17 @@ export function Preview({
     observer.observe(body);
     return () => observer.disconnect();
   }, []);
-  const html = framed(artifact);
+  const html = artifact.format === "html";
   // A system design isn't a page at a device width: its viewer fits and
   // zooms it to whatever room it has, so it takes the whole pane.
   const design = artifact.kind === "design";
   const pinsKey = JSON.stringify(pins);
-  const showPins = () =>
-    frame.ref.current?.contentWindow?.postMessage(
-      { type: "kim-pins", pins: JSON.parse(pinsKey) as PinView[] },
-      "*",
-    );
   useEffect(() => {
-    if (html && loaded === frameKey) showPins();
+    if (html && loaded === frameKey)
+      frame.ref.current?.contentWindow?.postMessage(
+        { type: "kim-pins", pins: JSON.parse(pinsKey) as PinView[] },
+        "*",
+      );
   }, [html, loaded, frameKey, pinsKey]);
 
   const page = frameSize(artifact).w;
@@ -424,9 +422,6 @@ export function Preview({
                     onLoad={() => {
                       frame.onLoad();
                       setLoaded(frameKey);
-                      // A running app reloads itself (hot reload, a link):
-                      // each new page draws the pins again.
-                      showPins();
                     }}
                   />
                 ) : (

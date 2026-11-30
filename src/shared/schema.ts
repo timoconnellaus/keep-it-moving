@@ -4,7 +4,6 @@ import { literalLineBreaks } from "./text.js";
 export { literalLineBreaks };
 import { CONTROL_PATTERN, UNIT_PATTERN } from "./bindings.js";
 import { isPublicKey, isSealed, type PublicKey } from "./crypto.js";
-import { isLiveUrl, LIVE_URL_HINT } from "./live.js";
 
 export const questionTypes = [
   "text",
@@ -117,8 +116,6 @@ export const artifactKinds = [
   "mockup",
   "design",
   "tokens",
-  // A running app, framed from its dev server through `kim review serve`.
-  "live",
 ] as const;
 export type ArtifactKind = (typeof artifactKinds)[number];
 
@@ -191,10 +188,6 @@ export const ArtifactInputSchema = z
   .refine((input) => (input.kind === "design") === Boolean(input.designType), {
     message: "A design needs designType, and only a design has one",
     path: ["designType"],
-  })
-  .refine((input) => input.kind !== "live" || isLiveUrl(input.content), {
-    message: LIVE_URL_HINT,
-    path: ["content"],
   });
 export const ArtifactPatchSchema = z
   .object(artifactFields)
@@ -232,19 +225,6 @@ export const PinInputSchema = z.object({
   fy: fraction,
   /** The document's width when the pin was placed. */
   width: z.number().finite().positive().max(10_000),
-  // A pin on a running app (a live frame) says more, since the page changes:
-  /** The page's path, query and hash, as the app routes them. */
-  route: z.string().trim().min(1).max(2_000).nullable().optional(),
-  /** The React components it is in, innermost first (`PayButton < Checkout`). */
-  component: z.string().trim().min(1).max(300).nullable().optional(),
-  /** Where in the source the element is written, `src/Pay.tsx:42`, when the dev build says. */
-  source: z.string().trim().min(1).max(1_000).nullable().optional(),
-  /** The screenshot `kim review serve` took when the pin was placed, on the agent's machine. */
-  shot: z
-    .string()
-    .regex(/^[a-z0-9]{16,40}$/)
-    .nullable()
-    .optional(),
 });
 export type PinInput = z.input<typeof PinInputSchema>;
 /**
@@ -376,14 +356,7 @@ export interface RepoView {
   /** It differs from the repo copy it was pulled from. */
   changed: boolean;
 }
-export const artifactFormats = [
-  "markdown",
-  "html",
-  "svg",
-  "text",
-  // A page on this machine's dev server, framed by its URL (the content).
-  "live",
-] as const;
+export const artifactFormats = ["markdown", "html", "svg", "text"] as const;
 export type ArtifactFormat = (typeof artifactFormats)[number];
 export type StageSource = "agent" | "user";
 /** A codebase interviews belong to, with a colour that stays the same everywhere. */
@@ -643,9 +616,6 @@ export const SealedChatInputSchema = ChatInputSchema.extend({
   pin: PinInputSchema.extend({
     element: sealedText(300),
     selector: sealedText(1_000).nullable().default(null),
-    route: sealedText(2_000).nullable().optional(),
-    component: sealedText(300).nullable().optional(),
-    source: sealedText(1_000).nullable().optional(),
   })
     .nullable()
     .optional(),

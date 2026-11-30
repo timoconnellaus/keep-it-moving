@@ -429,7 +429,7 @@ async function capture(
   return { png: Buffer.from(data, "base64"), height };
 }
 
-/** A running app's page, as `kim review serve` sees it when a pin is placed. */
+/** A running app's page, as a review (`kim review start`) sees it when a pin is placed. */
 export interface LiveShot {
   /** The page through the review proxy. */
   url: string;

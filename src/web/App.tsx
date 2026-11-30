@@ -467,10 +467,6 @@ export function App() {
       fx: pin.fx,
       fy: pin.fy,
       width: pin.width,
-      route: pin.route ?? null,
-      component: pin.component ?? null,
-      source: pin.source ?? null,
-      shot: pin.shot ?? null,
       n: Math.max(0, ...sentPins.map((sent) => sent.n)) + 1,
       title: pin.title,
     });

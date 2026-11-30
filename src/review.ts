@@ -14,10 +14,15 @@ import type { Duplex } from "node:stream";
 
 /**
  * Reviewing a running app: a proxy in front of its dev server that adds the
- * comment picker to every page and lets the interviewer frame it. It stays
- * on this machine (loopback only), and nothing it serves passes through the
- * service.
+ * comment picker to every page and serves the review's own page beside it,
+ * under /__kim/ on the same origin. It stays on this machine (loopback
+ * only), and nothing it serves passes through the service.
  */
+
+/** Everything under here is kim's, not the app's. */
+export const KIM_PREFIX = "/__kim/";
+/** The review's page: the app in a frame, with its pins beside it. */
+export const REVIEW_PATH = "/__kim/review";
 
 /** Where the proxy serves the picker, on the app's own origin. */
 export const PICKER_PATH = "/__kim/picker.js";
@@ -59,7 +64,7 @@ export function injectPicker(html: string): string {
 
 /**
  * A response's CSP with its frame-ancestors replaced by ours, so only the
- * interviewer may frame the app, whatever the app allowed.
+ * review's page may frame the app, whatever the app allowed.
  */
 export function withFrameAncestors(
   csp: string | undefined,
@@ -92,8 +97,18 @@ export interface ReviewProxyOptions {
   target: URL;
   /** The port to listen on; a free one when left out. */
   port?: number | undefined;
-  /** Origins that may frame the app: the interviewer's site. */
-  ancestors: string[];
+  /** What may frame the app: the review's page, on the same origin, unless given. */
+  ancestors?: string[];
+  /**
+   * Answers a request under /__kim/ other than the picker and a
+   * screenshot: the review's page and its API. `origin` is the proxy's.
+   * False leaves it to a 404.
+   */
+  local?: (
+    incoming: IncomingMessage,
+    outgoing: ServerResponse,
+    origin: string,
+  ) => boolean;
   /** The picker's source, served at PICKER_PATH. */
   script: string;
   /**
@@ -270,20 +285,24 @@ export async function mapSource(
 }
 
 /**
- * A cookie the app sets, made to work in the interviewer's frame: the app
- * is framed by another site there, where a browser only sends a cookie
- * marked SameSite=None (and so Secure, which localhost allows over http),
- * kept apart from the app's own cookies (Partitioned).
+ * A source as the dev server names it (`/Home.tsx:94`, from the server's
+ * own root) as its file from the folder the agent works in
+ * (`/src/web/Home.tsx:94`): unchanged when that file is there, else the one
+ * tracked file whose path ends with it. Left alone when none or several do.
  */
-export function framedCookie(cookie: string): string {
-  const kept = cookie
-    .split(";")
-    .map((part) => part.trim())
-    .filter(
-      (part, index) =>
-        index === 0 || !/^(samesite|secure|partitioned)\b/i.test(part),
-    );
-  return [...kept, "SameSite=None", "Secure", "Partitioned"].join("; ");
+export function locateSource(
+  source: string,
+  exists: (path: string) => boolean,
+  tracked: () => string[],
+): string {
+  const parts = /^(\/[^:]+)((?::\d+)*)$/.exec(source);
+  if (!parts) return source;
+  const [, path, at] = parts;
+  if (exists(path!.slice(1))) return source;
+  const found = tracked().filter(
+    (file) => file === path!.slice(1) || file.endsWith(path!),
+  );
+  return found.length === 1 ? `/${found[0]}${at}` : source;
 }
 
 export interface ReviewProxy {
@@ -298,14 +317,15 @@ export interface ReviewProxy {
  * Starts the proxy on localhost. Requests go to the target as if made to
  * it directly (its Host, Origin and Referer), so dev servers' host and
  * CSRF checks pass, and websockets pass through for HMR. HTML pages get
- * the picker; every response may be framed by the interviewer, and by
- * nothing else. Cookies the app sets are rewritten to work in that frame
- * (see framedCookie), so the user signs in to the app inside it once.
+ * the picker; every response may be framed by the review's page, which is
+ * on the same origin, and by nothing else. The frame is the app's own
+ * site, so its cookies and sign-in work as they do in a tab.
  */
 export async function startReviewProxy(
   options: ReviewProxyOptions,
 ): Promise<ReviewProxy> {
   const { target } = options;
+  const ancestors = options.ancestors ?? ["'self'"];
   let origin = "";
   const toTarget = (value: string) =>
     value.startsWith(origin)
@@ -341,12 +361,10 @@ export async function startReviewProxy(
     delete out["x-frame-options"];
     out["content-security-policy"] = withFrameAncestors(
       one(headers["content-security-policy"]),
-      options.ancestors,
+      ancestors,
     );
     if (typeof headers.location === "string")
       out.location = fromTarget(headers.location);
-    if (headers["set-cookie"])
-      out["set-cookie"] = headers["set-cookie"].map(framedCookie);
     return out;
   };
 
@@ -397,6 +415,12 @@ export async function startReviewProxy(
       outgoing.end(options.script);
       return;
     }
+    if (incoming.url?.startsWith(KIM_PREFIX)) {
+      if (options.local?.(incoming, outgoing, origin)) return;
+      incoming.resume();
+      outgoing.writeHead(404, { "cache-control": "no-store" }).end();
+      return;
+    }
     const send = target.protocol === "https:" ? httpsRequest : httpRequest;
     const upstream = send(
       {
@@ -440,10 +464,7 @@ export async function startReviewProxy(
       if (outgoing.headersSent) return void outgoing.destroy();
       outgoing.writeHead(502, {
         "content-type": "text/html; charset=utf-8",
-        "content-security-policy": withFrameAncestors(
-          undefined,
-          options.ancestors,
-        ),
+        "content-security-policy": withFrameAncestors(undefined, ancestors),
         "cache-control": "no-store",
       });
       outgoing.end(offlinePage(target.href));
@@ -549,5 +570,5 @@ function offlinePage(target: string): string {
   const escaped = target.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   return `<!doctype html><meta charset="utf-8"><title>Dev server offline</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;color:#3a3d42;background:#f6f6f4}main{max-width:34rem;padding:24px}code{background:#e9e9e5;padding:2px 6px;border-radius:4px}</style>
-<main><h1 style="font-size:18px">The dev server isn't answering</h1><p>Nothing answered at <code>${escaped}</code>. Start it again and reload this frame.</p></main>`;
+<main><h1 style="font-size:18px">The dev server isn't answering</h1><p>Nothing answered at <code>${escaped}</code>. Start it again and reload.</p></main>`;
 }

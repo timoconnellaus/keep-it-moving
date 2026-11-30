@@ -1624,8 +1624,7 @@ function batchSummary(session: SessionView, events: InterviewEvent[]) {
                   x: Math.round(message.pin.x),
                   y: Math.round(message.pin.y),
                   width: Math.round(message.pin.width),
-                  // On a running app: the page, the code, and what it looked like.
-                  ...pinExtras(message.pin),
+                  ...pinProgress(message.pin),
                 },
               }
             : {}),
@@ -1650,7 +1649,7 @@ function batchSummary(session: SessionView, events: InterviewEvent[]) {
             artifact: titles.get(message.pin.artifactId) ?? null,
             element: message.pin.element,
             comment: message.text,
-            ...pinExtras(message.pin),
+            ...pinProgress(message.pin),
           },
         ];
       }),
@@ -1678,15 +1677,9 @@ function batchSummary(session: SessionView, events: InterviewEvent[]) {
   };
 }
 
-/** What a pin on a running app adds: its page, its code, and its screenshot. */
-function pinExtras(pin: PinView) {
-  return {
-    ...(pin.route ? { route: pin.route } : {}),
-    ...(pin.component ? { component: pin.component } : {}),
-    ...(pin.source ? { source: pin.source } : {}),
-    ...(pin.shot ? { shot: pin.shot } : {}),
-    ...(pin.state && pin.state !== "open" ? { state: pin.state } : {}),
-  };
+/** Where a pin is in the loop, once it has moved on from open. */
+function pinProgress(pin: PinView) {
+  return pin.state && pin.state !== "open" ? { state: pin.state } : {};
 }
 
 /** Which interview sent to them this is, as the assignee's agent sees it. */

@@ -890,40 +890,6 @@ describe("questionnaire UI seam", () => {
       expect(iframe).not.toHaveAttribute("sandbox");
     });
 
-    it("frames a running app from its loopback URL, with its own origin", async () => {
-      const session = withoutPlan(workspace());
-      session.artifacts = [
-        artifact({
-          id: "live",
-          kind: "live",
-          format: "live",
-          title: "Checkout",
-          content: "http://localhost:4417/checkout",
-        }),
-        artifact({
-          id: "elsewhere",
-          kind: "live",
-          format: "live",
-          title: "Elsewhere",
-          content: "https://example.com/",
-        }),
-      ];
-      serve(session);
-      render(<App />);
-      await vi.waitFor(() =>
-        expect(frame("Checkout")?.querySelector("iframe")).toBeTruthy(),
-      );
-      const iframe = frame("Checkout")!.querySelector("iframe")!;
-      expect(iframe.getAttribute("src")).toBe("http://localhost:4417/checkout");
-      expect(iframe.getAttribute("sandbox")).toContain("allow-same-origin");
-      expect(iframe.getAttribute("allow")).toContain("local-network-access");
-      // Only an app on this machine is framed with its own origin.
-      expect(
-        frame("Elsewhere")?.querySelector("iframe")?.getAttribute("src") ??
-          null,
-      ).toBeNull();
-    });
-
     it("lights up the frame of the option under the pointer, and marks the one chosen", async () => {
       serve(layoutQuestion(workspace()));
       render(<App />);

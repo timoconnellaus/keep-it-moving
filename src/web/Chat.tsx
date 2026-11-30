@@ -12,10 +12,6 @@ import type {
 } from "../shared/schema.js";
 import { encryption } from "./keys.js";
 
-/** An optional text, sealed in an encrypted interview. */
-const sealed = async (kid: string | null, value: string | null | undefined) =>
-  value ? encryption.sealFor(kid, value) : null;
-
 /** A comment's pin, placed on the canvas and waiting for its message. */
 export type PinDraft = PinView & { title: string };
 
@@ -118,13 +114,6 @@ export function Chat({
               fx: chat.pin.fx,
               fy: chat.pin.fy,
               width: chat.pin.width,
-              // A running app's: sealed like the element, since they name its code.
-              ...(chat.pin.route && {
-                route: await sealed(session.kid, chat.pin.route),
-                component: await sealed(session.kid, chat.pin.component),
-                source: await sealed(session.kid, chat.pin.source),
-                shot: chat.pin.shot ?? null,
-              }),
             },
           }),
         }),
@@ -380,7 +369,6 @@ function Message({
           <span className="chat-chip pinned">
             <span>
               Pin {message.pin.n} · {message.pin.element} · {pinned}
-              {message.pin.route ? ` · ${message.pin.route}` : ""}
             </span>
           </span>
         )}

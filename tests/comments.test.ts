@@ -21,7 +21,11 @@ describe("the comments script", () => {
     vi.restoreAllMocks();
   });
 
-  const start = (options?: { live: boolean }) => {
+  const start = (options?: {
+    live: boolean;
+    colours?: Record<string, string>;
+    inks?: Record<string, string>;
+  }) => {
     const iframe = document.createElement("iframe");
     document.body.append(iframe);
     frame = iframe.contentWindow!;
@@ -35,7 +39,7 @@ describe("the comments script", () => {
     (
       new Function(`return ${COMMENTS_SOURCE}`)() as (
         win: Window,
-        options?: { live: boolean },
+        options?: object,
       ) => void
     )(frame, options);
   };
@@ -299,6 +303,50 @@ describe("the comments script", () => {
       );
       const marks = [...frame.document.querySelectorAll("[aria-hidden] span")];
       expect(marks.map((mark) => mark.textContent)).toEqual(["1"]);
+    });
+
+    it("outlines what's under the pointer, and draws each pin state in the colour it's given", () => {
+      start({
+        live: true,
+        colours: { open: "#1f6bff", fixed: "#ffd23f" },
+        inks: { fixed: "#0e0f11" },
+      });
+      pointAt($("h1"));
+      const tell = (data: object) =>
+        frame.dispatchEvent(
+          new MessageEvent("message", { data, source: frame.parent }),
+        );
+      const boxes = () => [
+        ...frame.document.querySelectorAll<HTMLElement>("[aria-hidden] div"),
+      ];
+      tell({ type: "kim-hover", x: 30, y: 20 });
+      expect(boxes()).toHaveLength(1);
+      expect(boxes()[0]!.style.left).toBe("18px");
+      // No point: the pointer left.
+      tell({ type: "kim-hover" });
+      expect(boxes()).toHaveLength(0);
+
+      const at = { element: "x", selector: "h1", fx: 0, fy: 0, x: 0, y: 0 };
+      tell({
+        type: "kim-pins",
+        pins: [
+          { ...at, n: 1, width: 1024, route: here(), state: "open" },
+          { ...at, n: 2, width: 1024, route: here(), state: "fixed" },
+        ],
+      });
+      const marks = [
+        ...frame.document.querySelectorAll<HTMLElement>("[aria-hidden] span"),
+      ];
+      expect(marks.map((mark) => mark.style.color)).toEqual([
+        "rgb(255, 255, 255)",
+        "rgb(14, 15, 17)",
+      ]);
+      // Asked to show a pin, it scrolls to its element and rings it.
+      const scrolled = vi.fn();
+      $("h1").scrollIntoView = scrolled;
+      tell({ type: "kim-focus", n: 2 });
+      expect(scrolled).toHaveBeenCalled();
+      expect(boxes()).toHaveLength(1);
     });
 
     it("leaves a mockup's picks as they were", () => {

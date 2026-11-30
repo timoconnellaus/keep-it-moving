@@ -127,17 +127,23 @@ export const APPLIER_SOURCE = `(function (window, initial) {
  * it. Pins are drawn in their state's colour, and closed ones not at all.
  *
  * Run as `(source)(window, { live: true })` in a running app (`kim review
- * serve` adds it to every page), it also says which route the element is
+ * start` adds it to every page), it also says which route the element is
  * on and, in a React dev build, which components it is in and where it is
  * written; it asks the proxy for a screenshot of the moment, by an id it
  * sends with the pick; and it draws only the pins placed on the route it
- * is showing.
+ * is showing. There `{ type: "kim-hover", x, y }` outlines the element
+ * under that point (no point clears it), and `{ type: "kim-focus", n }`
+ * scrolls to pin n's element. `colours` and `inks` in the options give
+ * each pin state its own.
  */
 export const COMMENTS_SOURCE = `(function (window, options) {
   var document = window.document;
   var live = Boolean(options && options.live);
   var PINK = "#f2357b";
-  var STATE_COLOURS = { open: PINK, seen: "#c27c00", fixed: "#1f8a4c" };
+  var STATE_COLOURS = (options && options.colours) || { open: PINK, seen: "#c27c00", fixed: "#1f8a4c" };
+  var INKS = (options && options.inks) || {};
+  var MARK = STATE_COLOURS.open || PINK;
+  var hovered = null;
   var BLOCK = "button, a, input, select, textarea, label, summary, h1, h2, h3, h4, h5, h6, p, li, td, th, img, svg, figure, figcaption, blockquote";
   var TEXTUAL = /^(button|a|label|summary|h[1-6]|p|li|td|th|figcaption|blockquote)$/;
   var layer = null;
@@ -297,17 +303,39 @@ export const COMMENTS_SOURCE = `(function (window, options) {
       }
       var mark = document.createElement("span");
       mark.textContent = String(pin.n);
-      mark.style.cssText = "position:absolute;left:" + x + "px;top:" + y + "px;transform:translateY(-100%);display:grid;place-items:center;width:26px;height:26px;border-radius:50% 50% 50% 0;background:" + (STATE_COLOURS[pin.state] || PINK) + ";color:#fff;font:700 12px/1 system-ui,sans-serif;box-shadow:0 0 0 2px #fff,0 6px 14px -4px rgb(14 15 17 / .4)";
+      mark.style.cssText = "position:absolute;left:" + x + "px;top:" + y + "px;transform:translateY(-100%);display:grid;place-items:center;width:26px;height:26px;border-radius:50% 50% 50% 0;background:" + (STATE_COLOURS[pin.state] || MARK) + ";color:" + (INKS[pin.state] || "#fff") + ";font:700 12px/1 system-ui,sans-serif;box-shadow:0 0 0 2px #fff,0 6px 14px -4px rgb(14 15 17 / .4)";
       host.appendChild(mark);
     });
   }
   function flash(rect) {
     var box = document.createElement("div");
-    box.style.cssText = "position:absolute;left:" + (rect.left + window.scrollX - 4) + "px;top:" + (rect.top + window.scrollY - 4) + "px;width:" + (rect.width + 8) + "px;height:" + (rect.height + 8) + "px;border:3px solid " + PINK + ";border-radius:6px;box-sizing:border-box";
+    box.style.cssText = "position:absolute;left:" + (rect.left + window.scrollX - 4) + "px;top:" + (rect.top + window.scrollY - 4) + "px;width:" + (rect.width + 8) + "px;height:" + (rect.height + 8) + "px;border:3px solid " + MARK + ";border-radius:6px;box-sizing:border-box";
     overlay().appendChild(box);
     setTimeout(function () {
       box.remove();
     }, 900);
+  }
+  // The element a comment would land on, outlined while the pointer is over it.
+  function hover(data) {
+    if (hovered) hovered.remove();
+    hovered = null;
+    if (typeof data.x !== "number" || typeof data.y !== "number") return;
+    var found = elementAt(data.x, data.y);
+    if (found.el === document.body) return;
+    var r = found.el.getBoundingClientRect();
+    hovered = document.createElement("div");
+    hovered.style.cssText = "position:absolute;left:" + (r.left + window.scrollX - 2) + "px;top:" + (r.top + window.scrollY - 2) + "px;width:" + (r.width + 4) + "px;height:" + (r.height + 4) + "px;border:2px solid " + MARK + ";border-radius:5px;box-sizing:border-box";
+    overlay().appendChild(hovered);
+  }
+  function focus(n) {
+    var pin = null;
+    pins.forEach(function (item) {
+      if (item.n === n) pin = item;
+    });
+    var el = pin && find(pin);
+    if (!el) return;
+    if (el.scrollIntoView) el.scrollIntoView({ block: "center" });
+    flash(el.getBoundingClientRect());
   }
   function pick(data) {
     var found = elementAt(data.x, data.y);
@@ -366,6 +394,8 @@ export const COMMENTS_SOURCE = `(function (window, options) {
       pins = data.pins;
       draw();
     }
+    if (live && data.type === "kim-hover") hover(data);
+    if (live && data.type === "kim-focus") focus(data.n);
   });
   window.addEventListener("keydown", function (event) {
     if (event.key === "Escape") window.parent.postMessage({ type: "kim-key", key: "Escape" }, "*");
