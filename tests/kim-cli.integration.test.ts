@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { findBrowser } from "../src/render.js";
@@ -375,6 +375,7 @@ describe("the CLI package", () => {
       "package/dist/shared/bindings.js",
       "package/dist/shared/crypto.js",
       "package/dist/shared/designs.js",
+      "package/dist/shared/live.js",
       "package/dist/shared/questions.js",
       "package/dist/shared/remote.js",
       "package/dist/shared/schema.js",
@@ -1092,6 +1093,64 @@ server.listen(0, "127.0.0.1", () => {
     expect(status.reviews).toEqual([
       expect.objectContaining({ status: "ready", running: true }),
     ]);
+
+    // A live frame per route, framed by the proxy's URL.
+    const added = await run(
+      "review",
+      "add",
+      session.id,
+      "--route",
+      "/",
+      "--route",
+      "/cart",
+      "--title",
+      "Shop",
+    );
+    expect(
+      added.artifacts.map((item: { title: string; kind: string }) => [
+        item.kind,
+        item.title,
+      ]),
+    ).toEqual([
+      ["live", "Shop · /"],
+      ["live", "Shop · /cart"],
+    ]);
+    expect(
+      store
+        .getSession(session.id, "")
+        .artifacts.map((artifact) => artifact.content),
+    ).toEqual([served.url, new URL("/cart", served.url).href]);
+
+    // A pin's screenshot, as the proxy saves it, reaches the agent as a path
+    // (the proxy's own part is tested with the renderer, in review.test.ts).
+    const shot = "abcdefghij0123456789wxyz";
+    const shots = join(dirname(served.log), "shots");
+    mkdirSync(shots, { recursive: true });
+    writeFileSync(join(shots, `${shot}.png`), PNG);
+    store.addChatMessage(session.id, "user", {
+      text: "Bigger",
+      pin: {
+        artifactId: added.artifacts[0].id,
+        element: "page",
+        x: 20,
+        y: 20,
+        fx: 0,
+        fy: 0,
+        width: 800,
+        route: "/",
+        shot,
+      },
+    });
+    expect((await run("pin", "seen", session.id, "1")).pins[0].state).toBe(
+      "seen",
+    );
+    const [listed] = (await run("pin", "list", session.id)).pins;
+    expect(listed).toMatchObject({
+      n: 1,
+      state: "seen",
+      comment: "Bigger",
+      screenshot: join(shots, `${shot}.png`),
+    });
 
     const stopped = await run("session", "stop", session.id, "--no-write");
     expect(stopped.review).toMatchObject({

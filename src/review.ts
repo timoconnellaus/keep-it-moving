@@ -96,6 +96,75 @@ export interface ReviewProxyOptions {
   ancestors: string[];
   /** The picker's source, served at PICKER_PATH. */
   script: string;
+  /**
+   * The picker asks for a screenshot when a pin is placed: `request` is
+   * where the user was, `cookie` the frame's cookies to render it with.
+   */
+  onShot?: (request: ShotRequest, cookie: string | null) => void;
+}
+
+/** Where the user was when they placed a pin, as the picker reports it. */
+export interface ShotRequest {
+  id: string;
+  route: string;
+  width: number;
+  height: number;
+  scrollX: number;
+  scrollY: number;
+  x: number;
+  y: number;
+}
+
+/** Where a screenshot is asked for, on the app's own origin. */
+export const SHOT_PATH = "/__kim/shot";
+
+/**
+ * A screenshot request, checked: an id kim can name a file by, a route on
+ * this app, and a sensible viewport. Null when it isn't one.
+ */
+export function shotRequest(value: unknown): ShotRequest | null {
+  const body = value as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") return null;
+  const number = (key: string, min: number, max: number) => {
+    const n = Number(body[key]);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : null;
+  };
+  const id = body.id;
+  const route = body.route;
+  if (typeof id !== "string" || !/^[a-z0-9]{16,40}$/.test(id)) return null;
+  if (
+    typeof route !== "string" ||
+    !route.startsWith("/") ||
+    route.length > 2_000
+  )
+    return null;
+  const values = {
+    width: number("width", 200, 4_000),
+    height: number("height", 200, 4_000),
+    scrollX: number("scrollX", 0, 1_000_000),
+    scrollY: number("scrollY", 0, 1_000_000),
+    x: number("x", 0, 4_000),
+    y: number("y", 0, 4_000),
+  };
+  if (Object.values(values).some((value) => value === null)) return null;
+  return { id, route, ...(values as Record<keyof typeof values, number>) };
+}
+
+/**
+ * A cookie the app sets, made to work in the interviewer's frame: the app
+ * is framed by another site there, where a browser only sends a cookie
+ * marked SameSite=None (and so Secure, which localhost allows over http),
+ * kept apart from the app's own cookies (Partitioned).
+ */
+export function framedCookie(cookie: string): string {
+  const kept = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .filter(
+      (part, index) =>
+        index === 0 || !/^(samesite|secure|partitioned)\b/i.test(part),
+    );
+  return [...kept, "SameSite=None", "Secure", "Partitioned"].join("; ");
 }
 
 export interface ReviewProxy {
@@ -111,8 +180,8 @@ export interface ReviewProxy {
  * it directly (its Host, Origin and Referer), so dev servers' host and
  * CSRF checks pass, and websockets pass through for HMR. HTML pages get
  * the picker; every response may be framed by the interviewer, and by
- * nothing else. Localhost cookies are shared across ports, so a session
- * signed in on the dev server is signed in here too.
+ * nothing else. Cookies the app sets are rewritten to work in that frame
+ * (see framedCookie), so the user signs in to the app inside it once.
  */
 export async function startReviewProxy(
   options: ReviewProxyOptions,
@@ -157,10 +226,50 @@ export async function startReviewProxy(
     );
     if (typeof headers.location === "string")
       out.location = fromTarget(headers.location);
+    if (headers["set-cookie"])
+      out["set-cookie"] = headers["set-cookie"].map(framedCookie);
     return out;
   };
 
+  // Only the picker on this origin may ask: a custom header and a JSON body
+  // can't be sent from another page without a preflight, which no route answers.
+  const shot = (incoming: IncomingMessage, outgoing: ServerResponse) => {
+    const fromPicker =
+      incoming.method === "POST" &&
+      incoming.headers["x-kim-shot"] === "1" &&
+      (incoming.headers.origin === undefined ||
+        incoming.headers.origin === origin) &&
+      /^application\/json\b/i.test(incoming.headers["content-type"] ?? "");
+    if (!fromPicker || !options.onShot) {
+      incoming.resume();
+      outgoing.writeHead(fromPicker ? 404 : 403).end();
+      return;
+    }
+    let size = 0;
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 8_192) incoming.destroy();
+      else chunks.push(chunk);
+    });
+    incoming.on("end", () => {
+      let request: ShotRequest | null = null;
+      try {
+        request = shotRequest(
+          JSON.parse(Buffer.concat(chunks).toString("utf8")),
+        );
+      } catch {
+        request = null;
+      }
+      if (!request) return void outgoing.writeHead(400).end();
+      options.onShot!(request, one(incoming.headers.cookie) ?? null);
+      outgoing.writeHead(202, { "cache-control": "no-store" }).end();
+    });
+  };
+
   const handle = (incoming: IncomingMessage, outgoing: ServerResponse) => {
+    if (incoming.url?.split("?")[0] === SHOT_PATH)
+      return shot(incoming, outgoing);
     if (incoming.url?.split("?")[0] === PICKER_PATH) {
       outgoing.writeHead(200, {
         "content-type": "text/javascript; charset=utf-8",

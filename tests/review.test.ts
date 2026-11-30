@@ -1,12 +1,17 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { findBrowser, renderLiveShot } from "../src/render.js";
 import {
+  framedCookie,
   injectPicker,
   PICKER_PATH,
   serverUrlIn,
+  SHOT_PATH,
+  shotRequest,
   startReviewProxy,
   withFrameAncestors,
+  type ShotRequest,
 } from "../src/review.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -80,6 +85,13 @@ async function devServer() {
       return void response
         .writeHead(302, { location: `http://${request.headers.host}/new` })
         .end();
+    if (request.url === "/login")
+      return void response
+        .writeHead(200, {
+          "content-type": "text/plain",
+          "set-cookie": ["sid=abc; Path=/; HttpOnly; SameSite=Lax"],
+        })
+        .end("ok");
     if (request.url === "/app.js")
       return void response
         .writeHead(200, { "content-type": "text/javascript" })
@@ -113,11 +125,15 @@ async function devServer() {
   return { url: new URL(`http://127.0.0.1:${port}/`), seen };
 }
 
-async function proxied(target: URL) {
+async function proxied(
+  target: URL,
+  onShot?: (request: ShotRequest, cookie: string | null) => void,
+) {
   const proxy = await startReviewProxy({
     target,
     ancestors: ["https://kim.test"],
     script: "window.kimPicker = true;",
+    ...(onShot ? { onShot } : {}),
   });
   cleanups.push(() => proxy.close());
   return proxy;
@@ -187,4 +203,147 @@ describe("startReviewProxy", () => {
     );
     expect(await page.text()).toContain("The dev server isn't answering");
   });
+});
+
+describe("framedCookie", () => {
+  it("makes a cookie work in the interviewer's frame", () => {
+    expect(framedCookie("sid=abc; Path=/; HttpOnly; SameSite=Lax")).toBe(
+      "sid=abc; Path=/; HttpOnly; SameSite=None; Secure; Partitioned",
+    );
+    expect(framedCookie("a=1; Secure; SameSite=Strict")).toBe(
+      "a=1; SameSite=None; Secure; Partitioned",
+    );
+  });
+});
+
+describe("shotRequest", () => {
+  const good = {
+    id: "abcdefghij0123456789wxyz",
+    route: "/cart",
+    width: 1280,
+    height: 800,
+    scrollX: 0,
+    scrollY: 300,
+    x: 40,
+    y: 50,
+  };
+  it("takes a well-formed request", () => {
+    expect(shotRequest(good)).toEqual(good);
+  });
+  it("refuses an id that isn't one, or a route off the app", () => {
+    expect(shotRequest({ ...good, id: "../../etc/passwd" })).toBeNull();
+    expect(shotRequest({ ...good, route: "https://evil.test/" })).toBeNull();
+    expect(shotRequest({ ...good, width: "wide" })).toBeNull();
+  });
+});
+
+describe("the proxy's screenshots and cookies", () => {
+  it("rewrites the app's cookies for the frame", async () => {
+    const app = await devServer();
+    const proxy = await proxied(app.url);
+    const response = await fetch(new URL("/login", proxy.origin));
+    expect(response.headers.getSetCookie()).toEqual([
+      "sid=abc; Path=/; HttpOnly; SameSite=None; Secure; Partitioned",
+    ]);
+  });
+
+  it("takes a screenshot request from the picker, with the frame's cookies", async () => {
+    const app = await devServer();
+    const asked: Array<[ShotRequest, string | null]> = [];
+    const proxy = await proxied(app.url, (request, cookie) =>
+      asked.push([request, cookie]),
+    );
+    const body = JSON.stringify({
+      id: "abcdefghij0123456789wxyz",
+      route: "/",
+      width: 390,
+      height: 844,
+      scrollX: 0,
+      scrollY: 0,
+      x: 10,
+      y: 10,
+    });
+    const shot = (headers: Record<string, string>) =>
+      fetch(new URL(SHOT_PATH, proxy.origin), {
+        method: "POST",
+        headers,
+        body,
+      });
+    // Another page can't ask: no custom header, or the wrong origin.
+    expect((await shot({ "content-type": "application/json" })).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await shot({
+          "content-type": "application/json",
+          "x-kim-shot": "1",
+          origin: "https://evil.test",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await shot({
+          "content-type": "application/json",
+          "x-kim-shot": "1",
+          origin: proxy.origin,
+          cookie: "sid=abc",
+        })
+      ).status,
+    ).toBe(202);
+    expect(asked).toEqual([
+      [expect.objectContaining({ route: "/", width: 390 }), "sid=abc"],
+    ]);
+    // The dev server never sees these.
+    expect(app.seen.some((request) => request.url.startsWith("/__kim"))).toBe(
+      false,
+    );
+  });
+});
+
+const browser = (() => {
+  try {
+    return findBrowser();
+  } catch {
+    return null;
+  }
+})();
+
+describe.skipIf(!browser)("renderLiveShot", () => {
+  it("renders the page through the proxy, signed in with the frame's cookies", async () => {
+    const cookies: Array<string | undefined> = [];
+    const server = createServer((request, response) => {
+      cookies.push(request.headers.cookie);
+      response
+        .writeHead(200, { "content-type": "text/html" })
+        .end(
+          "<!doctype html><html><head></head><body><h1>Cart</h1></body></html>",
+        );
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    cleanups.push(
+      () => new Promise<void>((done) => server.close(() => done())),
+    );
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const proxy = await proxied(new URL(`http://127.0.0.1:${port}/`));
+    const png = await renderLiveShot(
+      {
+        url: `${proxy.origin}/cart`,
+        cookie: "sid=abc",
+        width: 390,
+        height: 600,
+        scrollX: 0,
+        scrollY: 0,
+        x: 30,
+        y: 30,
+      },
+      browser!,
+    );
+    expect([...png.subarray(0, 4)]).toEqual([137, 80, 78, 71]);
+    // 390 px wide, as the frame was.
+    expect(png.readUInt32BE(16)).toBe(390);
+    expect(cookies[0]).toBe("sid=abc");
+  }, 40_000);
 });

@@ -26,6 +26,7 @@ import {
   findBrowser,
   NoBrowser,
   renderDesignSvg,
+  renderLiveShot,
   renderScreenshot,
   viewerFiles,
 } from "./render.js";
@@ -101,7 +102,7 @@ import type { ArtifactView } from "./shared/schema.js";
 import { frameSize } from "./shared/workspace.js";
 import { DESIGN_VIEWER_PATH } from "./server/designPage.js";
 import { COMMENTS_SOURCE } from "./server/artifactView.js";
-import { serverUrlIn, startReviewProxy } from "./review.js";
+import { serverUrlIn, startReviewProxy, type ShotRequest } from "./review.js";
 import {
   applyWrites,
   defaultPath,
@@ -158,6 +159,7 @@ async function main(args: string[]): Promise<void> {
   if (group === "skill") return skillCommand(action, rest);
   if (group === "inbox") return inboxCommand(action, rest);
   if (group === "review") return reviewCommand(action, rest);
+  if (group === "pin") return pinCommand(action, rest);
   if (group === "draft")
     return draftCommand(
       [action, ...rest].filter((value): value is string => Boolean(value)),
@@ -1062,8 +1064,123 @@ function killTree(pid: number, signal: NodeJS.Signals) {
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** Where `kim review serve` keeps the screenshots it takes when pins are placed. */
+const shotsFolder = () => dirname(configFile(join("reviews", "shots", "x")));
+
+const SHOT_ID = /^[a-z0-9]{16,40}$/;
+
+/**
+ * Every pin in a response that has a screenshot gets its file's path, as
+ * `screenshot`, or why there isn't one, as `screenshotError`. A shot still
+ * being taken is waited for, a little.
+ */
+function withShots<T>(value: T): T {
+  const walk = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(walk);
+    if (!item || typeof item !== "object") return item;
+    const copy: Record<string, unknown> = {};
+    for (const [key, inner] of Object.entries(item)) copy[key] = walk(inner);
+    if (typeof copy.shot === "string" && SHOT_ID.test(copy.shot)) {
+      const file = join(shotsFolder(), copy.shot);
+      const until = Date.now() + 8_000;
+      while (existsSync(`${file}.pending`) && Date.now() < until)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      if (existsSync(`${file}.png`)) copy.screenshot = `${file}.png`;
+      else if (existsSync(`${file}.error`))
+        copy.screenshotError = readFileSync(`${file}.error`, "utf8");
+    }
+    return copy;
+  };
+  return walk(value) as T;
+}
+
+/**
+ * `review add <session> [--route <path>]… [--title T] [--description D] [--show]`:
+ * a live frame for each route of the app the interview's review proxy serves.
+ */
+async function reviewAdd(args: string[]) {
+  const id = positional(args, 0);
+  const state = readReview(id);
+  if (state?.status !== "ready" || !state.url || !alive(state.pid))
+    throw new Error(
+      `No review proxy is running for this interview. Run \`kim review serve ${id} --url <dev server URL>\` (or --run "<command>") first.`,
+    );
+  const routes = flags(args, "--route");
+  const base = new URL(state.url);
+  const title = flag(args, "--title");
+  const added: unknown[] = [];
+  for (const route of routes.length ? routes : [base.pathname + base.search]) {
+    if (!route.startsWith("/"))
+      throw new Error(
+        `A route is a path on the app, starting with /: ${route}`,
+      );
+    const url = new URL(route, base.origin).href;
+    const named = title
+      ? routes.length > 1
+        ? `${title} · ${route}`
+        : title
+      : route;
+    added.push(
+      await api(`/api/sessions/${id}/artifacts`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "live",
+          title: named,
+          content: url,
+          description:
+            flag(args, "--description") ?? `The running app at ${route}`,
+          show: args.includes("--show") && added.length === 0,
+        }),
+      }),
+    );
+  }
+  return output({ artifacts: added, url: state.url });
+}
+
+/**
+ * `pin seen|fixed <session> <pin>…`: where pinned comments are in the
+ * review loop. `<pin>` is its number or its message's id.
+ */
+async function pinCommand(action: string | undefined, args: string[]) {
+  const id = positional(args, 0);
+  if (action === "list") {
+    const session = (await api(`/api/sessions/${id}`)) as {
+      chat: Array<{
+        id: string;
+        text: string;
+        pin: Record<string, unknown> | null;
+      }>;
+    };
+    return output({
+      pins: session.chat
+        .filter((message) => message.pin)
+        .map((message) => ({
+          ...message.pin,
+          messageId: message.id,
+          comment: message.text,
+        })),
+    });
+  }
+  if (action !== "seen" && action !== "fixed")
+    throw new Error(
+      `Unknown pin action: ${action ?? ""} (seen, fixed or list)`,
+    );
+  const pins = positionals(args).slice(1);
+  if (!pins.length) throw new Error("Name a pin: its number or message id.");
+  const changed: unknown[] = [];
+  for (const pin of pins)
+    changed.push(
+      await api(`/api/sessions/${id}/pins/${encodeURIComponent(pin)}/state`, {
+        method: "POST",
+        body: JSON.stringify({ state: action }),
+      }),
+    );
+  return output({ pins: changed });
+}
+
 async function reviewCommand(action: string | undefined, args: string[]) {
   if (action === "serve") return reviewServe(args);
+  if (action === "add") return reviewAdd(args);
   if (action === "stop") {
     const id = positional(args, 0);
     return output(
@@ -1228,6 +1345,40 @@ async function reviewDaemon(args: string[]) {
   let server: ReturnType<typeof spawn> | null = null;
   let proxy: Awaited<ReturnType<typeof startReviewProxy>> | null = null;
   let ending = false;
+  // One screenshot at a time, each in its own headless browser; a burst
+  // beyond a few is dropped rather than queued for minutes.
+  let shooting = Promise.resolve();
+  let queued = 0;
+  const takeShot = (request: ShotRequest, cookie: string | null) => {
+    if (!proxy || queued >= 3) return;
+    const folder = shotsFolder();
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const file = join(folder, request.id);
+    writeFileSync(`${file}.pending`, "");
+    queued++;
+    shooting = shooting.then(async () => {
+      try {
+        const png = await renderLiveShot({
+          url: proxy!.origin + request.route,
+          cookie,
+          width: request.width,
+          height: request.height,
+          scrollX: request.scrollX,
+          scrollY: request.scrollY,
+          x: request.x,
+          y: request.y,
+        });
+        writeFileSync(`${file}.png`, png, { mode: 0o600 });
+        say(`Screenshot ${request.id} of ${request.route}`);
+      } catch (error) {
+        writeFileSync(`${file}.error`, (error as Error).message);
+        say(`Screenshot ${request.id} failed: ${(error as Error).message}`);
+      } finally {
+        rmSync(`${file}.pending`, { force: true });
+        queued--;
+      }
+    });
+  };
   const stopServer = async () => {
     if (!server?.pid || server.exitCode !== null || server.signalCode) return;
     killTree(server.pid, "SIGTERM");
@@ -1324,7 +1475,8 @@ async function reviewDaemon(args: string[]) {
       target,
       port: port ? Number(port) : undefined,
       ancestors: [new URL(defaultBase).origin],
-      script: `${COMMENTS_SOURCE}(window);`,
+      script: `${COMMENTS_SOURCE}(window, { live: true });`,
+      onShot: (request, cookie) => takeShot(request, cookie),
     });
     Object.assign(state, {
       status: "ready",
@@ -1766,7 +1918,7 @@ const storedContentKey = () =>
   readCredentials()[defaultBase]?.contentKey ||
   null;
 
-const encryption = new Encryption(rawApi, storedContentKey);
+const encryption = new Encryption(rawApi, storedContentKey, withShots);
 
 /**
  * A refusal from the service. A plan limit (402, code "plan_limit") keeps
@@ -3069,7 +3221,13 @@ Reviewing a running app (on this machine):
     a proxy in front of the dev server that adds the comment picker and lets the interviewer frame it;
     --run starts the server and reads the localhost URL it prints (--url overrides); prints the proxy's url.
     It runs detached until \`session stop\` or \`review stop\`, which also stop a server it started
+  review add <session> [--route <path>]… [--title T] [--description D] [--show]
+    a live frame on the canvas for each route (mobile or tablet in the title or description sizes it);
+    pins on it carry the route, the React component and source line, and a screenshot's local path
   review stop <session> | review status [<session>]
+  pin seen|fixed <session> <pin>…   move pinned comments on: seen when you pick one up, fixed when it's done;
+    only the user closes or reopens one (a reopened pin comes back in a batch's \`pins\`)
+  pin list <session>   every pinned comment, with its state
 
 The repo's .kim/ folder (designs, mockups, design system, plans; run these inside the repo):
   design list   what .kim/ holds, to pull what the conversation needs

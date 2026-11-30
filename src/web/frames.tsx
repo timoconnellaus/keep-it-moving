@@ -10,7 +10,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ControlValues } from "../shared/bindings.js";
 import type { ArtifactView } from "../shared/schema.js";
-import { artifactViewUrl } from "../shared/workspace.js";
+import { isLiveUrl, LIVE_ALLOW, LIVE_SANDBOX } from "../shared/live.js";
+import { artifactViewUrl, framed } from "../shared/workspace.js";
 import { renderArtifact } from "../server/artifactView.js";
 import { framePage, type FrameParts } from "../server/framePage.js";
 import { LOCKED } from "../shared/crypto.js";
@@ -25,12 +26,14 @@ encryption.onLock(() => opened.clear());
  * How an html artifact's frame gets its page. A plain interview's is
  * served sandboxed at its own URL. An encrypted one's is fetched sealed,
  * opened here and framed from memory, sandboxed the same way: scripts run
- * in an opaque origin that can't reach this page or its API.
+ * in an opaque origin that can't reach this page or its API. A live frame
+ * loads its app from this machine's dev server, through kim's proxy, with
+ * the app's own origin, but only from a loopback URL.
  */
 export function useFrameSource(
   token: string,
   artifact: ArtifactView,
-): { src?: string; srcDoc?: string; sandbox?: string } {
+): { src?: string; srcDoc?: string; sandbox?: string; allow?: string } {
   const kid = useContext(KidContext);
   const keys = useEncryption();
   const html = artifact.format === "html";
@@ -80,6 +83,10 @@ export function useFrameSource(
         : undefined,
     [content, key],
   );
+  if (artifact.format === "live")
+    return artifact.content && isLiveUrl(artifact.content)
+      ? { src: artifact.content, sandbox: LIVE_SANDBOX, allow: LIVE_ALLOW }
+      : {};
   if (!html) return {};
   if (!kid) return { src: artifactViewUrl(token, artifact) };
   return srcDoc ? { srcDoc, sandbox: "allow-scripts" } : {};
@@ -114,7 +121,15 @@ export interface Spot {
   /** In the document's pixels, scroll included. */
   x: number;
   y: number;
+  /** On a running app: its route, React components and source, and the screenshot's id. */
+  route?: string | null;
+  component?: string | null;
+  source?: string | null;
+  shot?: string | null;
 }
+
+const text = (value: unknown, max: number) =>
+  typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
 
 /** Messages only count from html frames on this page; artifacts are anyone's HTML. */
 const fromFrame = (source: MessageEventSource | null) =>
@@ -145,6 +160,13 @@ function listen() {
         fy: clamp(Number(data.fy)),
         x: Number(data.x) || 0,
         y: Number(data.y) || 0,
+        route: text(data.route, 2_000),
+        component: text(data.component, 300),
+        source: text(data.source, 1_000),
+        shot:
+          typeof data.shot === "string" && /^[a-z0-9]{16,40}$/.test(data.shot)
+            ? data.shot
+            : null,
       });
     }
     if (data.type === "kim-key" && data.key === "Escape")
@@ -294,7 +316,7 @@ export function ArtifactThumb({
   const frame = useFrameValues(values);
   const thumb = useThumbScale();
   const source = useFrameSource(token, artifact);
-  if (artifact.format === "html")
+  if (framed(artifact))
     return (
       <div className="thumb" ref={thumb} aria-hidden="true">
         <iframe

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ControlValues } from "../shared/bindings.js";
 import type { ArtifactView, PinView } from "../shared/schema.js";
+import { framed } from "../shared/workspace.js";
 import { frameSize } from "./canvasLayout.js";
 import {
   ArtifactDocument,
@@ -196,7 +197,7 @@ export function Preview({
     observer.observe(body);
     return () => observer.disconnect();
   }, []);
-  const html = artifact.format === "html";
+  const html = framed(artifact);
   // A system design isn't a page at a device width: its viewer fits and
   // zooms it to whatever room it has, so it takes the whole pane.
   const design = artifact.kind === "design";
@@ -457,7 +458,7 @@ export function Preview({
 export function PinMark({ pin }: { pin: PinView }) {
   return (
     <div className="pin-at" style={{ left: pin.x, top: pin.y }}>
-      <span className="pin">{pin.n}</span>
+      <span className={`pin pin-${pin.state ?? "open"}`}>{pin.n}</span>
     </div>
   );
 }

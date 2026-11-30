@@ -21,7 +21,7 @@ describe("the comments script", () => {
     vi.restoreAllMocks();
   });
 
-  const start = () => {
+  const start = (options?: { live: boolean }) => {
     const iframe = document.createElement("iframe");
     document.body.append(iframe);
     frame = iframe.contentWindow!;
@@ -32,11 +32,17 @@ describe("the comments script", () => {
         sent.push(message);
       },
     );
-    (new Function(`return ${COMMENTS_SOURCE}`)() as (win: Window) => void)(
-      frame,
-    );
+    (
+      new Function(`return ${COMMENTS_SOURCE}`)() as (
+        win: Window,
+        options?: { live: boolean },
+      ) => void
+    )(frame, options);
   };
   const $ = (selector: string) => frame.document.querySelector(selector)!;
+  /** The route the frame shows, as the script reads it. */
+  const here = () =>
+    frame.location.pathname + frame.location.search + frame.location.hash;
   /** jsdom has no layout: the point lands on `target`, inside a 100×40 box at (20, 10). */
   const pointAt = (target: Element) => {
     frame.document.elementFromPoint = () => target;
@@ -164,6 +170,143 @@ describe("the comments script", () => {
       "600px",
     ]);
     expect(frame.document.body.innerHTML.trim()).toBe(PAGE.trim());
+  });
+
+  it("draws each pin in its state's colour, and closed ones not at all", () => {
+    start();
+    pointAt($("h1"));
+    const at = {
+      element: "x",
+      selector: "h1",
+      fx: 0,
+      fy: 0,
+      x: 0,
+      y: 0,
+      width: 1024,
+    };
+    frame.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "kim-pins",
+          pins: [
+            { ...at, n: 1, state: "open" },
+            { ...at, n: 2, state: "fixed" },
+            { ...at, n: 3, state: "closed" },
+          ],
+        },
+        source: frame.parent,
+      }),
+    );
+    const marks = [...frame.document.querySelectorAll("[aria-hidden] span")];
+    expect(marks.map((mark) => mark.textContent)).toEqual(["1", "2"]);
+    expect((marks[1] as HTMLElement).style.background).toBe("rgb(31, 138, 76)");
+  });
+
+  describe("in a running app", () => {
+    it("adds the route, the React component and source, and asks for a screenshot", () => {
+      start({ live: true });
+      const button = $("button");
+      // As React's dev build leaves it on a host element.
+      Object.assign(button, {
+        __reactFiber$x: {
+          type: "button",
+          _debugSource: {
+            fileName: "/src/Pay.tsx",
+            lineNumber: 12,
+            columnNumber: 5,
+          },
+          return: {
+            type: function PayButton() {},
+            return: { type: { displayName: "Checkout" }, return: null },
+          },
+        },
+      });
+      const posted: Array<[string, RequestInit]> = [];
+      frame.fetch = ((url: string, init: RequestInit) => {
+        posted.push([url, init]);
+        return Promise.resolve(new Response(null, { status: 202 }));
+      }) as typeof fetch;
+      pointAt(button);
+      pick();
+      const [picked] = sent as Array<Record<string, unknown>>;
+      expect(picked).toMatchObject({
+        type: "kim-picked",
+        element: 'button "Pay $48.00"',
+        route: here(),
+        component: "PayButton < Checkout",
+        source: "/src/Pay.tsx:12:5",
+        shot: expect.stringMatching(/^[a-z0-9]{24}$/),
+      });
+      expect(posted).toHaveLength(1);
+      expect(posted[0]![0]).toBe("/__kim/shot");
+      expect(posted[0]![1].headers).toMatchObject({ "x-kim-shot": "1" });
+      expect(JSON.parse(String(posted[0]![1].body))).toMatchObject({
+        id: picked!.shot,
+        route: here(),
+        x: 70,
+        y: 20,
+      });
+    });
+
+    it("reads where an element is written from React 19's stack", () => {
+      start({ live: true });
+      const button = $("button");
+      Object.assign(button, {
+        __reactFiber$y: {
+          type: "button",
+          _debugStack: {
+            stack: [
+              "Error: react-stack-top-frame",
+              "    at exports.jsxDEV (http://localhost:4417/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=1:250:30)",
+              "    at PayButton (http://localhost:4417/src/Pay.tsx?t=171:14:7)",
+            ].join("\n"),
+          },
+          return: null,
+        },
+      });
+      frame.fetch = (() => Promise.resolve(new Response(null))) as typeof fetch;
+      pointAt(button);
+      pick();
+      expect(sent[0]).toMatchObject({
+        source: "/src/Pay.tsx:14",
+        component: null,
+      });
+    });
+
+    it("draws only the pins placed on the route it shows", () => {
+      start({ live: true });
+      pointAt($("h1"));
+      const at = {
+        element: "x",
+        selector: "h1",
+        fx: 0,
+        fy: 0,
+        x: 0,
+        y: 0,
+        width: 1024,
+      };
+      frame.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "kim-pins",
+            pins: [
+              { ...at, n: 1, route: here() },
+              { ...at, n: 2, route: "/cart" },
+            ],
+          },
+          source: frame.parent,
+        }),
+      );
+      const marks = [...frame.document.querySelectorAll("[aria-hidden] span")];
+      expect(marks.map((mark) => mark.textContent)).toEqual(["1"]);
+    });
+
+    it("leaves a mockup's picks as they were", () => {
+      start();
+      pointAt($("button"));
+      pick();
+      expect(Object.keys(sent[0] as object)).not.toContain("route");
+    });
   });
 
   it("passes Esc up, even with focus in the frame", () => {

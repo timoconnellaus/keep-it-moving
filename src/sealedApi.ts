@@ -69,6 +69,8 @@ export class Encryption {
     private readonly raw: RawApi,
     /** The account's private key (PKCS #8, base64url), or null. */
     private readonly storedKey: () => string | null,
+    /** Finishes every response once it's open, such as adding local file paths. */
+    private readonly finish: <T>(value: T) => T = (value) => value,
   ) {}
 
   /** The account key this CLI holds, or null when it has none. */
@@ -157,14 +159,14 @@ export class Encryption {
   /** Opens every sealed field in a response, and finishes an encrypted batch. */
   async open<T>(value: T): Promise<T> {
     this.noteTokens(value);
-    if (!kidsIn(value).size) return value;
+    if (!kidsIn(value).size) return this.finish(value);
     const opened = await unsealDeep(value, this.keyring);
     const batch = (opened as { batch?: unknown } | null)?.batch;
-    return (
-      batch && typeof batch === "object"
+    return this.finish(
+      (batch && typeof batch === "object"
         ? { ...opened, batch: completeBatch(batch) }
-        : completeBatch(opened)
-    ) as T;
+        : completeBatch(opened)) as T,
+    );
   }
 
   /** Interviews sent to the user, named in a list, whose keys may be needed. */

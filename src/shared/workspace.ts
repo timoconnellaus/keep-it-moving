@@ -27,6 +27,7 @@ export function artifactFormat(
   content: string,
 ): ArtifactFormat {
   if (kind === "plan" || kind === "document") return "markdown";
+  if (kind === "live") return "live";
   // Served as the design viewer's page, built from the design's source.
   if (kind === "design" || kind === "tokens") return "html";
   if (kind === "mockup" || /^\s*(<!doctype html|<html)/i.test(content))
@@ -61,9 +62,12 @@ export function frameSize(artifact: ArtifactView): FrameSize {
   if (artifact.format === "markdown" || artifact.format === "text")
     return { w: PAGE_WIDTH, h: null };
   const words = `${artifact.title} ${artifact.description ?? ""}`;
-  if (artifact.format === "html" && /\b(mobile|phone)\b/i.test(words))
-    return { w: 390, h: 844 };
-  if (artifact.format === "html" && /\b(tablet|ipad)\b/i.test(words))
-    return { w: 834, h: 1112 };
+  const page = framed(artifact);
+  if (page && /\b(mobile|phone)\b/i.test(words)) return { w: 390, h: 844 };
+  if (page && /\b(tablet|ipad)\b/i.test(words)) return { w: 834, h: 1112 };
   return { w: 1280, h: 800 };
 }
+
+/** Shown in a frame: an html page, or a live one from a dev server. */
+export const framed = (artifact: Pick<ArtifactView, "format">) =>
+  artifact.format === "html" || artifact.format === "live";

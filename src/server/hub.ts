@@ -8,6 +8,7 @@ import type {
   ChatMessageView,
   DraftView,
   InterviewEvent,
+  PinView,
   QuestionView,
   SessionView,
 } from "../shared/schema.js";
@@ -774,6 +775,17 @@ export function createHub(options: HubOptions) {
   app.post("/api/sessions/:id/chat", async (c) =>
     c.json(store.addChatMessage(c.req.param("id"), "agent", await body(c))),
   );
+  // The agent marks a pinned comment seen, or fixed.
+  app.post("/api/sessions/:id/pins/:pin/state", async (c) =>
+    c.json(
+      store.setPinState(
+        c.req.param("id"),
+        c.req.param("pin"),
+        "agent",
+        await body(c),
+      ),
+    ),
+  );
   app.get("/api/sessions/:id/attach", (c) => {
     const id = c.req.param("id");
     store.getSession(id, baseUrl);
@@ -1085,6 +1097,17 @@ export function createHub(options: HubOptions) {
       ),
     ),
   );
+  // The user closes a fixed pin, or reopens one.
+  app.post("/api/browser/:token/pins/:pin/state", async (c) =>
+    c.json(
+      store.setPinState(
+        tokenSession(c.req.param("token")),
+        c.req.param("pin"),
+        "user",
+        await body(c),
+      ),
+    ),
+  );
   app.post("/api/browser/:token/stage", async (c) => {
     const input = await body(c);
     store.showArtifact(
@@ -1391,7 +1414,7 @@ const RESPONDENT_ALLOWED: Array<[method: string, path: RegExp]> = [
   ],
   [
     "POST",
-    /^\/api\/browser\/([^/]+)\/(questions\/[^/]+\/answer|chat|stage|stage\/visibility|frames\/[^/]+\/position|drafts\/send)$/,
+    /^\/api\/browser\/([^/]+)\/(questions\/[^/]+\/answer|chat|pins\/[^/]+\/state|stage|stage\/visibility|frames\/[^/]+\/position|drafts\/send)$/,
   ],
   // The assignee's agent, through the Worker's inbox routes.
   [
@@ -1450,6 +1473,9 @@ const USER_EVENTS = new Set([
   "answer.submitted",
   "answer.revised",
   "chat.message",
+  // The user closed a fixed pin, or reopened one that isn't right yet.
+  "pin.reopened",
+  "pin.closed",
 ]);
 /** Questions still without an answer, whoever they wait on. */
 const unanswered = (store: InterviewStore, id: string) =>
@@ -1472,7 +1498,10 @@ function batchDue(
   const latest = events.filter((event) => USER_EVENTS.has(event.type)).at(-1);
   if (!latest) return null;
   // Someone who asked something is waiting on the reply.
-  const quiet = open && latest.type !== "chat.message" ? idle : SETTLE_MS;
+  const quiet =
+    open && latest.type !== "chat.message" && latest.type !== "pin.reopened"
+      ? idle
+      : SETTLE_MS;
   return Date.parse(latest.createdAt) + quiet;
 }
 
@@ -1595,10 +1624,35 @@ function batchSummary(session: SessionView, events: InterviewEvent[]) {
                   x: Math.round(message.pin.x),
                   y: Math.round(message.pin.y),
                   width: Math.round(message.pin.width),
+                  // On a running app: the page, the code, and what it looked like.
+                  ...pinExtras(message.pin),
                 },
               }
             : {}),
         };
+      }),
+    // Pins the user closed or reopened: reopened ones still need work.
+    pins: events
+      .filter(
+        (event) => event.type === "pin.reopened" || event.type === "pin.closed",
+      )
+      .flatMap((event) => {
+        const message = session.chat.find(
+          (item) => item.id === event.payload.messageId,
+        );
+        if (!message?.pin) return [];
+        return [
+          {
+            n: message.pin.n,
+            messageId: message.id,
+            state: event.type === "pin.reopened" ? "open" : "closed",
+            artifactId: message.pin.artifactId,
+            artifact: titles.get(message.pin.artifactId) ?? null,
+            element: message.pin.element,
+            comment: message.text,
+            ...pinExtras(message.pin),
+          },
+        ];
       }),
     answers: session.questions
       .map((question, index) => ({ question, number: index + 1 }))
@@ -1621,6 +1675,17 @@ function batchSummary(session: SessionView, events: InterviewEvent[]) {
       .length,
     stageVisible: session.stageVisible,
     status: session.status,
+  };
+}
+
+/** What a pin on a running app adds: its page, its code, and its screenshot. */
+function pinExtras(pin: PinView) {
+  return {
+    ...(pin.route ? { route: pin.route } : {}),
+    ...(pin.component ? { component: pin.component } : {}),
+    ...(pin.source ? { source: pin.source } : {}),
+    ...(pin.shot ? { shot: pin.shot } : {}),
+    ...(pin.state && pin.state !== "open" ? { state: pin.state } : {}),
   };
 }
 

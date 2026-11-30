@@ -6,7 +6,7 @@ import type {
   PinView,
   SessionView,
 } from "../shared/schema.js";
-import { artifactViewUrl, frameSize } from "../shared/workspace.js";
+import { artifactViewUrl, framed, frameSize } from "../shared/workspace.js";
 import {
   Canvas,
   type Comparison,
@@ -39,7 +39,7 @@ export function tabFor(artifact: ArtifactView): Tab {
   if (artifact.kind === "design") return "system";
   if (artifact.kind === "diagram" || artifact.kind === "tokens")
     return "design";
-  if (artifact.format === "html") return "html";
+  if (framed(artifact)) return "html";
   if (artifact.format === "markdown" || artifact.format === "text")
     return "document";
   return "design";
@@ -425,7 +425,7 @@ function ArtifactPane({
   onComment(pin: PlacedPin): void;
   extraTools?: React.ReactNode;
 }) {
-  const html = artifact.format === "html";
+  const html = framed(artifact);
   // A phone mockup opens on a phone; the user's pick holds until another artifact.
   const natural = deviceFor(frameSize(artifact).w);
   const [view, setView] = useState<{
@@ -545,7 +545,11 @@ function ArtifactPane({
       </button>
       <a
         className="pbtn"
-        href={artifactViewUrl(token, artifact)}
+        href={
+          artifact.format === "live"
+            ? (artifact.content ?? "")
+            : artifactViewUrl(token, artifact)
+        }
         target="_blank"
         rel="noreferrer"
         title="Open in a new tab"
