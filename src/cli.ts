@@ -1250,7 +1250,12 @@ async function reviewServe(args: string[]) {
     throw new Error(
       `The interview isn't running. Run \`kim session resume ${id}\` first.`,
     );
+  // A replacement keeps the port, so live frames already on the canvas,
+  // which name it, keep working.
+  const previous = readReview(id)?.url;
   await stopReview(id);
+  const port =
+    flag(args, "--port") ?? (previous ? new URL(previous).port : undefined);
 
   const log = reviewLog(id);
   mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
@@ -1263,7 +1268,10 @@ async function reviewServe(args: string[]) {
         fileURLToPath(import.meta.url),
         "review",
         "__daemon",
-        ...args,
+        ...args.filter(
+          (arg, index) => arg !== "--port" && args[index - 1] !== "--port",
+        ),
+        ...(port ? ["--port", port] : []),
       ],
       {
         cwd: resolve(flag(args, "--cwd") ?? process.cwd()),

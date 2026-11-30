@@ -1094,6 +1094,20 @@ server.listen(0, "127.0.0.1", () => {
       expect.objectContaining({ status: "ready", running: true }),
     ]);
 
+    // Serving again replaces it on the same port: frames that name it still work.
+    const again = await run(
+      "review",
+      "serve",
+      session.id,
+      "--run",
+      `"${process.execPath}" "${server}"`,
+      "--timeout",
+      "20",
+    );
+    expect(again.url).toBe(served.url);
+    await expect(fetch(served.target)).rejects.toThrow();
+    expect((await fetch(again.url)).ok).toBe(true);
+
     // A live frame per route, framed by the proxy's URL.
     const added = await run(
       "review",
@@ -1158,7 +1172,7 @@ server.listen(0, "127.0.0.1", () => {
       serverStopped: true,
     });
     await expect(fetch(served.url)).rejects.toThrow();
-    await expect(fetch(served.target)).rejects.toThrow();
+    await expect(fetch(again.target)).rejects.toThrow();
     expect((await run("review", "status")).reviews).toEqual([]);
   }, 40_000);
 
