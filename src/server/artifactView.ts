@@ -214,18 +214,20 @@ export const COMMENTS_SOURCE = `(function (window, options) {
     } catch (error) {}
     return String(file).replace(/[?#].*$/, "").replace(/^\\/@fs\\//, "/");
   }
-  // React 18 and older record where each element was written; React 19 keeps the stack that made it.
+  // React 18 and older record where each element was written; React 19
+  // keeps the stack that made it, at a line of the compiled module, which
+  // the proxy maps back to the source (so it says so: compiled).
   function sourceOf(fiber) {
     var written = fiber._debugSource;
     if (written && written.fileName)
-      return shorten(written.fileName) + ":" + written.lineNumber + (written.columnNumber ? ":" + written.columnNumber : "");
+      return { at: shorten(written.fileName) + ":" + written.lineNumber + (written.columnNumber ? ":" + written.columnNumber : ""), compiled: false };
     var stack = fiber._debugStack && fiber._debugStack.stack;
     if (typeof stack !== "string") return null;
     var lines = stack.split("\\n");
     for (var i = 0; i < lines.length; i++) {
       var frame = /((?:https?|file):\\/\\/[^\\s()]+?):(\\d+):(\\d+)\\)?\\s*$/.exec(lines[i]);
       if (!frame || /node_modules|\\/\\.vite\\/deps\\/|react-dom|react_jsx|jsx-dev-runtime|jsx-runtime|\\/_next\\/static\\/chunks\\//.test(frame[1])) continue;
-      return shorten(frame[1]) + ":" + frame[2];
+      return { at: shorten(frame[1]) + ":" + frame[2] + ":" + frame[3], compiled: true };
     }
     return null;
   }
@@ -246,10 +248,10 @@ export const COMMENTS_SOURCE = `(function (window, options) {
           var name = nameOf(fiber.type);
           if (name && names.length < 3 && names.indexOf(name) < 0) names.push(name);
         }
-        return { component: names.length ? names.join(" < ") : null, source: source };
+        return { component: names.length ? names.join(" < ") : null, source: source ? source.at : null, compiled: Boolean(source && source.compiled) };
       }
     }
-    return { component: null, source: null };
+    return { component: null, source: null, compiled: false };
   }
   function shotId() {
     var bytes = new Uint8Array(24);
@@ -259,7 +261,7 @@ export const COMMENTS_SOURCE = `(function (window, options) {
     return id;
   }
   // The proxy renders the page as it is now, signed in with this frame's cookies, and keeps the PNG for the agent.
-  function askForShot(id, data) {
+  function askForShot(id, data, compiledSource) {
     try {
       window.fetch("/__kim/shot", {
         method: "POST",
@@ -273,7 +275,8 @@ export const COMMENTS_SOURCE = `(function (window, options) {
           scrollX: window.scrollX,
           scrollY: window.scrollY,
           x: data.x,
-          y: data.y
+          y: data.y,
+          source: compiledSource
         })
       })["catch"](function () {});
     } catch (error) {}
@@ -330,7 +333,7 @@ export const COMMENTS_SOURCE = `(function (window, options) {
       picked.component = react.component;
       picked.source = react.source;
       picked.shot = shotId();
-      askForShot(picked.shot, data);
+      askForShot(picked.shot, data, react.compiled ? react.source : null);
     }
     window.parent.postMessage(picked, "*");
   }

@@ -113,6 +113,8 @@ export interface ShotRequest {
   scrollY: number;
   x: number;
   y: number;
+  /** Where the element is written, as a compiled module's path:line:column (React 19). */
+  source: string | null;
 }
 
 /** Where a screenshot is asked for, on the app's own origin. */
@@ -147,7 +149,124 @@ export function shotRequest(value: unknown): ShotRequest | null {
     y: number("y", 0, 4_000),
   };
   if (Object.values(values).some((value) => value === null)) return null;
-  return { id, route, ...(values as Record<keyof typeof values, number>) };
+  const source =
+    typeof body.source === "string" &&
+    body.source.length <= 1_000 &&
+    COMPILED_AT.test(body.source)
+      ? body.source
+      : null;
+  return {
+    id,
+    route,
+    ...(values as Record<keyof typeof values, number>),
+    source,
+  };
+}
+
+/** A path on the dev server, a line and a column: `/src/Pay.tsx:14:7`. */
+const COMPILED_AT = /^(\/[^\s?#]+):(\d+):(\d+)$/;
+
+const BASE64 =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** One line of a source map's mappings: each segment's numbers, as written (relative). */
+function decodeLine(line: string): number[][] {
+  const segments: number[][] = [];
+  for (const segment of line.split(",")) {
+    if (!segment) continue;
+    const values: number[] = [];
+    let value = 0;
+    let shift = 0;
+    for (const char of segment) {
+      const digit = BASE64.indexOf(char);
+      if (digit < 0) return segments;
+      value += (digit & 31) << shift;
+      if (digit & 32) shift += 5;
+      else {
+        values.push(value & 1 ? -(value >>> 1) : value >>> 1);
+        value = 0;
+        shift = 0;
+      }
+    }
+    segments.push(values);
+  }
+  return segments;
+}
+
+interface SourceMap {
+  sources: string[];
+  sourceRoot?: string;
+  mappings: string;
+}
+
+/**
+ * Where a compiled line and column (1-based) came from in a source map:
+ * the source file and its line, or null when the map doesn't say.
+ */
+export function originalPosition(
+  map: SourceMap,
+  line: number,
+  column: number,
+): { source: string; line: number } | null {
+  const lines = map.mappings.split(";");
+  // Source, line and column carry on from segment to segment, across lines.
+  let source = 0;
+  let sourceLine = 0;
+  let found: { source: number; line: number } | null = null;
+  for (let index = 0; index < lines.length && index < line; index++) {
+    let generated = 0;
+    for (const segment of decodeLine(lines[index]!)) {
+      generated += segment[0] ?? 0;
+      if (segment.length < 4) continue;
+      source += segment[1]!;
+      sourceLine += segment[2]!;
+      if (index === line - 1 && generated <= column - 1)
+        found = { source, line: sourceLine };
+    }
+  }
+  const name = found ? map.sources[found.source] : undefined;
+  if (!found || name === undefined) return null;
+  return { source: (map.sourceRoot ?? "") + name, line: found.line + 1 };
+}
+
+/**
+ * A compiled module's path:line:column, as the source file and line it was
+ * written at, read from the module's source map (inline, as Vite serves
+ * it, or linked). `fetchText` gets a path from the dev server. A source
+ * under `root` is named from there, else as the map names it. Null when
+ * the module has no map that says.
+ */
+export async function mapSource(
+  at: string,
+  fetchText: (path: string) => Promise<string | null>,
+  root: string,
+): Promise<string | null> {
+  const parts = COMPILED_AT.exec(at);
+  if (!parts) return null;
+  const [, path, line, column] = parts;
+  const code = await fetchText(path!);
+  const link = code && /\/\/[#@] sourceMappingURL=(\S+)\s*$/.exec(code);
+  if (!link) return null;
+  let map: SourceMap;
+  try {
+    const inline = /^data:application\/json[^,]*;base64,(.*)$/.exec(link[1]!);
+    const text = inline
+      ? Buffer.from(inline[1]!, "base64").toString("utf8")
+      : await fetchText(new URL(link[1]!, `http://app${path}`).pathname);
+    if (!text) return null;
+    map = JSON.parse(text) as SourceMap;
+  } catch {
+    return null;
+  }
+  const found = originalPosition(map, Number(line), Number(column));
+  if (!found) return null;
+  // Vite names a module's source by its absolute path, or relative to it.
+  let source = found.source;
+  if (!source.startsWith("/") && !/^[a-z]+:/i.test(source))
+    source = new URL(source, `http://app${path}`).pathname;
+  const base = root.endsWith("/") ? root : `${root}/`;
+  if (source.startsWith(base)) source = `/${source.slice(base.length)}`;
+  return `${source}:${found.line}`;
 }
 
 /**

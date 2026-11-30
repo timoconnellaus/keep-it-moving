@@ -202,12 +202,13 @@ export function Preview({
   // zooms it to whatever room it has, so it takes the whole pane.
   const design = artifact.kind === "design";
   const pinsKey = JSON.stringify(pins);
+  const showPins = () =>
+    frame.ref.current?.contentWindow?.postMessage(
+      { type: "kim-pins", pins: JSON.parse(pinsKey) as PinView[] },
+      "*",
+    );
   useEffect(() => {
-    if (html && loaded === frameKey)
-      frame.ref.current?.contentWindow?.postMessage(
-        { type: "kim-pins", pins: JSON.parse(pinsKey) as PinView[] },
-        "*",
-      );
+    if (html && loaded === frameKey) showPins();
   }, [html, loaded, frameKey, pinsKey]);
 
   const page = frameSize(artifact).w;
@@ -423,6 +424,9 @@ export function Preview({
                     onLoad={() => {
                       frame.onLoad();
                       setLoaded(frameKey);
+                      // A running app reloads itself (hot reload, a link):
+                      // each new page draws the pins again.
+                      showPins();
                     }}
                   />
                 ) : (

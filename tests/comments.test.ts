@@ -268,7 +268,7 @@ describe("the comments script", () => {
       pointAt(button);
       pick();
       expect(sent[0]).toMatchObject({
-        source: "/src/Pay.tsx:14",
+        source: "/src/Pay.tsx:14:7",
         component: null,
       });
     });

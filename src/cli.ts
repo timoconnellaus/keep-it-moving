@@ -102,7 +102,12 @@ import type { ArtifactView } from "./shared/schema.js";
 import { frameSize } from "./shared/workspace.js";
 import { DESIGN_VIEWER_PATH } from "./server/designPage.js";
 import { COMMENTS_SOURCE } from "./server/artifactView.js";
-import { serverUrlIn, startReviewProxy, type ShotRequest } from "./review.js";
+import {
+  mapSource,
+  serverUrlIn,
+  startReviewProxy,
+  type ShotRequest,
+} from "./review.js";
 import {
   applyWrites,
   defaultPath,
@@ -1085,6 +1090,19 @@ function withShots<T>(value: T): T {
       const until = Date.now() + 8_000;
       while (existsSync(`${file}.pending`) && Date.now() < until)
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      // The source line, mapped back from the compiled module.
+      try {
+        const mapped = JSON.parse(readFileSync(`${file}.json`, "utf8")) as {
+          source?: string;
+          compiledSource?: string;
+        };
+        if (mapped.source && copy.source === mapped.compiledSource) {
+          copy.source = mapped.source;
+          copy.compiledSource = mapped.compiledSource;
+        }
+      } catch {
+        // No map: the source stays as the page gave it.
+      }
       if (existsSync(`${file}.png`)) copy.screenshot = `${file}.png`;
       else if (existsSync(`${file}.error`))
         copy.screenshotError = readFileSync(`${file}.error`, "utf8");
@@ -1357,6 +1375,25 @@ async function reviewDaemon(args: string[]) {
     writeFileSync(`${file}.pending`, "");
     queued++;
     shooting = shooting.then(async () => {
+      // React 19 says where an element is written in the compiled module:
+      // the dev server's source map says where in the source.
+      if (request.source && state.target) {
+        const target = state.target;
+        const mapped = await mapSource(
+          request.source,
+          (path) =>
+            fetch(new URL(path, target), { signal: AbortSignal.timeout(5_000) })
+              .then((response) => (response.ok ? response.text() : null))
+              .catch(() => null),
+          process.cwd(),
+        ).catch(() => null);
+        if (mapped)
+          writeFileSync(
+            `${file}.json`,
+            JSON.stringify({ source: mapped, compiledSource: request.source }),
+            { mode: 0o600 },
+          );
+      }
       try {
         const png = await renderLiveShot({
           url: proxy!.origin + request.route,

@@ -5,6 +5,7 @@ import { findBrowser, renderLiveShot } from "../src/render.js";
 import {
   framedCookie,
   injectPicker,
+  mapSource,
   PICKER_PATH,
   serverUrlIn,
   SHOT_PATH,
@@ -228,7 +229,11 @@ describe("shotRequest", () => {
     y: 50,
   };
   it("takes a well-formed request", () => {
-    expect(shotRequest(good)).toEqual(good);
+    expect(shotRequest(good)).toEqual({ ...good, source: null });
+    expect(shotRequest({ ...good, source: "/src/Pay.tsx:14:7" })?.source).toBe(
+      "/src/Pay.tsx:14:7",
+    );
+    expect(shotRequest({ ...good, source: "../x:1:1" })?.source).toBeNull();
   });
   it("refuses an id that isn't one, or a route off the app", () => {
     expect(shotRequest({ ...good, id: "../../etc/passwd" })).toBeNull();
@@ -346,4 +351,40 @@ describe.skipIf(!browser)("renderLiveShot", () => {
     expect(png.readUInt32BE(16)).toBe(390);
     expect(cookies[0]).toBe("sid=abc");
   }, 40_000);
+});
+
+describe("mapSource", () => {
+  // Line 1 -> source line 1, line 2 -> 2, line 3 unmapped, line 4 -> 4.
+  const map = {
+    version: 3,
+    sources: ["/repo/app/src/Pay.tsx"],
+    mappings: "AAAA;AACA;;AAEA",
+  };
+  const module = (sourceMap: object) =>
+    `line1\nline2\nline3\nline4\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(sourceMap)).toString("base64")}\n`;
+
+  it("maps a compiled line back to the source, named from the app's root", async () => {
+    const text = async () => module(map);
+    expect(await mapSource("/src/Pay.tsx:4:3", text, "/repo/app")).toBe(
+      "/src/Pay.tsx:4",
+    );
+    expect(await mapSource("/src/Pay.tsx:2:1", text, "/repo/app")).toBe(
+      "/src/Pay.tsx:2",
+    );
+  });
+
+  it("resolves a source named relative to the module", async () => {
+    const text = async () => module({ ...map, sources: ["Pay.tsx"] });
+    expect(await mapSource("/src/Pay.tsx:4:1", text, "/elsewhere")).toBe(
+      "/src/Pay.tsx:4",
+    );
+  });
+
+  it("says nothing without a map, or for a line it doesn't cover", async () => {
+    expect(await mapSource("/src/a.ts:1:1", async () => "x", "/")).toBeNull();
+    expect(
+      await mapSource("/src/Pay.tsx:3:1", async () => module(map), "/"),
+    ).toBeNull();
+    expect(await mapSource("not a position", async () => "", "/")).toBeNull();
+  });
 });
