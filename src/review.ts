@@ -1,0 +1,325 @@
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { request as httpsRequest } from "node:https";
+import { connect as netConnect, type Socket } from "node:net";
+import { connect as tlsConnect } from "node:tls";
+import type { Duplex } from "node:stream";
+
+/**
+ * Reviewing a running app: a proxy in front of its dev server that adds the
+ * comment picker to every page and lets the interviewer frame it. It stays
+ * on this machine (loopback only), and nothing it serves passes through the
+ * service.
+ */
+
+/** Where the proxy serves the picker, on the app's own origin. */
+export const PICKER_PATH = "/__kim/picker.js";
+
+// eslint-disable-next-line no-control-regex -- terminal colour codes
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const LOCAL_URL =
+  /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?(?:\/[^\s'"`<>)\]]*)?/i;
+
+/**
+ * The first local URL a dev server printed, as a browser on this machine
+ * reaches it: Vite, Next, wrangler and most others print one when they're
+ * up. 0.0.0.0 and [::] (listening everywhere) become localhost.
+ */
+export function serverUrlIn(text: string): string | null {
+  const match = LOCAL_URL.exec(text.replace(ANSI, ""));
+  if (!match) return null;
+  const url = new URL(match[0].replace(/[.,;:]+$/, ""));
+  if (url.hostname === "0.0.0.0" || url.hostname === "[::]")
+    url.hostname = "localhost";
+  return url.href;
+}
+
+/**
+ * A page with the picker's script tag added at the top of its head (after
+ * a doctype, which anything before would push into quirks mode). The tag
+ * loads from the app's own origin, so a CSP allowing 'self' scripts allows
+ * it.
+ */
+export function injectPicker(html: string): string {
+  const tag = `<script src="${PICKER_PATH}"></script>`;
+  const anchor =
+    /<head\b[^>]*>/i.exec(html) ??
+    /<html\b[^>]*>/i.exec(html) ??
+    /^\s*<!doctype[^>]*>/i.exec(html);
+  const at = anchor ? anchor.index + anchor[0].length : 0;
+  return html.slice(0, at) + tag + html.slice(at);
+}
+
+/**
+ * A response's CSP with its frame-ancestors replaced by ours, so only the
+ * interviewer may frame the app, whatever the app allowed.
+ */
+export function withFrameAncestors(
+  csp: string | undefined,
+  ancestors: string[],
+): string {
+  const kept = (csp ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part && !/^frame-ancestors\b/i.test(part));
+  return [...kept, `frame-ancestors ${ancestors.join(" ")}`].join("; ");
+}
+
+/** A header's values as one string, as Node gives them. */
+const one = (value: string | string[] | undefined) =>
+  Array.isArray(value) ? value.join(", ") : value;
+
+/** Headers that belong to one hop, not to the request or response. */
+const HOP = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "transfer-encoding",
+  "upgrade",
+  "te",
+  "trailer",
+]);
+
+export interface ReviewProxyOptions {
+  /** The dev server's URL. */
+  target: URL;
+  /** The port to listen on; a free one when left out. */
+  port?: number | undefined;
+  /** Origins that may frame the app: the interviewer's site. */
+  ancestors: string[];
+  /** The picker's source, served at PICKER_PATH. */
+  script: string;
+}
+
+export interface ReviewProxy {
+  /** The proxy's origin, as a browser on this machine opens it. */
+  origin: string;
+  /** The dev server's URL, through the proxy. */
+  url: string;
+  close(): Promise<void>;
+}
+
+/**
+ * Starts the proxy on localhost. Requests go to the target as if made to
+ * it directly (its Host, Origin and Referer), so dev servers' host and
+ * CSRF checks pass, and websockets pass through for HMR. HTML pages get
+ * the picker; every response may be framed by the interviewer, and by
+ * nothing else. Localhost cookies are shared across ports, so a session
+ * signed in on the dev server is signed in here too.
+ */
+export async function startReviewProxy(
+  options: ReviewProxyOptions,
+): Promise<ReviewProxy> {
+  const { target } = options;
+  let origin = "";
+  const toTarget = (value: string) =>
+    value.startsWith(origin)
+      ? target.origin + value.slice(origin.length)
+      : value;
+  const fromTarget = (value: string) =>
+    value.startsWith(target.origin)
+      ? origin + value.slice(target.origin.length)
+      : value;
+
+  const requestHeaders = (
+    headers: IncomingHttpHeaders,
+  ): OutgoingHttpHeaders => {
+    const out: OutgoingHttpHeaders = {};
+    for (const [name, value] of Object.entries(headers))
+      if (value !== undefined && !HOP.has(name)) out[name] = value;
+    out.host = target.host;
+    if (typeof headers.origin === "string")
+      out.origin = toTarget(headers.origin);
+    if (typeof headers.referer === "string")
+      out.referer = toTarget(headers.referer);
+    // Pages are rewritten, so ask for them uncompressed.
+    out["accept-encoding"] = "identity";
+    return out;
+  };
+
+  const responseHeaders = (
+    headers: IncomingHttpHeaders,
+  ): OutgoingHttpHeaders => {
+    const out: OutgoingHttpHeaders = {};
+    for (const [name, value] of Object.entries(headers))
+      if (value !== undefined && !HOP.has(name)) out[name] = value;
+    delete out["x-frame-options"];
+    out["content-security-policy"] = withFrameAncestors(
+      one(headers["content-security-policy"]),
+      options.ancestors,
+    );
+    if (typeof headers.location === "string")
+      out.location = fromTarget(headers.location);
+    return out;
+  };
+
+  const handle = (incoming: IncomingMessage, outgoing: ServerResponse) => {
+    if (incoming.url?.split("?")[0] === PICKER_PATH) {
+      outgoing.writeHead(200, {
+        "content-type": "text/javascript; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      outgoing.end(options.script);
+      return;
+    }
+    const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+    const upstream = send(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname.replace(/^\[|\]$/g, ""),
+        port: target.port || (target.protocol === "https:" ? 443 : 80),
+        method: incoming.method,
+        path: incoming.url,
+        headers: requestHeaders(incoming.headers),
+        // A local dev server's certificate is usually self-signed.
+        rejectUnauthorized: false,
+      },
+      (response) => {
+        const headers = responseHeaders(response.headers);
+        const html = /^text\/html\b/i.test(
+          one(response.headers["content-type"]) ?? "",
+        );
+        const encoded =
+          (one(response.headers["content-encoding"]) ?? "identity") !==
+          "identity";
+        if (!html || encoded || incoming.method === "HEAD") {
+          outgoing.writeHead(response.statusCode ?? 502, headers);
+          response.pipe(outgoing);
+          return;
+        }
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => {
+          const body = Buffer.from(
+            injectPicker(Buffer.concat(chunks).toString("utf8")),
+            "utf8",
+          );
+          headers["content-length"] = String(body.length);
+          outgoing.writeHead(response.statusCode ?? 200, headers);
+          outgoing.end(body);
+        });
+        response.on("error", () => outgoing.destroy());
+      },
+    );
+    upstream.on("error", () => {
+      if (outgoing.headersSent) return void outgoing.destroy();
+      outgoing.writeHead(502, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": withFrameAncestors(
+          undefined,
+          options.ancestors,
+        ),
+        "cache-control": "no-store",
+      });
+      outgoing.end(offlinePage(target.href));
+    });
+    incoming.pipe(upstream);
+  };
+
+  // Websockets (HMR among them) go straight through, headers rewritten.
+  const upgrade = (incoming: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const port = Number(
+      target.port || (target.protocol === "https:" ? 443 : 80),
+    );
+    const host = target.hostname.replace(/^\[|\]$/g, "");
+    const upstream: Socket =
+      target.protocol === "https:"
+        ? tlsConnect({
+            host,
+            port,
+            servername: host,
+            rejectUnauthorized: false,
+          })
+        : netConnect({ host, port });
+    upstream.once(
+      target.protocol === "https:" ? "secureConnect" : "connect",
+      () => {
+        const headers = requestHeaders(incoming.headers);
+        delete headers["accept-encoding"];
+        headers.connection = "Upgrade";
+        headers.upgrade = one(incoming.headers.upgrade) ?? "websocket";
+        const lines = [`${incoming.method} ${incoming.url} HTTP/1.1`];
+        for (const [name, value] of Object.entries(headers))
+          for (const each of Array.isArray(value) ? value : [value])
+            lines.push(`${name}: ${String(each)}`);
+        upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+        if (head.length) upstream.write(head);
+        upstream.pipe(socket);
+        socket.pipe(upstream);
+      },
+    );
+    const close = () => {
+      upstream.destroy();
+      socket.destroy();
+    };
+    upstream.on("error", close);
+    socket.on("error", close);
+  };
+
+  const serve = () => {
+    const server = createServer(handle);
+    server.on("upgrade", upgrade);
+    return server;
+  };
+  const listen = (server: Server, port: number, host: string) =>
+    new Promise<number>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, host, () => {
+        server.off("error", reject);
+        const address = server.address();
+        resolve(typeof address === "object" && address ? address.port : port);
+      });
+    });
+
+  // Browsers reach localhost on either loopback address, so listen on both:
+  // the same port on each, or a browser could land on another server.
+  const servers: Server[] = [];
+  let port = 0;
+  for (let attempt = 0; !servers.length; attempt++) {
+    const v4 = serve();
+    port = await listen(v4, options.port ?? 0, "127.0.0.1");
+    const v6 = serve();
+    try {
+      await listen(v6, port, "::1");
+      servers.push(v4, v6);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // No IPv6 loopback here: IPv4 alone will do.
+      if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") servers.push(v4);
+      else {
+        v4.close();
+        if (options.port !== undefined || attempt >= 5) throw error;
+      }
+    }
+  }
+  origin = `http://localhost:${port}`;
+  return {
+    origin,
+    url: origin + target.pathname + target.search,
+    close: () =>
+      Promise.all(
+        servers.map(
+          (server) =>
+            new Promise<void>((resolve) => {
+              server.close(() => resolve());
+              server.closeAllConnections();
+            }),
+        ),
+      ).then(() => undefined),
+  };
+}
+
+/** What the frame shows while the dev server isn't answering. */
+function offlinePage(target: string): string {
+  const escaped = target.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<!doctype html><meta charset="utf-8"><title>Dev server offline</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;color:#3a3d42;background:#f6f6f4}main{max-width:34rem;padding:24px}code{background:#e9e9e5;padding:2px 6px;border-radius:4px}</style>
+<main><h1 style="font-size:18px">The dev server isn't answering</h1><p>Nothing answered at <code>${escaped}</code>. Start it again and reload this frame.</p></main>`;
+}

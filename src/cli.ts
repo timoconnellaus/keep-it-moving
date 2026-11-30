@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -99,6 +100,8 @@ import type { DesignType } from "./shared/designs.js";
 import type { ArtifactView } from "./shared/schema.js";
 import { frameSize } from "./shared/workspace.js";
 import { DESIGN_VIEWER_PATH } from "./server/designPage.js";
+import { COMMENTS_SOURCE } from "./server/artifactView.js";
+import { serverUrlIn, startReviewProxy } from "./review.js";
 import {
   applyWrites,
   defaultPath,
@@ -130,6 +133,9 @@ const defaultBase = (
 async function main(args: string[]): Promise<void> {
   // Hooks run between an agent's steps: no housekeeping, and never an error.
   if (args[0] === "hook") return hookCommand(args[1]);
+  // The review proxy runs detached for as long as the interview does.
+  if (args[0] === "review" && args[1] === "__daemon")
+    return reviewDaemon(args.slice(2));
   housekeeping(args[0]);
   if (!args.length || args.includes("--help") || args[0] === "help")
     return printHelp();
@@ -151,6 +157,7 @@ async function main(args: string[]): Promise<void> {
   if (group === "cloud") return cloudCommand(action, rest);
   if (group === "skill") return skillCommand(action, rest);
   if (group === "inbox") return inboxCommand(action, rest);
+  if (group === "review") return reviewCommand(action, rest);
   if (group === "draft")
     return draftCommand(
       [action, ...rest].filter((value): value is string => Boolean(value)),
@@ -226,8 +233,11 @@ async function sessionCommand(action: string | undefined, args: string[]) {
     const result = (await api(`/api/sessions/${id}/${action}`, {
       method: "POST",
     })) as Record<string, unknown>;
-    if (action === "stop") forgetBinding(id);
-    else bindToAgentSession(id);
+    if (action === "stop") {
+      forgetBinding(id);
+      const review = await stopReview(id);
+      if (review) result.review = review;
+    } else bindToAgentSession(id);
     if (!write) return output(result);
     const wrote: Record<string, unknown> = { ...write };
     delete wrote.conflicts;
@@ -983,6 +993,371 @@ async function inboxCommand(action: string | undefined, args: string[]) {
  * The question is its id or number; choices take --option, repeated, and
  * the form's "Other, or add a note" is --note.
  */
+/**
+ * Reviewing a running app: `kim review serve` starts a proxy in front of
+ * the dev server (and the server itself, with --run) in a detached kim
+ * that lasts as long as the interview. Its state file says where it is.
+ */
+interface ReviewState {
+  sessionId: string;
+  status: "starting" | "ready" | "failed";
+  /** The detached kim running the proxy. */
+  pid: number;
+  /** A dev server kim started with --run, which it stops too. */
+  serverPid: number | null;
+  command: string | null;
+  /** The dev server's URL. */
+  target: string | null;
+  /** The dev server through the proxy, with the picker. */
+  url: string | null;
+  log: string;
+  startedAt: string;
+  error?: string;
+  /** How a dev server kim started ended, if it has. */
+  serverExited?: string;
+}
+
+const reviewFile = (id: string) => configFile(join("reviews", `${id}.json`));
+const reviewLog = (id: string) => configFile(join("reviews", `${id}.log`));
+
+function readReview(id: string): ReviewState | null {
+  try {
+    return JSON.parse(readFileSync(reviewFile(id), "utf8")) as ReviewState;
+  } catch {
+    return null;
+  }
+}
+
+function writeReview(state: ReviewState) {
+  const file = reviewFile(state.sessionId);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temp, file);
+}
+
+function alive(pid: number | null | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Stops a process and, where it leads one, its group (a shell's children). */
+function killTree(pid: number, signal: NodeJS.Signals) {
+  try {
+    if (process.platform !== "win32") process.kill(-pid, signal);
+    else process.kill(pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+async function reviewCommand(action: string | undefined, args: string[]) {
+  if (action === "serve") return reviewServe(args);
+  if (action === "stop") {
+    const id = positional(args, 0);
+    return output(
+      (await stopReview(id)) ?? {
+        sessionId: id,
+        stopped: false,
+        reason: "No review proxy is running for this interview.",
+      },
+    );
+  }
+  if (action === "status") {
+    const id = positionals(args)[0];
+    const folder = dirname(reviewFile("x"));
+    const ids = id
+      ? [id]
+      : existsSync(folder)
+        ? readdirSync(folder)
+            .filter((name) => name.endsWith(".json"))
+            .map((name) => name.slice(0, -".json".length))
+        : [];
+    return output({
+      reviews: ids
+        .map(readReview)
+        .filter((state): state is ReviewState => state !== null)
+        .map((state) => ({ ...state, running: alive(state.pid) })),
+    });
+  }
+  throw new Error(`Unknown review action: ${action ?? ""}`);
+}
+
+/**
+ * `review serve <session> --url <url> | --run "<command>"`: replaces any
+ * proxy the interview has, starts the detached one, and prints its URL
+ * once it answers, or why it couldn't.
+ */
+async function reviewServe(args: string[]) {
+  const id = positional(args, 0);
+  const target = flag(args, "--url");
+  const command = flag(args, "--run");
+  if (!target && !command)
+    throw new Error('Pass --url <dev server URL>, or --run "<command>".');
+  if (target && !/^https?:\/\//i.test(target))
+    throw new Error(`--url needs an http or https URL: ${target}`);
+  const timeout = Number(flag(args, "--timeout") ?? 120);
+  if (!Number.isFinite(timeout) || timeout <= 0)
+    throw new Error("--timeout is in seconds and must be positive.");
+  const session = (await api(`/api/sessions/${id}`)) as { status?: string };
+  if (session.status !== "active")
+    throw new Error(
+      `The interview isn't running. Run \`kim session resume ${id}\` first.`,
+    );
+  await stopReview(id);
+
+  const log = reviewLog(id);
+  mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
+  const fd = openSync(log, "w", 0o600);
+  try {
+    spawn(
+      process.execPath,
+      [
+        ...process.execArgv,
+        fileURLToPath(import.meta.url),
+        "review",
+        "__daemon",
+        ...args,
+      ],
+      {
+        cwd: resolve(flag(args, "--cwd") ?? process.cwd()),
+        detached: true,
+        stdio: ["ignore", fd, fd],
+        windowsHide: true,
+      },
+    ).unref();
+  } finally {
+    closeSync(fd);
+  }
+
+  const deadline = Date.now() + (timeout + 10) * 1000;
+  while (Date.now() < deadline) {
+    await pause(200);
+    const state = readReview(id);
+    if (state?.status === "ready")
+      return output({
+        sessionId: id,
+        url: state.url,
+        target: state.target,
+        command: state.command,
+        serverPid: state.serverPid,
+        log,
+      });
+    if (state?.status === "failed") {
+      rmSync(reviewFile(id), { force: true });
+      throw new Error(
+        `${state.error ?? "The review proxy failed."} ${logTail(log)}`,
+      );
+    }
+    if (state && !alive(state.pid)) break;
+  }
+  await stopReview(id);
+  throw new Error(`The review proxy didn't start. ${logTail(log)}`);
+}
+
+function logTail(log: string): string {
+  try {
+    const lines = readFileSync(log, "utf8").trimEnd().split("\n").slice(-15);
+    return lines.length && lines[0]
+      ? `Last lines of ${log}:\n${lines.join("\n")}`
+      : `Log: ${log}`;
+  } catch {
+    return `Log: ${log}`;
+  }
+}
+
+/**
+ * Stops the interview's review proxy, and a dev server it started, if
+ * there is one. A server it only attached to keeps running.
+ */
+async function stopReview(id: string): Promise<{
+  stopped: true;
+  url: string | null;
+  serverStopped: boolean;
+} | null> {
+  const state = readReview(id);
+  if (!state) return null;
+  if (alive(state.pid)) {
+    process.kill(state.pid, "SIGTERM");
+    for (let i = 0; i < 50 && alive(state.pid); i++) await pause(100);
+    if (alive(state.pid)) process.kill(state.pid, "SIGKILL");
+  }
+  // The detached kim stops its server, unless it died first.
+  if (alive(state.serverPid)) killTree(state.serverPid!, "SIGTERM");
+  rmSync(reviewFile(id), { force: true });
+  return {
+    stopped: true,
+    url: state.url,
+    serverStopped: Boolean(state.serverPid),
+  };
+}
+
+/** The detached kim: starts the dev server if asked, then the proxy. */
+async function reviewDaemon(args: string[]) {
+  const id = positional(args, 0);
+  const command = flag(args, "--run") ?? null;
+  const port = flag(args, "--port");
+  const timeoutMs = Number(flag(args, "--timeout") ?? 120) * 1000;
+  const deadline = Date.now() + timeoutMs;
+  const state: ReviewState = {
+    sessionId: id,
+    status: "starting",
+    pid: process.pid,
+    serverPid: null,
+    command,
+    target: flag(args, "--url") ?? null,
+    url: null,
+    log: reviewLog(id),
+    startedAt: new Date().toISOString(),
+  };
+  writeReview(state);
+  const say = (text: string) =>
+    process.stdout.write(`[kim ${new Date().toISOString()}] ${text}\n`);
+
+  let server: ReturnType<typeof spawn> | null = null;
+  let proxy: Awaited<ReturnType<typeof startReviewProxy>> | null = null;
+  let ending = false;
+  const stopServer = async () => {
+    if (!server?.pid || server.exitCode !== null || server.signalCode) return;
+    killTree(server.pid, "SIGTERM");
+    for (let i = 0; i < 30 && alive(server.pid); i++) await pause(100);
+    if (alive(server.pid)) killTree(server.pid, "SIGKILL");
+  };
+  const end = async (reason: string) => {
+    if (ending) return;
+    ending = true;
+    say(`Stopping: ${reason}`);
+    await proxy?.close().catch(() => undefined);
+    await stopServer();
+    if (readReview(id)?.pid === process.pid)
+      rmSync(reviewFile(id), { force: true });
+    process.exit(0);
+  };
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const)
+    process.on(signal, () => void end(signal));
+
+  try {
+    let url = state.target;
+    if (command) {
+      say(`Starting the dev server: ${command}`);
+      const child = spawn(command, {
+        shell: true,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        // Plain output, and no browser tab of its own.
+        env: {
+          ...process.env,
+          FORCE_COLOR: "0",
+          NO_COLOR: "1",
+          BROWSER: "none",
+        },
+      });
+      server = child;
+      state.serverPid = child.pid ?? null;
+      writeReview(state);
+      let seen = "";
+      const printed = new Promise<string>((resolveUrl, reject) => {
+        const read = (chunk: Buffer) => {
+          process.stdout.write(chunk);
+          seen = (seen + chunk.toString("utf8")).slice(-16_384);
+          const found = serverUrlIn(seen);
+          if (found) resolveUrl(found);
+        };
+        child.stdout!.on("data", read);
+        child.stderr!.on("data", read);
+        child.once("exit", (code, signal) =>
+          reject(
+            new Error(
+              `The dev server exited (${signal ?? `code ${code}`}) before it was ready.`,
+            ),
+          ),
+        );
+      });
+      printed.catch(() => undefined);
+      child.on("exit", (code, signal) => {
+        if (ending) return;
+        state.serverExited = signal ?? `code ${code}`;
+        writeReview(state);
+        say(
+          `The dev server exited (${state.serverExited}); the proxy stays up.`,
+        );
+      });
+      if (!url)
+        url = await Promise.race([
+          printed,
+          pause(timeoutMs).then(() => {
+            throw new Error(
+              `The dev server printed no localhost URL within ${timeoutMs / 1000}s. Pass --url with it.`,
+            );
+          }),
+        ]);
+    }
+    const target = new URL(url!);
+    say(`Waiting for ${target.href} to answer`);
+    for (;;) {
+      if (server && (server.exitCode !== null || server.signalCode))
+        throw new Error("The dev server exited before it answered.");
+      const answered = await fetch(target, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(5_000),
+      }).then(
+        () => true,
+        () => false,
+      );
+      if (answered) break;
+      if (Date.now() > deadline)
+        throw new Error(`Nothing answered at ${target.href}.`);
+      await pause(300);
+    }
+    proxy = await startReviewProxy({
+      target,
+      port: port ? Number(port) : undefined,
+      ancestors: [new URL(defaultBase).origin],
+      script: `${COMMENTS_SOURCE}(window);`,
+    });
+    Object.assign(state, {
+      status: "ready",
+      target: target.href,
+      url: proxy.url,
+    });
+    writeReview(state);
+    say(`Serving ${target.href} at ${proxy.url}`);
+  } catch (error) {
+    state.status = "failed";
+    state.error = (error as Error).message;
+    writeReview(state);
+    say(state.error);
+    ending = true;
+    await stopServer();
+    process.exit(1);
+  }
+
+  // Stop with the interview, however it was stopped.
+  setInterval(() => {
+    rawApi(`/api/sessions/${id}`).then(
+      (session) => {
+        if ((session as { status?: string }).status !== "active")
+          void end("the interview stopped");
+      },
+      (error: unknown) => {
+        if (error instanceof ApiError && /not found/i.test(error.message))
+          void end("the interview is gone");
+      },
+    );
+  }, 30_000);
+}
+
 async function draftCommand(args: string[]) {
   const interview = interviewRef(positional(args, 0));
   const question = encodeURIComponent(positional(args, 1));
@@ -2688,6 +3063,13 @@ Commands:
     draws a mockup, diagram or design in a local Chrome, Edge or Chromium as the user sees it
   artifact delete <session> <artifact>
   stage open|close <session>   show or hide the workspace column
+
+Reviewing a running app (on this machine):
+  review serve <session> --url <dev server URL> | --run "<command>" [--port N] [--timeout S] [--cwd <dir>]
+    a proxy in front of the dev server that adds the comment picker and lets the interviewer frame it;
+    --run starts the server and reads the localhost URL it prints (--url overrides); prints the proxy's url.
+    It runs detached until \`session stop\` or \`review stop\`, which also stop a server it started
+  review stop <session> | review status [<session>]
 
 The repo's .kim/ folder (designs, mockups, design system, plans; run these inside the repo):
   design list   what .kim/ holds, to pull what the conversation needs

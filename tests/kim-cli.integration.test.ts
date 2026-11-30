@@ -365,6 +365,7 @@ describe("the CLI package", () => {
       "package/dist/hook.js",
       "package/dist/hooks.js",
       "package/dist/render.js",
+      "package/dist/review.js",
       "package/dist/sealedApi.js",
       "package/dist/server/artifactView.js",
       "package/dist/server/designPage.js",
@@ -1041,5 +1042,84 @@ describe("design", { timeout: 30_000 }, () => {
     );
     expect(failed.code).toBe(1);
     expect(failed.stderr).toContain("past plan");
+  });
+});
+
+describe("review serve", () => {
+  it("starts the dev server and a proxy, and session stop stops both", async () => {
+    const { address, store } = await listeningHarness();
+    const session = store.createSession("", { title: "Review" });
+    const dir = tempDir();
+    const server = join(dir, "dev-server.mjs");
+    writeFileSync(
+      server,
+      `import { createServer } from "node:http";
+const server = createServer((request, response) => {
+  response.writeHead(200, { "content-type": "text/html" });
+  response.end("<!doctype html><html><head><title>Dev</title></head><body>Hi</body></html>");
+});
+server.listen(0, "127.0.0.1", () => {
+  console.log("  Local: http://localhost:" + server.address().port + "/");
+});
+`,
+    );
+    const extra = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") };
+    const run = async (...args: string[]) =>
+      JSON.parse((await kimWith(address, extra, ...args)).stdout);
+
+    const served = await run(
+      "review",
+      "serve",
+      session.id,
+      "--run",
+      `"${process.execPath}" "${server}"`,
+      "--timeout",
+      "20",
+    );
+    expect(served.url).toMatch(/^http:\/\/localhost:\d+\/$/);
+    expect(served.target).toMatch(/^http:\/\/localhost:\d+\/$/);
+    const page = await fetch(served.url);
+    expect(await page.text()).toContain('<script src="/__kim/picker.js">');
+    expect(page.headers.get("content-security-policy")).toBe(
+      `frame-ancestors ${new URL(address).origin}`,
+    );
+    const picker = await (
+      await fetch(new URL("/__kim/picker.js", served.url))
+    ).text();
+    expect(picker).toContain("kim-picked");
+
+    const status = await run("review", "status", session.id);
+    expect(status.reviews).toEqual([
+      expect.objectContaining({ status: "ready", running: true }),
+    ]);
+
+    const stopped = await run("session", "stop", session.id, "--no-write");
+    expect(stopped.review).toMatchObject({
+      stopped: true,
+      serverStopped: true,
+    });
+    await expect(fetch(served.url)).rejects.toThrow();
+    await expect(fetch(served.target)).rejects.toThrow();
+    expect((await run("review", "status")).reviews).toEqual([]);
+  }, 40_000);
+
+  it("refuses a stopped interview", async () => {
+    const { address, store } = await listeningHarness();
+    const session = store.createSession("", { title: "Done" });
+    store.setSessionStatus(session.id, "stopped");
+    const dir = tempDir();
+    await expect(
+      kimWith(
+        address,
+        { HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") },
+        "review",
+        "serve",
+        session.id,
+        "--url",
+        "http://localhost:5173",
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("isn't running"),
+    });
   });
 });
