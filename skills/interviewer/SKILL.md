@@ -141,6 +141,21 @@ The repo's `.kim/` folder holds what earlier interviews kept: `designs/`, `mocku
 - **Mockups that use it link it** (`<link rel="stylesheet" href="../design-system/tokens.css">`) and use `var(--…)`. In the interview they are drawn with its current tokens, and `kim design pull` brings the tokens along with such a mockup. The tokens stay out of sight until you change them: then they appear on the Design canvas with the change highlighted, and every mockup using them redraws. When the user asks for a visual change ("make it blue"), decide whether it's the brand (change the token) or one screen (change that mockup), and say which in your reply, e.g. "changed `--accent` in the design system, which affects 3 mockups".
 - **Stopping writes them.** Run `kim session stop` inside the repo: it writes the kept items to `.kim/`, each design with an `.svg` preview drawn in a Chrome, Edge or Chromium on this machine (without one, the design is written and `previewsFailed` says why), (pulled items to their own path, new ones under `designs/`, `mockups/` or `plans/`), for the user to commit with the code. If a file changed since you pulled it, nothing is written and the interview stays running. Merge the saved `ours`, `theirs` and `base` versions, run `kim design rebase <session> <artifact> --file <merged>`, tell the user what you merged (the canvas now compares with the repo's current version), and stop again.
 
+## Review a running app
+
+When the user should review what you built, not a mockup, put the running app itself on the canvas. It is framed from its dev server on this machine, so the user clicks through it, checks it at desktop, tablet and phone widths, and pins comments to it as on a mockup. It works only in a browser on the machine running the dev server.
+
+```sh
+kim review serve <session-id> --run "npm run dev"     # or --url http://localhost:5173 for one already running
+kim review add <session-id> --route /checkout --route /cart --title "Checkout" --show
+```
+
+- `review serve` starts a proxy in front of the dev server, which adds kim's comment picker to every page, and prints its `url`. With `--run`, kim starts the server and reads the localhost URL it prints (`--url` overrides; `--timeout` gives it longer to start). The proxy keeps running while you work and stops with `kim session stop`, as does a server kim started. One it only attached to keeps running. A second `review serve` replaces the first, and `review status` and `review stop` cover the rest. If it fails, it prints the end of its log.
+- `review add` puts a live frame on the canvas for each route (the page at `url` when you give none). Size it as a mockup: say mobile or tablet in the title or description. Hot reload keeps working, so a frame shows your changes as you save them. When the dev server isn't answering, the frame says so. Start it again and the user reloads the frame.
+- **The first time**, Chrome may ask the user to allow the interviewer to reach apps on their device. Tell them to allow it. The app's sign-in cookies are kept for the frame alone, so they sign in once inside it.
+- **A pin on a live frame** also carries the `route` it was placed on, the React `component` it is in (`PayButton < Checkout`) and its `source` (`/src/Checkout.tsx:42`, in a React dev build; React 19 gives the compiled line, so check nearby). It also carries the path of a `screenshot` of what the user saw, with the spot ringed: open that PNG to look. `screenshotError` says why there isn't one.
+- **The review loop:** when you pick up a pin, run `kim pin seen <session-id> <n>`. Once the change is in, run `kim pin fixed <session-id> <n>` and reply in the chat saying what you changed. The user then closes it or reopens it. A batch's `pins` lists the ones they closed or reopened since the last batch. A reopened pin still needs work, so read its `comment` and the chat. `kim pin list <session-id>` shows every pin and its state. Use the same loop for pins on mockups.
+
 ## Watch and adapt
 
 In Claude Code and Codex, kim's hooks connect your session to its interview. kim installs them and keeps them current, unless the user ran `kim hooks uninstall`. A session can run several interviews at once: each one you start or resume joins the ones already live, and answers from any of them reach you. Each batch names its interview (`answers to interview <id>`), so act on it in that interview.
@@ -154,6 +169,7 @@ Act on a batch the same way however it reached you. It has been delivered, and t
 - `answers`: the latest answer to each question touched, with `acceptedDefault`. A false value means the user departed from your suggestion, so treat it as a signal to probe.
 - `events`: everything queued, including your own edits.
 - `openQuestions`: how many questions remain open.
+- `pins`: pinned comments the user closed (`state: "closed"`, done) or reopened (`state: "open"`, needs more work) since the last batch.
 - `messages`: what the user wrote in the interview's chat since the last batch, each with its `messageId`, `text`, and `about` (the question's id, number and prompt) when they asked about a specific question. A comment pinned on the canvas carries `pin`: its number, `artifactId` and `artifact` title, the `element` (its `data-name`, else a short description such as `button "Pay $48.00"`, with a `selector`), and where it is (`x`, `y` in the page's pixels at `width`). Change that element, and reply saying what you changed.
 - On an assigned interview, `answeredBy` on an answer and `from` on a message name the assignee who wrote it.
 
