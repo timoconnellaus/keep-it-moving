@@ -11,10 +11,10 @@
 
 ## Decisions
 
-- **A new section** between Features and How it works, headlined *Design it in the interview. Ship it in the PR.* It has four steps beside an illustration of the System tab and the PR's files.
+- **A new section** between Features and How it works, headlined _Design it in the interview. Ship it in the PR._ It has four steps beside an illustration of the System tab and the PR's files.
 - **The hero gets five tabbed demos**, as on os.cloudflare.app: 01 Answer, 02 Design, 03 Mock up, 04 Ship, 05 Share. Each tab is numbered, with a caption and a progress bar that fills while its demo plays, and the current one is highlighted. Each demo is a replay of the real app. The hero copy stays, with no extra subhead line.
-- **Elsewhere on the page:** Free's pricing lists "System designs and repo sync", *How it works* gets a final "Writes it back" step, and the Diagrams and mockups card mentions data models and APIs.
-- **The design system gets its own section** after the first, headlined *Your design system, in every mockup*, with an *Optional* pill. It shows a tokens card with one changed swatch and the chat that changed it, beside three mockups marked updated, and a tile saying mockups bring their own styles without one.
+- **Elsewhere on the page:** Free's pricing lists "System designs and repo sync", _How it works_ gets a final "Writes it back" step, and the Diagrams and mockups card mentions data models and APIs.
+- **The design system gets its own section** after the first, headlined _Your design system, in every mockup_, with an _Optional_ pill. It shows a tokens card with one changed swatch and the chat that changed it, beside three mockups marked updated, and a tile saying mockups bring their own styles without one.
 - **Open source, clearly:** the CLI and the skill are MIT, and the Worker and web app AGPL-3.0 (previously FSL-1.1-MIT). The page has a GitHub button with the star count in the nav and the hero (the count shows once there's at least one star), a "Self-host it free, forever" line, and an open source section after Features.
 
 ## Next steps
