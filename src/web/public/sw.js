@@ -37,6 +37,10 @@ const GATE_WORDS = {
     (thing.pick && !sealed(thing.pick)
       ? ` · critic's pick is ${thing.pick}`
       : ""),
+  decision: (thing) =>
+    thing.question && !sealed(thing.question)
+      ? thing.question
+      : "Needs your decision",
 };
 
 /*

@@ -222,11 +222,35 @@ function schemas(text: Text) {
     /** The critic's pick. */
     pick: FactoryIdSchema.nullable().default(null),
   });
+  const choice = z.object({
+    id: FactoryIdSchema,
+    label: text(100),
+    detail: text(1_000).nullable().default(null),
+    /** The engine's suggestion: the option the page offers first. */
+    primary: z.boolean().default(false),
+    /** The owner must say why when they choose it. */
+    needsComment: z.boolean().default(false),
+  });
+  const decision = z
+    .object({
+      question: text(300),
+      /** Markdown: the finding, why it stopped. */
+      context: text(10_000).nullable().default(null),
+      options: z.array(choice).min(2).max(5),
+    })
+    .superRefine((value, context) => {
+      const ids = value.options.map((option) => option.id);
+      if (new Set(ids).size !== ids.length)
+        context.addIssue({
+          code: "custom",
+          message: "A decision's options need different ids",
+        });
+    });
   const gate = z
     .object({
       id: FactoryIdSchema,
       item: FactoryIdSchema,
-      type: z.enum(["video", "mockup"]),
+      type: z.enum(["video", "mockup", "decision"]),
       title: text(300),
       status: z.enum(["open", "closed"]).default("open"),
       openedAt: IsoSchema,
@@ -246,8 +270,15 @@ function schemas(text: Text) {
         })
         .nullable()
         .default(null),
+      /** A choice the owner makes: send back, carry on, drop. */
+      decision: decision.nullable().default(null),
     })
     .superRefine((value, context) => {
+      if (value.type === "decision" && !value.decision)
+        context.addIssue({
+          code: "custom",
+          message: "A decision gate needs `decision`",
+        });
       if (value.type === "video" && !value.video)
         context.addIssue({
           code: "custom",
@@ -373,11 +404,12 @@ export const commentInputSchema = (encrypted: boolean) =>
 
 /**
  * The owner's decision on a gate: a walkthrough is approved or sent back
- * with its comments; a mockup round ends with a pick or another round.
+ * with its comments; a mockup round ends with a pick or another round; a
+ * decision gate ends with one of its options chosen.
  */
 export const decisionInputSchema = (encrypted: boolean) =>
   z.object({
-    decision: z.enum(["approve", "changes", "pick", "another-round"]),
+    decision: z.enum(["approve", "changes", "pick", "another-round", "choose"]),
     option: FactoryIdSchema.nullable().default(null),
     comment: textSchema(encrypted, 5_000).nullable().default(null),
   });
@@ -399,8 +431,9 @@ export interface FactoryDecision {
   gate: string;
   item: string;
   round: number;
-  type: "video" | "mockup";
-  decision: "approve" | "changes" | "pick" | "another-round";
+  type: "video" | "mockup" | "decision";
+  decision: "approve" | "changes" | "pick" | "another-round" | "choose";
+  /** The picked mockup option, or the chosen decision option. */
   option: string | null;
   comment: string | null;
   comments: Array<Omit<FactoryComment, "id" | "gate" | "round" | "at">>;
@@ -420,10 +453,15 @@ export interface FactoryWaiting {
   since: string;
   /** The gate it waits at, or null when it is blocked without one. */
   gate: string | null;
-  gateType: "video" | "mockup" | null;
-  /** A mockup gate's options this round, and the critic's pick's label. */
+  gateType: "video" | "mockup" | "decision" | null;
+  /**
+   * A mockup gate's options this round, or a decision gate's options; and
+   * the critic's pick's label.
+   */
   options: number | null;
   pick: string | null;
+  /** A decision gate's question (sealed in an encrypted factory). */
+  question: string | null;
 }
 
 /** A factory as the home page and the service worker list it. */

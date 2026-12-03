@@ -23,8 +23,12 @@ import { Floor } from "../src/web/factory/Floor.js";
 import { Gate } from "../src/web/factory/Gate.js";
 import { Item } from "../src/web/factory/Item.js";
 import {
+  choiceReady,
+  chosenOption,
   clock,
   commentOrder,
+  decisionWord,
+  gateAction,
   dropIndex,
   eventKind,
   FLOOR_VIEW_KEY,
@@ -45,6 +49,7 @@ import {
   stageLists,
   undoLeft,
   UNDO_MS,
+  waitingNote,
   writeFloorView,
 } from "../src/web/factory/logic.js";
 import { StageOrder } from "../src/web/factory/StageOrder.js";
@@ -84,8 +89,9 @@ function example(overrides: Partial<FactoryView> = {}): FactoryView {
           since: item.waiting.since,
           gate: gate?.id ?? null,
           gateType: gate?.type ?? null,
-          options: null,
+          options: gate?.decision?.options.length ?? null,
           pick: null,
+          question: gate?.decision?.question ?? null,
         },
       ];
     }),
@@ -189,7 +195,7 @@ describe("the floor's view", () => {
     expect(state("F-117")).toBe("queued");
     expect(state("F-107")).toBe("done");
     expect(floorSummary(view)).toBe(
-      "2 waiting for you · 3 in progress · 3 queued · 3 done",
+      "3 waiting for you · 2 in progress · 3 queued · 3 done",
     );
     // Decided, so no longer the owner's, though the engine hasn't moved it.
     expect(itemState(view.state!.items[0]!, { ...view, waiting: [] })).toBe(
@@ -372,6 +378,67 @@ describe("small things the pages read", () => {
   });
 });
 
+describe("a decision gate's logic", () => {
+  const options = EXAMPLE.gates.find((gate) => gate.type === "decision")!
+    .decision!.options;
+
+  it("chooses nothing for the owner; the primary option is only suggested", () => {
+    expect(options.find((option) => option.primary)?.id).toBe("send-back");
+    expect(chosenOption(options, null)).toBeNull();
+    expect(chosenOption(options, "nope")).toBeNull();
+    expect(chosenOption(options, "drop")?.label).toBe("Drop it");
+  });
+
+  it("is ready once an option is chosen, with a comment when it needs one", () => {
+    expect(choiceReady(null, "")).toEqual({
+      ready: false,
+      missing: "Choose one of the options.",
+    });
+    const send = chosenOption(options, "send-back");
+    expect(choiceReady(send, "")).toEqual({ ready: true, missing: null });
+    const carry = chosenOption(options, "carry-on");
+    expect(choiceReady(carry, "  ")).toEqual({
+      ready: false,
+      missing: '"Carry on anyway" needs a comment saying why.',
+    });
+    expect(choiceReady(carry, "The spec is wrong").ready).toBe(true);
+  });
+
+  it("names the button and the note of a waiting row", () => {
+    const decision = {
+      gate: "g",
+      gateType: "decision" as const,
+      reason: "Stuck after 3 bounces",
+    };
+    expect(gateAction(decision)).toBe("Decide");
+    expect(waitingNote(decision)).toBe("Stuck after 3 bounces");
+    const video = { ...decision, gateType: "video" as const, reason: "Watch" };
+    expect(gateAction(video)).toBe("Watch");
+    expect(waitingNote(video)).toBeUndefined();
+    expect(
+      waitingNote({ gate: null, gateType: null, reason: "Blocked: no key" }),
+    ).toBe("Blocked: no key");
+  });
+
+  it("says what was chosen", () => {
+    const gate = EXAMPLE.gates.find((known) => known.type === "decision")!;
+    const decision: FactoryDecision = {
+      gate: gate.id,
+      item: gate.item,
+      round: 1,
+      type: "decision",
+      decision: "choose",
+      option: "carry-on",
+      comment: "Ship it",
+      comments: [],
+      at: "2026-12-03T03:30:00Z",
+      undoUntil: null,
+    };
+    expect(decisionWord(decision, gate)).toBe("Carry on anyway");
+    expect(decisionWord({ ...decision, option: "gone" }, gate)).toBe("Decided");
+  });
+});
+
 // ------------------------------------------------------------------- screens
 
 let view: FactoryView;
@@ -470,11 +537,12 @@ describe("home", () => {
       "Walkthrough Quote templates: list and editor",
     );
     expect(row).toHaveTextContent("Mockup Job card: record page");
-    expect(row).toHaveTextContent("2 waiting for you");
+    expect(row).toHaveTextContent("Decision Quote line items editor");
+    expect(row).toHaveTextContent("3 waiting for you");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Home");
     expect(
       screen.getByText(
-        "2 waiting on you · 1 factory running · 0 interviews active",
+        "3 waiting on you · 1 factory running · 0 interviews active",
       ),
     ).toBeInTheDocument();
   });
@@ -560,6 +628,10 @@ describe("the floor", () => {
     expect(
       within(waiting).getByRole("link", { name: "Choose a mockup" }),
     ).toHaveAttribute("href", "/f/fac/gates/f115-mockup");
+    expect(
+      within(waiting).getByRole("link", { name: "Decide" }),
+    ).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+    expect(waiting).toHaveTextContent("Stuck after 3 bounces at verify");
     expect(
       screen.getByRole("navigation", { name: "Items at each station" }),
     ).toBeInTheDocument();
@@ -849,6 +921,135 @@ describe("the mockup gate", () => {
   });
 });
 
+describe("the decision gate", () => {
+  const decided = (extra: Partial<FactoryDecision>): FactoryDecision => ({
+    gate: "f114-decision",
+    item: "F-114",
+    round: 1,
+    type: "decision",
+    decision: "choose",
+    option: "send-back",
+    comment: null,
+    comments: [],
+    at: new Date().toISOString(),
+    undoUntil: new Date(Date.now() + UNDO_MS).toISOString(),
+    ...extra,
+  });
+
+  it("asks the question, explains why, and decides once an option is chosen", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Gate factory="fac" gate="f114-decision" />);
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "Verify failed 3 times on the same criterion. What should the factory do?",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: "Quote line items editor",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Decision gate")).toBeInTheDocument();
+    // The context is Markdown.
+    const why = screen.getByRole("region", { name: "Why it stopped" });
+    expect(why.querySelector("strong")).toHaveTextContent(
+      "Acceptance criterion 4",
+    );
+    expect(why.querySelectorAll("li")).toHaveLength(3);
+
+    const options = screen.getByRole("radiogroup");
+    expect(within(options).getAllByRole("radio")).toHaveLength(3);
+    expect(within(options).getByText("Suggested")).toBeInTheDocument();
+    // Nothing is chosen for the owner.
+    for (const radio of within(options).getAllByRole("radio"))
+      expect(radio).not.toBeChecked();
+    const decide = screen.getByRole("button", { name: "Decide" });
+    expect(decide).toBeDisabled();
+
+    // Carrying on needs a comment saying why.
+    fireEvent.click(within(options).getByLabelText(/Carry on anyway/));
+    const carry = screen.getByRole("button", { name: "Carry on anyway" });
+    expect(carry).toBeDisabled();
+    expect(screen.getByLabelText(/^Comment/)).toBeRequired();
+    expect(screen.getByText(/required: say why/)).toBeInTheDocument();
+    expect(
+      screen.getByText('"Carry on anyway" needs a comment saying why.'),
+    ).toBeInTheDocument();
+
+    // Sending it back doesn't.
+    fireEvent.click(within(options).getByLabelText(/Send back to build/));
+    const send = screen.getByRole("button", { name: "Send back to build" });
+    expect(send).toBeEnabled();
+    expect(screen.getByLabelText(/^Comment/)).not.toBeRequired();
+
+    const decision = decided({});
+    respond = () => decision;
+    await act(async () => {
+      fireEvent.click(send);
+    });
+    expect(calls[0]).toEqual({
+      method: "POST",
+      url: "/api/browser/factories/fac/gates/f114-decision/decision",
+      body: { decision: "choose", option: "send-back" },
+    });
+    await push(
+      example({
+        waiting: example().waiting.filter((thing) => thing.item !== "F-114"),
+        owner: { ranking: null, comments: [], decisions: [decision] },
+      }),
+    );
+    const answer = () => screen.getByRole("region", { name: "Your decision" });
+    expect(answer()).toHaveTextContent("You chose “Send back to build”.");
+    expect(screen.queryByRole("button", { name: "Decide" })).toBeNull();
+    expect(screen.getByLabelText(/Send back to build/)).toBeChecked();
+    expect(screen.getByLabelText(/Drop it/)).toBeDisabled();
+
+    respond = () => ({ ok: true });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Undo/ }));
+    });
+    expect(calls[1]).toMatchObject({
+      method: "DELETE",
+      url: "/api/browser/factories/fac/gates/f114-decision/decision",
+    });
+    await push(example());
+    expect(
+      screen.getByRole("button", { name: "Send back to build" }),
+    ).toBeEnabled();
+
+    // Decided again and left alone: Undo goes after ten seconds.
+    await push(
+      example({
+        owner: { ranking: null, comments: [], decisions: [decided({})] },
+      }),
+    );
+    expect(screen.getByRole("button", { name: /Undo/ })).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(UNDO_MS + 500);
+    });
+    expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
+  });
+
+  it("sends the comment an option needs", async () => {
+    render(<Gate factory="fac" gate="f114-decision" />);
+    fireEvent.click(await screen.findByLabelText(/Drop it/));
+    fireEvent.change(screen.getByLabelText(/^Comment/), {
+      target: { value: "Not worth it now" },
+    });
+    respond = () => decided({ option: "drop", comment: "Not worth it now" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Drop it" }));
+    });
+    expect(calls[0]!.body).toEqual({
+      decision: "choose",
+      option: "drop",
+      comment: "Not worth it now",
+    });
+  });
+});
+
 describe("the walkthrough gate", () => {
   it("won't ask for changes without a comment; approves", async () => {
     render(<Gate factory="fac" gate="f112-walkthrough-1" />);
@@ -962,5 +1163,17 @@ describe("the item page", () => {
         screen.getByRole("list", { name: "Stations this item goes through" }),
       ).toHaveTextContent("Done"),
     );
+  });
+
+  it("offers the decision an item waits for", async () => {
+    render(<Item factory="fac" item="F-114" />);
+    const decide = await screen.findByRole("link", { name: "Decide" });
+    expect(decide).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+    expect(
+      screen.getByText("Stuck after 3 bounces at verify"),
+    ).toBeInTheDocument();
+    const gates = screen.getByRole("region", { name: "Your gates" });
+    expect(gates).toHaveTextContent("Decision");
+    expect(gates).toHaveTextContent("Waiting for you");
   });
 });

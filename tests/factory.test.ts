@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { keyMayCall } from "../src/server/hub.js";
 import { githubEvent } from "../src/server/github.js";
 import {
+  FactoryGateSchema,
   FactorySnapshotSchema,
   mapText,
   type FactorySnapshot,
@@ -109,7 +110,7 @@ describe("a factory's state", () => {
     expect(again.json()).toMatchObject({ id, created: false });
     const pushed = await pushExample(id);
     expect(pushed.statusCode).toBe(200);
-    expect(pushed.json()).toMatchObject({ waiting: 2, notified: true });
+    expect(pushed.json()).toMatchObject({ waiting: 3, notified: true });
     await vi.waitFor(() => expect(pushes).toHaveLength(1));
     const view = (await call("GET", `/api/browser/factories/${id}`)).json();
     expect(view).toMatchObject({
@@ -121,10 +122,24 @@ describe("a factory's state", () => {
       order: ["91", "89", "78", "86", "88", "87"],
     });
     expect(view.waiting.map((thing: { item: string }) => thing.item)).toEqual([
+      "F-114",
       "F-112",
       "F-115",
     ]);
+    expect(view.waiting[0]).toMatchObject({
+      station: "verify",
+      gate: "f114-decision",
+      gateType: "decision",
+      options: 3,
+      pick: null,
+      question:
+        "Verify failed 3 times on the same criterion. What should the factory do?",
+    });
     expect(view.waiting[1]).toMatchObject({
+      gateType: "video",
+      question: null,
+    });
+    expect(view.waiting[2]).toMatchObject({
       station: "mockup",
       gate: "f115-mockup",
       gateType: "mockup",
@@ -141,7 +156,7 @@ describe("a factory's state", () => {
     expect(repeat.json().notified).toBe(false);
     // The home page lists it beside the interviews.
     const overview = (await call("GET", "/api/browser/overview")).json();
-    expect(overview.factories[0]).toMatchObject({ id, waiting: [{}, {}] });
+    expect(overview.factories[0]).toMatchObject({ id, waiting: [{}, {}, {}] });
   });
 
   it("refuses a snapshot whose ids don't agree", async () => {
@@ -293,12 +308,13 @@ describe("the owner's inputs", () => {
     expect(await events()).toEqual([]);
     const view = (await call("GET", `/api/browser/factories/${id}`)).json();
     expect(view.waiting.map((thing: { item: string }) => thing.item)).toEqual([
+      "F-114",
       "F-115",
     ]);
     expect((await call("DELETE", `${gate}/decision`)).statusCode).toBe(200);
     expect(
       (await call("GET", `/api/browser/factories/${id}`)).json().waiting,
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     await call("POST", `${gate}/decision`, { decision: "changes" });
     await vi.advanceTimersByTimeAsync(10_000);
     expect((await call("DELETE", `${gate}/decision`)).json().error).toMatch(
@@ -364,6 +380,192 @@ describe("the owner's inputs", () => {
         )
       ).json().error,
     ).toMatch(/round 2 of 2/);
+  });
+});
+
+describe("a decision gate", () => {
+  const decisionGate = () =>
+    structuredClone(EXAMPLE.gates.find((gate) => gate.type === "decision")!);
+
+  it("needs its question and 2 to 5 options with different ids", () => {
+    const gate = decisionGate();
+    expect(FactoryGateSchema.parse(gate)).toMatchObject({
+      type: "decision",
+      video: null,
+      mockup: null,
+      decision: { options: [{ id: "send-back", primary: true }, {}, {}] },
+    });
+    // Defaults: no detail, not primary, no comment needed.
+    expect(
+      FactoryGateSchema.parse({
+        ...gate,
+        decision: {
+          question: "Go on?",
+          options: [
+            { id: "yes", label: "Yes" },
+            { id: "no", label: "No" },
+          ],
+        },
+      }).decision,
+    ).toEqual({
+      question: "Go on?",
+      context: null,
+      options: [
+        {
+          id: "yes",
+          label: "Yes",
+          detail: null,
+          primary: false,
+          needsComment: false,
+        },
+        {
+          id: "no",
+          label: "No",
+          detail: null,
+          primary: false,
+          needsComment: false,
+        },
+      ],
+    });
+    const refused = (decision: unknown) =>
+      FactoryGateSchema.safeParse({ ...gate, decision }).success;
+    expect(refused(null)).toBe(false);
+    expect(
+      refused({ ...gate.decision, options: [gate.decision!.options[0]] }),
+    ).toBe(false);
+    const six = Array.from({ length: 6 }, (_, index) => ({
+      id: `o${index}`,
+      label: `Option ${index}`,
+    }));
+    expect(refused({ ...gate.decision, options: six })).toBe(false);
+    expect(
+      refused({
+        ...gate.decision,
+        options: [
+          { id: "same", label: "A" },
+          { id: "same", label: "B" },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it("seals its text, leaving option ids plain", async () => {
+    const gate = FactoryGateSchema.parse(decisionGate());
+    const sealed = await mapText(gate, async (text) => `sealed(${text})`);
+    expect(sealed.decision!.question).toBe(
+      `sealed(${gate.decision!.question})`,
+    );
+    expect(sealed.decision!.context).toMatch(/^sealed\(/);
+    expect(sealed.decision!.options[0]).toEqual({
+      id: "send-back",
+      label: "sealed(Send back to build)",
+      detail: `sealed(${gate.decision!.options[0]!.detail})`,
+      primary: true,
+      needsComment: false,
+    });
+  });
+
+  it("ends with one of its options, a comment when it needs one, and can be undone", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { call, create, pushExample } = setup();
+    const id = await create();
+    await pushExample(id);
+    const gate = `/api/browser/factories/${id}/gates/f114-decision/decision`;
+    const refused = async (input: unknown) =>
+      (await call("POST", gate, input)).json().error as string;
+    expect(await refused({ decision: "choose", option: "nope" })).toMatch(
+      /Choose one of this decision's options/,
+    );
+    expect(await refused({ decision: "choose" })).toMatch(
+      /Choose one of this decision's options/,
+    );
+    expect(await refused({ decision: "approve" })).toMatch(
+      /one of its options chosen/,
+    );
+    expect(await refused({ decision: "pick", option: "drop" })).toMatch(
+      /one of its options chosen/,
+    );
+    expect(await refused({ decision: "choose", option: "carry-on" })).toMatch(
+      /needs a comment/,
+    );
+    // Only a decision gate takes "choose".
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/browser/factories/${id}/gates/f115-mockup/decision`,
+          { decision: "choose", option: "a" },
+        )
+      ).json().error,
+    ).toMatch(/pick or another round/);
+
+    const decided = await call("POST", gate, {
+      decision: "choose",
+      option: "carry-on",
+      comment: "The spec is wrong about the discount.",
+    });
+    expect(decided.statusCode).toBe(200);
+    expect(decided.json()).toMatchObject({
+      gate: "f114-decision",
+      item: "F-114",
+      type: "decision",
+      decision: "choose",
+      option: "carry-on",
+      comment: "The spec is wrong about the discount.",
+      comments: [],
+    });
+    expect(await refused({ decision: "choose", option: "send-back" })).toMatch(
+      /decided already/,
+    );
+    const view = () =>
+      call("GET", `/api/browser/factories/${id}`).then((response) =>
+        response.json(),
+      );
+    expect(
+      (await view()).waiting.map((thing: { item: string }) => thing.item),
+    ).toEqual(["F-112", "F-115"]);
+    const events = () =>
+      call("GET", `/api/sessions/factories/${id}/events`).then(
+        (response) => response.json().events,
+      );
+    expect(await events()).toEqual([]);
+    // Undone: it waits again, and the engine never hears of it.
+    expect((await call("DELETE", gate)).statusCode).toBe(200);
+    expect((await view()).waiting).toHaveLength(3);
+    expect((await view()).owner.decisions).toEqual([]);
+    expect(await events()).toEqual([]);
+
+    await call("POST", gate, { decision: "choose", option: "send-back" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await call("DELETE", gate)).json().error).toMatch(/Too late/);
+    const [event, ...rest] = await events();
+    expect(rest).toEqual([]);
+    expect(event).toMatchObject({ type: "gate.decided" });
+    expect(event.payload).toEqual({
+      gate: "f114-decision",
+      item: "F-114",
+      type: "decision",
+      round: 1,
+      decision: "choose",
+      option: "send-back",
+      comment: null,
+      comments: [],
+    });
+  });
+
+  it("refuses comments pinned to a time", async () => {
+    const { call, create, pushExample } = setup();
+    const id = await create();
+    await pushExample(id);
+    expect(
+      (
+        await call(
+          "POST",
+          `/api/browser/factories/${id}/gates/f114-decision/comments`,
+          { part: "1", width: "desktop", seconds: 1, text: "?" },
+        )
+      ).json().error,
+    ).toMatch(/for walkthroughs/);
   });
 });
 
@@ -701,10 +903,32 @@ describe("an encrypted factory", () => {
       `/api/sessions/factories/${id}/state`,
       sealed,
     );
-    expect(pushed.json()).toMatchObject({ ok: true, waiting: 2 });
+    expect(pushed.json()).toMatchObject({ ok: true, waiting: 3 });
     const rows = JSON.stringify(sql.all("SELECT * FROM factories"));
     expect(rows).not.toContain("Quote templates");
     expect(rows).not.toContain("Composable OS");
+    expect(rows).not.toContain("Send back to build");
+    expect(rows).toContain("send-back");
+    // A decision's comment is sealed too.
+    const decision = `/api/browser/factories/${id}/gates/f114-decision/decision`;
+    expect(
+      (
+        await call("POST", decision, {
+          decision: "choose",
+          option: "drop",
+          comment: "Not now",
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await call("POST", decision, {
+          decision: "choose",
+          option: "drop",
+          comment: await seal(key, "Not now"),
+        })
+      ).statusCode,
+    ).toBe(200);
     // The owner's text is sealed too.
     expect(
       (

@@ -5,7 +5,14 @@ import type {
   FactoryView,
 } from "../../shared/factory.js";
 import { relativeTime } from "../overview.js";
-import { decisionFor, decisionWord, factoryUrl, itemUrl } from "./logic.js";
+import { DecisionGate } from "./DecisionGate.js";
+import {
+  decisionFor,
+  decisionWord,
+  factoryUrl,
+  GATE_NAMES,
+  itemUrl,
+} from "./logic.js";
 import { MockupGate } from "./MockupGate.js";
 import {
   floorCrumb,
@@ -22,17 +29,22 @@ import {
 import { useFactory } from "./useFactory.js";
 import { VideoGate } from "./VideoGate.js";
 
-/** A gate: the walkthrough to watch, or the mockups to choose from. */
+/** What the crumb calls a gate, after its item's id. */
+const CRUMB = {
+  video: "walkthrough",
+  mockup: "mockups",
+  decision: "decision",
+} as const;
+
+/** A gate: the walkthrough to watch, the mockups or the options to choose from. */
 export function Gate({ factory, gate }: { factory: string; gate: string }) {
   const page = useFactory(factory);
   const found = page.view?.state?.gates.find((known) => known.id === gate);
-  const label = found
-    ? `${found.item} ${found.type === "video" ? "walkthrough" : "mockups"}`
-    : "Gate";
+  const label = found ? `${found.item} ${CRUMB[found.type]}` : "Gate";
   return (
     <Shell
       page={page}
-      title={found?.type === "mockup" ? "Mockup gate" : "Walkthrough gate"}
+      title={`${GATE_NAMES[found?.type ?? "video"]} gate`}
       crumbs={[...(page.view ? [floorCrumb(page.view)] : []), { label }]}
       wide
     >
@@ -40,6 +52,8 @@ export function Gate({ factory, gate }: { factory: string; gate: string }) {
         if (!view.state) return <NoState />;
         if (!found) return <Missing what="This gate" view={view} />;
         const item = view.state.items.find((known) => known.id === found.item);
+        if (found.type === "decision")
+          return <DecisionGate view={view} gate={found} item={item} />;
         return found.type === "video" ? (
           <VideoGate view={view} gate={found} item={item} />
         ) : (
@@ -60,7 +74,7 @@ export function GateHeading({
   view: FactoryView;
   gate: FactoryGate;
   item: FactoryItem | undefined;
-  /** "Recorded", "Drawn and scored". */
+  /** "Recorded", "Drawn and scored", "Raised". */
   made: string;
 }) {
   const decision = decisionFor(view, gate);
@@ -71,7 +85,7 @@ export function GateHeading({
       : { label: "Closed", className: "state-done" };
   return (
     <GateHead
-      eyebrow={gate.type === "video" ? "Walkthrough gate" : "Mockup gate"}
+      eyebrow={`${GATE_NAMES[gate.type]} gate`}
       title={gate.title}
       badge={badge}
       meta={

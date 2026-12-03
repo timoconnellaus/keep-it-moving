@@ -4,7 +4,9 @@ import { relativeTime } from "../overview.js";
 import {
   floorStations,
   floorSummary,
+  gateAction,
   gateUrl,
+  waitingNote,
   itemState,
   itemUrl,
   listOrder,
@@ -111,7 +113,7 @@ function WaitingAction({
 }) {
   return thing.gate ? (
     <a className="submit" href={gateUrl(view.id, thing.gate)}>
-      {thing.reason}
+      {gateAction(thing)}
     </a>
   ) : (
     <a className="submit" href={itemUrl(view.id, thing.item)}>
@@ -179,7 +181,7 @@ function Row({
           item={item}
           now={now}
           busy={state === "agent" && view.line?.state !== "stopped"}
-          note={thing && !thing.gate ? thing.reason : undefined}
+          note={thing ? waitingNote(thing) : undefined}
         />
       </span>
       <span className="floor-row-side">
@@ -420,8 +422,8 @@ function Board({ view }: { view: FactoryView }) {
                   <span className="station-word">{label(item.station)}</span>
                   <span className="item-id">{item.id}</span>
                   <span>
-                    {thing.gate ? item.activity : thing.reason}
-                    {(thing.gate ? item.activity : thing.reason) ? " · " : ""}
+                    {waitingNote(thing) ?? item.activity}
+                    {(waitingNote(thing) ?? item.activity) ? " · " : ""}
                     {relativeTime(item.updatedAt, now)}
                   </span>
                 </span>

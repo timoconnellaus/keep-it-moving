@@ -3953,7 +3953,8 @@ out in the project's repo. docs/factory.md has the state's JSON schema and the e
   factory list | show [<factory>]   the factories; one whole, with the owner's inputs
   factory push [<factory>] --file <state.json|->   the engine's whole state: stations, line, measures,
     items, stages and gates. A \`file\` in a gate (a video, a mockup) is uploaded and becomes its \`blob\`
-  factory gate [<factory>] --file <gate.json|->   add or replace one gate in the last state (and notify)
+  factory gate [<factory>] --file <gate.json|->   add or replace one gate (video, mockup or decision) in the
+    last state (and notify)
   factory upload [<factory>] <file>…   upload files (up to 25 MB each); prints each one's blob id
   factory ranking [<factory>]   the stages in the order to work them: the owner's ranking, then yours
   factory wait [<factory>] [--ack <cursor>] [--timeout MS]   blocks until there are events: gate.decided,
