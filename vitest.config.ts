@@ -12,6 +12,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // GitHub's runners are slower than a laptop: the CLI tests spawn processes and wait on
+    // sockets, which can pass 5 s there.
+    testTimeout: process.env.CI ? 30_000 : 5_000,
     // Node 25's own localStorage would shadow jsdom's in the UI tests.
     execArgv: ["--no-experimental-webstorage"],
     coverage: { reporter: ["text", "json-summary"] },
