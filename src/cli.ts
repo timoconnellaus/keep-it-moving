@@ -2554,10 +2554,23 @@ async function watchSocket(
         else if (result && !finished) settle(result);
         if (finished) socket.close();
       };
-      socket.onerror = () => undefined;
-      socket.onclose = (event) => {
+      let opened = false;
+      socket.addEventListener("open", () => (opened = true));
+      const stop = () => {
         clearInterval(pinger);
         signal?.removeEventListener("abort", abort);
+      };
+      // Node 22 reports a refused upgrade (a 404, the Free plan's limit) as an
+      // error and never fires close, so the wait would hang: treat it as a drop,
+      // which asks the route over HTTP why. Later Nodes fire close as well; the
+      // promise settles once.
+      socket.onerror = () => {
+        if (opened) return;
+        stop();
+        resolve(finished ?? "dropped");
+      };
+      socket.onclose = (event) => {
+        stop();
         if (finished) return resolve(finished);
         if (event.code === 4404) return resolve(new Error("Session not found"));
         resolve("dropped");

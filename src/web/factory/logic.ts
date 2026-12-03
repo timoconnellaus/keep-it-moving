@@ -601,7 +601,8 @@ export function foldDetail(
   // not the heading drawn as a title; the heading stays in the folded whole.
   const body = text.replace(/^(?:#{1,6}[ \t].*(?:\n|$)\s*)+/, "");
   const { lead, rest } = splitDetail(body);
-  if (lead.length <= LEAD_MAX) return { lead, more: body === text ? rest : text };
+  if (lead.length <= LEAD_MAX)
+    return { lead, more: body === text ? rest : text };
   // Whole sentences while they fit; a first sentence too long is cut.
   const sentences = lead.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)\s*/g) ?? [lead];
   let first = "";
