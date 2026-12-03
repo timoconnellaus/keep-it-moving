@@ -419,6 +419,35 @@ export function splitDetail(detail: string | null): {
     : { lead: text.slice(0, cut), rest: text.slice(cut).trim() };
 }
 
+/** How long a lead may run before the rest folds away. */
+export const LEAD_MAX = 280;
+
+/**
+ * What an event shows, and what folds under "Full finding": the engine's
+ * summary when it sent one, with the whole detail folded; otherwise the
+ * detail's first paragraph, or its first sentence when that paragraph is a
+ * wall, with the whole detail folded.
+ */
+export function foldDetail(
+  summary: string | null | undefined,
+  detail: string | null,
+): { lead: string; more: string } {
+  const text = (detail ?? "").trim();
+  const said = (summary ?? "").trim();
+  if (said) return { lead: said, more: text === said ? "" : text };
+  const { lead, rest } = splitDetail(text);
+  if (lead.length <= LEAD_MAX) return { lead, more: rest };
+  // Whole sentences while they fit; a first sentence too long is cut.
+  const sentences = lead.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)\s*/g) ?? [lead];
+  let first = "";
+  for (const sentence of sentences) {
+    if ((first + sentence).trim().length > LEAD_MAX) break;
+    first += sentence;
+  }
+  first = first.trim() || `${lead.slice(0, LEAD_MAX).trimEnd()}…`;
+  return { lead: first, more: text };
+}
+
 // --------------------------------------------------------------------- links
 
 export const factoryUrl = (id: string) => `/f/${id}`;

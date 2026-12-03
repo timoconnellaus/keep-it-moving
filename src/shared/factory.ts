@@ -100,6 +100,8 @@ function schemas(text: Text) {
     type: FactoryIdSchema,
     title: text(200),
     station: FactoryIdSchema.nullable().default(null),
+    /** One plain sentence for the owner; the detail (for the agents) folds away under it. */
+    summary: text(500).nullable().default(null),
     detail: text(10_000).nullable().default(null),
     actor: z.enum(["owner", "agent", "engine", "github"]).default("engine"),
     outcome: z.enum(["ok", "fail"]).nullable().default(null),
