@@ -22,6 +22,9 @@ import {
 import { Floor } from "../src/web/factory/Floor.js";
 import { Gate } from "../src/web/factory/Gate.js";
 import { Item } from "../src/web/factory/Item.js";
+import { Session } from "../src/web/factory/Session.js";
+import type { FactorySession } from "../src/shared/factorySessions.js";
+import { gzipSync } from "node:zlib";
 import {
   choiceReady,
   chosenOption,
@@ -38,6 +41,12 @@ import {
   itemState,
   lineView,
   listOrder,
+  heldThrough,
+  mergeLines,
+  sessionBadge,
+  settledWords,
+  toolSummary,
+  transcript,
   moveBy,
   moveTo,
   parseRoute,
@@ -93,6 +102,7 @@ function example(overrides: Partial<FactoryView> = {}): FactoryView {
           options: gate?.decision?.options.length ?? null,
           pick: null,
           question: gate?.decision?.question ?? null,
+          approval: null,
         },
       ];
     }),
@@ -103,6 +113,7 @@ function example(overrides: Partial<FactoryView> = {}): FactoryView {
     owner: { ranking: null, comments: [], decisions: [] },
     webhook: { configured: false, lastDelivery: null, lastEvent: null },
     engine: { watching: false, seenAt: null },
+    sessions: [],
     createdAt: "2026-11-01T00:00:00Z",
     ...overrides,
   };
@@ -471,6 +482,8 @@ let view: FactoryView;
 let calls: Array<{ method: string; url: string; body: unknown }>;
 let respond: (call: { method: string; url: string; body: unknown }) => unknown;
 let sockets: FakeSocket[];
+/** The session's snapshot in the bucket, gzipped; null for none yet. */
+let snapshot: Uint8Array | null;
 
 class FakeSocket {
   static readonly CONNECTING = 0;
@@ -500,7 +513,9 @@ beforeEach(() => {
   calls = [];
   sockets = [];
   respond = () => ({ ok: true });
+  snapshot = null;
   vi.stubGlobal("WebSocket", FakeSocket);
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -521,6 +536,14 @@ beforeEach(() => {
             }
           : { ok: true, status: 200, json: async () => answer };
       }
+      if (url.endsWith("/snapshot"))
+        return snapshot
+          ? {
+              ok: true,
+              status: 200,
+              arrayBuffer: async () => new Uint8Array(snapshot!).buffer,
+            }
+          : { ok: false, status: 404, json: async () => ({}) };
       return {
         ok: true,
         status: 200,
@@ -1201,5 +1224,392 @@ describe("the item page", () => {
     const gates = screen.getByRole("region", { name: "Your gates" });
     expect(gates).toHaveTextContent("Decision");
     expect(gates).toHaveTextContent("Waiting for you");
+  });
+});
+
+// ------------------------------------------------------------------ sessions
+
+const SESSION_LINES = [
+  { type: "system", subtype: "init", session_id: "s1", tools: [] },
+  {
+    type: "user",
+    message: { role: "user", content: "Build the **quote** screen" },
+    session_id: "s1",
+  },
+  {
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "thinking", thinking: "secret plan" }],
+    },
+  },
+  {
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "I'll look at the **files** first." }],
+    },
+  },
+  {
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id: "t1",
+          name: "Bash",
+          input: {
+            command: "ls -la src\necho more",
+            description: "List files",
+          },
+        },
+      ],
+    },
+  },
+  {
+    type: "user",
+    message: {
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "t1", content: "cli.ts\nweb" },
+      ],
+    },
+  },
+  {
+    type: "control_request",
+    request_id: "r0",
+    request: { subtype: "can_use_tool", tool_name: "Bash" },
+  },
+  { type: "result", subtype: "success", result: "Done" },
+].map((line) => JSON.stringify(line));
+
+function session(overrides: Partial<FactorySession> = {}): FactorySession {
+  return {
+    id: "s1",
+    item: "F-112",
+    role: "builder",
+    title: "Build the quote screen",
+    state: "stopped",
+    connected: true,
+    content: "full",
+    startedAt: "2026-12-03T03:00:00Z",
+    updatedAt: "2026-12-03T03:20:00Z",
+    lastMessage: "Done",
+    pendingApproval: null,
+    lastApproval: null,
+    snapshot: {
+      at: "2026-12-03T03:20:00Z",
+      bytes: 400,
+      lines: SESSION_LINES.length,
+    },
+    exit: null,
+    ...overrides,
+  };
+}
+
+describe("a session's transcript", () => {
+  it("shows messages and folded tool calls, without thinking, system lines or the control protocol", () => {
+    const entries = transcript(SESSION_LINES);
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "stop",
+    ]);
+    expect(entries[2]).toMatchObject({
+      name: "Bash",
+      summary: "ls -la src",
+      output: "cli.ts\nweb",
+      error: false,
+    });
+    expect(JSON.stringify(entries)).not.toContain("secret plan");
+  });
+
+  it("sums a tool call up by its command, file or pattern", () => {
+    expect(toolSummary({ file_path: "/a/b.ts", content: "x" })).toBe("/a/b.ts");
+    expect(toolSummary({ pattern: "TODO", path: "src" })).toBe("src");
+    expect(toolSummary({ other: "first string" })).toBe("first string");
+    expect(toolSummary({ command: "x".repeat(200) })).toHaveLength(120);
+    expect(toolSummary(null)).toBe("");
+  });
+
+  it("puts live lines in their places, so a repeat lands once", () => {
+    let lines = mergeLines([], 0, ["a", "b"]);
+    lines = mergeLines(lines, 4, ["e"]);
+    expect(heldThrough(lines)).toBe(2);
+    lines = mergeLines(lines, 1, ["b", "c", "d"]);
+    expect(lines).toEqual(["a", "b", "c", "d", "e"]);
+    expect(heldThrough(lines)).toBe(5);
+  });
+
+  it("names a session's state and who settled its last request", () => {
+    expect(sessionBadge(session()).label).toBe("Stopped");
+    expect(sessionBadge(session({ state: "live" })).label).toBe("Working");
+    expect(sessionBadge(session({ state: "lost" })).label).toBe("Lost");
+    expect(
+      sessionBadge(
+        session({
+          state: "live",
+          pendingApproval: {
+            requestId: "r",
+            tool: "Bash",
+            description: null,
+            input: null,
+            at: "",
+          },
+        }),
+      ).label,
+    ).toBe("Needs approval");
+    const last = { requestId: "r", tool: "Bash", at: "" };
+    expect(settledWords({ ...last, behavior: "allow", by: "orca" })).toBe(
+      "Allowed Bash in Orca",
+    );
+    expect(settledWords({ ...last, behavior: "deny", by: "owner" })).toBe(
+      "Denied Bash by you",
+    );
+    expect(settledWords({ ...last, behavior: "expired", by: null })).toMatch(
+      /expired/,
+    );
+  });
+
+  it("reads a session page's address, and words an approval that waits", () => {
+    expect(parseRoute("/f/fac/sessions/s%3A1")).toEqual({
+      page: "session",
+      factory: "fac",
+      session: "s:1",
+    });
+    const thing = {
+      gate: null,
+      gateType: null,
+      reason: "Approve Bash",
+      approval: {
+        session: "s1",
+        role: "builder",
+        tool: "Bash",
+        requestId: "r1",
+      },
+    };
+    expect(gateAction(thing)).toBe("Approve");
+    expect(waitingNote(thing)).toBe("Builder needs approval: Bash");
+  });
+});
+
+const approvalWaiting = {
+  item: "F-112",
+  title: "Quote templates: list and editor",
+  station: "walkthrough",
+  reason: "Approve Bash",
+  since: "2026-12-03T03:40:00Z",
+  gate: null,
+  gateType: null,
+  options: null,
+  pick: null,
+  question: null,
+  approval: { session: "s1", role: "builder", tool: "Bash", requestId: "r1" },
+};
+const pending = {
+  requestId: "r1",
+  tool: "Bash",
+  description: "Run the tests",
+  input: JSON.stringify({ command: "npm test" }),
+  at: "2026-12-03T03:40:00Z",
+};
+
+describe("the session page", () => {
+  it("shows the snapshot, then live lines while open, and the reply box once stopped", async () => {
+    snapshot = gzipSync(`${SESSION_LINES.join("\n")}\n`);
+    view = example({ sessions: [session({ state: "live" })] });
+    render(<Session factory="fac" session="s1" />);
+    const list = await screen.findByRole("region", { name: "Transcript" });
+    expect(await within(list).findByText("files")).toBeInTheDocument();
+    expect(list).toHaveTextContent("Build the **quote** screen");
+    expect(list).not.toHaveTextContent("secret plan");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Build the quote screen",
+    );
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    // The tool call is one line until opened.
+    const tool = within(list).getByText("Bash").closest("details")!;
+    expect(tool).not.toHaveAttribute("open");
+    expect(tool).toHaveTextContent("ls -la src");
+    fireEvent.click(within(tool).getByText("Bash"));
+    expect(tool).toHaveTextContent("cli.ts");
+    // Working: no reply box.
+    expect(screen.queryByRole("form", { name: "Reply" })).toBeNull();
+    // The page streams while open: the session's socket.
+    const live = sockets.find((socket) => socket.url.includes("/sessions/s1"))!;
+    expect(live.url).toMatch(/\/ws\/factories\/fac\/sessions\/s1$/);
+    await act(async () => {
+      live.onmessage?.({
+        data: JSON.stringify({
+          type: "lines",
+          from: SESSION_LINES.length,
+          lines: [
+            JSON.stringify({
+              type: "assistant",
+              message: {
+                role: "assistant",
+                content: [{ type: "text", text: "Now the **editor**." }],
+              },
+            }),
+          ],
+        }),
+      });
+    });
+    expect(await within(list).findByText("editor")).toBeInTheDocument();
+    // It follows the end, until the owner scrolls up.
+    expect(window.scrollTo).toHaveBeenCalled();
+    vi.mocked(window.scrollTo).mockClear();
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      configurable: true,
+      value: 5_000,
+    });
+    fireEvent.scroll(window);
+    await act(async () => {
+      live.onmessage?.({
+        data: JSON.stringify({
+          type: "lines",
+          from: SESSION_LINES.length + 1,
+          lines: [
+            JSON.stringify({
+              type: "assistant",
+              message: {
+                role: "assistant",
+                content: [{ type: "text", text: "And the list." }],
+              },
+            }),
+          ],
+        }),
+      });
+    });
+    expect(await within(list).findByText("And the list.")).toBeInTheDocument();
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    Reflect.deleteProperty(document.documentElement, "scrollHeight");
+    // The turn ends: a reply goes to the session.
+    await push(example({ sessions: [session({ state: "stopped" })] }));
+    const reply = await screen.findByRole("form", { name: "Reply" });
+    fireEvent.change(within(reply).getByRole("textbox"), {
+      target: { value: "Add a test too" },
+    });
+    fireEvent.click(within(reply).getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "POST",
+        url: "/api/browser/factories/fac/sessions/s1/reply",
+        body: { text: "Add a test too" },
+      }),
+    );
+  });
+
+  it("pins a pending approval: approve, or deny with a message", async () => {
+    view = example({
+      sessions: [session({ state: "live", pendingApproval: pending })],
+      waiting: [approvalWaiting],
+    });
+    render(<Session factory="fac" session="s1" />);
+    const card = await screen.findByRole("region", { name: "Approval needed" });
+    expect(card).toHaveTextContent("Bash");
+    expect(card).toHaveTextContent("Run the tests");
+    expect(card).toHaveTextContent('"command": "npm test"');
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "POST",
+        url: "/api/browser/factories/fac/sessions/s1/approval",
+        body: { requestId: "r1", behavior: "allow" },
+      }),
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Deny" }));
+    fireEvent.change(within(card).getByLabelText(/Why not/), {
+      target: { value: "Not the whole suite" },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: "Deny" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "POST",
+        url: "/api/browser/factories/fac/sessions/s1/approval",
+        body: {
+          requestId: "r1",
+          behavior: "deny",
+          message: "Not the whole suite",
+        },
+      }),
+    );
+    // Settled: who settled it shows instead.
+    await push(
+      example({
+        sessions: [
+          session({
+            state: "live",
+            lastApproval: {
+              requestId: "r1",
+              tool: "Bash",
+              behavior: "deny",
+              by: "owner",
+              at: "2026-12-03T03:41:00Z",
+            },
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByText(/Denied Bash by you/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Approval needed" }),
+    ).toBeNull();
+  });
+
+  it("says when a session sends no transcript", async () => {
+    view = example({
+      sessions: [session({ content: "none", snapshot: null })],
+    });
+    render(<Session factory="fac" session="s1" />);
+    expect(
+      await screen.findByText(/sends kim no transcript/),
+    ).toBeInTheDocument();
+    expect(sockets.some((socket) => socket.url.includes("/sessions/"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("sessions on the floor and the item page", () => {
+  it("offers an approval in Waiting for you, opening the session", async () => {
+    view = example({ waiting: [approvalWaiting, ...example().waiting] });
+    render(<Floor factory="fac" />);
+    const waiting = await screen.findByRole("region", {
+      name: "Waiting for you",
+    });
+    expect(
+      within(waiting).getByRole("link", { name: "Approve" }),
+    ).toHaveAttribute("href", "/f/fac/sessions/s1");
+    expect(waiting).toHaveTextContent("Builder needs approval: Bash");
+  });
+
+  it("lists an item's sessions, each linking to its page", async () => {
+    view = example({
+      sessions: [
+        session({
+          id: "s2",
+          role: "verifier",
+          title: null,
+          state: "live",
+          updatedAt: "2026-12-03T03:50:00Z",
+        }),
+        session(),
+        session({ id: "s3", item: "F-114" }),
+      ],
+    });
+    render(<Item factory="fac" item="F-112" />);
+    const sessions = await screen.findByRole("region", { name: "Sessions" });
+    const links = within(sessions).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/f/fac/sessions/s2",
+      "/f/fac/sessions/s1",
+    ]);
+    expect(links[0]).toHaveTextContent("verifier");
+    expect(links[0]).toHaveTextContent("Working");
+    expect(links[1]).toHaveTextContent("Build the quote screen");
+    expect(links[1]).toHaveTextContent("Stopped");
   });
 });

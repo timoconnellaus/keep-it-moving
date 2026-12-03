@@ -10,6 +10,8 @@ import {
   itemState,
   itemUrl,
   listOrder,
+  sessionUrl,
+  waitingKey,
   newestFirst,
   readFloorView,
   shownFloorView,
@@ -111,6 +113,12 @@ function WaitingAction({
   view: FactoryView;
   thing: FactoryView["waiting"][number];
 }) {
+  if (thing.approval)
+    return (
+      <a className="submit" href={sessionUrl(view.id, thing.approval.session)}>
+        {gateAction(thing)}
+      </a>
+    );
   return thing.gate ? (
     <a className="submit" href={gateUrl(view.id, thing.gate)}>
       {gateAction(thing)}
@@ -243,7 +251,7 @@ function List({ view }: { view: FactoryView }) {
               </h2>
               {waiting.map(({ item, thing }) => (
                 <Row
-                  key={item.id}
+                  key={waitingKey(thing)}
                   view={view}
                   item={item}
                   now={now}
@@ -413,7 +421,7 @@ function Board({ view }: { view: FactoryView }) {
             <span className="waiting-dot">{waiting.length}</span>
           </h2>
           {waiting.map(({ item, thing }) => (
-            <div className="home-row" key={item.id}>
+            <div className="home-row" key={waitingKey(thing)}>
               <span className="home-row-main">
                 <a className="home-row-title" href={itemUrl(view.id, item.id)}>
                   {item.title}

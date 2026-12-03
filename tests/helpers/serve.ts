@@ -35,6 +35,25 @@ export async function serveHarness(
         const id = Number(response.headers.get(ACCEPTED_SOCKET));
         const fake = harness.agents.all.find((socket) => socket.id === id);
         const inbox = harness.inbox.all.find((socket) => socket.id === id);
+        const relay = harness.factorySessions.relays.find(
+          (socket) => socket.id === id,
+        );
+        if (relay) {
+          sockets.handleUpgrade(request, raw, head, (ws) => {
+            ws.on("message", (data) => {
+              const text = String(data);
+              if (text === "ping") ws.send("pong");
+              else harness.hub.relayMessage(relay.factory, relay.session, text);
+            });
+            ws.on("close", () => harness.factorySessions.dropRelay(relay));
+            for (const data of relay.sent) ws.send(data);
+            relay.peer = {
+              send: (data) => ws.send(data),
+              close: (code) => ws.close(code),
+            };
+          });
+          return;
+        }
         if (inbox) {
           sockets.handleUpgrade(request, raw, head, (ws) => {
             ws.on("message", (data) => {

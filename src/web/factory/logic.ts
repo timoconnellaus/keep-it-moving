@@ -1,3 +1,4 @@
+import type { FactorySession } from "../../shared/factorySessions.js";
 import type {
   FactoryDecision,
   FactoryGate,
@@ -318,8 +319,13 @@ export const GATE_NAMES: Record<FactoryGate["type"], string> = {
 
 /** The button that opens a gate an item waits at: "Decide" for a decision. */
 export const gateAction = (
-  thing: Pick<FactoryWaiting, "gateType" | "reason">,
-): string => (thing.gateType === "decision" ? "Decide" : thing.reason);
+  thing: Pick<FactoryWaiting, "gateType" | "reason" | "approval">,
+): string =>
+  thing.approval
+    ? "Approve"
+    : thing.gateType === "decision"
+      ? "Decide"
+      : thing.reason;
 
 /**
  * Why an item waits, when its row should say so: it is blocked, or it
@@ -327,9 +333,22 @@ export const gateAction = (
  * or mockup's button says it already.
  */
 export const waitingNote = (
-  thing: Pick<FactoryWaiting, "gate" | "gateType" | "reason">,
+  thing: Pick<FactoryWaiting, "gate" | "gateType" | "reason" | "approval">,
 ): string | undefined =>
-  !thing.gate || thing.gateType === "decision" ? thing.reason : undefined;
+  thing.approval
+    ? `${capitalised(thing.approval.role)} needs approval: ${thing.approval.tool}`
+    : !thing.gate || thing.gateType === "decision"
+      ? thing.reason
+      : undefined;
+
+const capitalised = (text: string) =>
+  text ? `${text[0]!.toUpperCase()}${text.slice(1)}` : text;
+
+/** A waiting thing's key: an item can wait at a gate and for an approval at once. */
+export const waitingKey = (
+  thing: Pick<FactoryWaiting, "item" | "gate" | "approval">,
+): string =>
+  `${thing.item}:${thing.gate ?? ""}:${thing.approval?.requestId ?? ""}`;
 
 type Choice = NonNullable<FactoryGate["decision"]>["options"][number];
 
@@ -456,12 +475,15 @@ export const itemUrl = (id: string, item: string) =>
   `/f/${id}/items/${encodeURIComponent(item)}`;
 export const gateUrl = (id: string, gate: string) =>
   `/f/${id}/gates/${encodeURIComponent(gate)}`;
+export const sessionUrl = (id: string, session: string) =>
+  `/f/${id}/sessions/${encodeURIComponent(session)}`;
 
 export type FactoryRoute =
   | { page: "floor"; factory: string }
   | { page: "stages"; factory: string }
   | { page: "item"; factory: string; item: string }
-  | { page: "gate"; factory: string; gate: string };
+  | { page: "gate"; factory: string; gate: string }
+  | { page: "session"; factory: string; session: string };
 
 /** The factory page a path names, or null when it names none. */
 export function parseRoute(pathname: string): FactoryRoute | null {
@@ -475,6 +497,8 @@ export function parseRoute(pathname: string): FactoryRoute | null {
     return { page: "item", factory, item: parts[3]! };
   if (parts.length === 4 && parts[2] === "gates")
     return { page: "gate", factory, gate: parts[3]! };
+  if (parts.length === 4 && parts[2] === "sessions")
+    return { page: "session", factory, session: parts[3]! };
   return null;
 }
 
@@ -489,3 +513,222 @@ function safeDecode(part: string): string {
 /** A link the engine sent is followed only when it is a web address. */
 export const safeHref = (url: string | null | undefined): string | undefined =>
   url && /^https?:\/\//i.test(url) ? url : undefined;
+
+// ------------------------------------------------------------------ sessions
+
+/** A session's state, as its badge says it. */
+export function sessionBadge(
+  session: Pick<FactorySession, "state" | "pendingApproval">,
+): {
+  label: string;
+  className: string;
+} {
+  if (
+    session.pendingApproval &&
+    session.state !== "ended" &&
+    session.state !== "lost"
+  )
+    return { label: "Needs approval", className: "state-you" };
+  if (session.state === "live")
+    return { label: "Working", className: "state-agent" };
+  if (session.state === "stopped")
+    return { label: "Stopped", className: "state-done" };
+  if (session.state === "lost")
+    return { label: "Lost", className: "state-fail" };
+  return { label: "Ended", className: "state-done" };
+}
+
+/** An item's sessions, newest first. */
+export const itemSessions = (
+  view: Pick<FactoryView, "sessions">,
+  item: string,
+): FactorySession[] =>
+  (view.sessions ?? []).filter((session) => session.item === item);
+
+/** What a settled request says: who answered it, and how. */
+export function settledWords(
+  last: NonNullable<FactorySession["lastApproval"]>,
+): string {
+  if (last.behavior === "expired")
+    return `${last.tool}: the request expired when the session restarted`;
+  const what = last.behavior === "allow" ? "Allowed" : "Denied";
+  const where =
+    last.by === "owner" ? "by you" : last.by === "orca" ? "in Orca" : "";
+  return `${what} ${last.tool}${where ? ` ${where}` : ""}`;
+}
+
+/** One thing the transcript shows. */
+export type TranscriptEntry =
+  | { kind: "user"; key: string; text: string }
+  | { kind: "assistant"; key: string; text: string }
+  | {
+      kind: "tool";
+      key: string;
+      id: string;
+      name: string;
+      summary: string;
+      input: string;
+      output: string | null;
+      error: boolean;
+    }
+  | { kind: "stop"; key: string; text: string };
+
+type Json = Record<string, unknown>;
+
+const textOf = (content: unknown): string => {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block: Json) =>
+      block?.type === "text" && typeof block.text === "string"
+        ? block.text
+        : block?.type === "image"
+          ? "[image]"
+          : "",
+    )
+    .filter(Boolean)
+    .join("\n");
+};
+
+const SUMMARY_FIELDS = [
+  "command",
+  "file_path",
+  "path",
+  "pattern",
+  "url",
+  "query",
+  "description",
+  "prompt",
+  "skill",
+];
+
+/** A tool call in a few words: its command, file or pattern. */
+export function toolSummary(input: unknown): string {
+  if (!input || typeof input !== "object") return "";
+  const fields = input as Json;
+  const found =
+    SUMMARY_FIELDS.map((name) => fields[name]).find(
+      (value) => typeof value === "string" && value.trim(),
+    ) ??
+    Object.values(fields).find(
+      (value) => typeof value === "string" && value.trim(),
+    );
+  const text = typeof found === "string" ? found.trim().split("\n")[0]! : "";
+  return text.length > 120 ? `${text.slice(0, 119)}…` : text;
+}
+
+const pretty = (value: unknown) => {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+};
+
+/**
+ * The transcript from a session's stream-json lines: user messages, the
+ * assistant's text, tool calls with their results; thinking, system lines
+ * and the control protocol are left out.
+ */
+export function transcript(
+  lines: Array<string | undefined>,
+): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [];
+  const tools = new Map<string, Extract<TranscriptEntry, { kind: "tool" }>>();
+  lines.forEach((line, index) => {
+    if (!line) return;
+    let message: Json;
+    try {
+      message = JSON.parse(line) as Json;
+    } catch {
+      return;
+    }
+    const inner = (message.message ?? {}) as Json;
+    if (message.type === "user") {
+      const content = inner.content;
+      if (Array.isArray(content))
+        for (const block of content as Json[])
+          if (block?.type === "tool_result") {
+            const tool = tools.get(String(block.tool_use_id ?? ""));
+            if (tool) {
+              tool.output = pretty(
+                typeof block.content === "string" ||
+                  !Array.isArray(block.content)
+                  ? block.content
+                  : textOf(block.content),
+              );
+              tool.error = block.is_error === true;
+            }
+          }
+      const text = Array.isArray(content)
+        ? textOf(
+            (content as Json[]).filter(
+              (block) => block?.type !== "tool_result",
+            ),
+          )
+        : textOf(content);
+      if (text.trim()) entries.push({ kind: "user", key: `u${index}`, text });
+      return;
+    }
+    if (message.type === "assistant" && Array.isArray(inner.content)) {
+      (inner.content as Json[]).forEach((block, at) => {
+        if (
+          block?.type === "text" &&
+          typeof block.text === "string" &&
+          block.text.trim()
+        )
+          entries.push({
+            kind: "assistant",
+            key: `a${index}.${at}`,
+            text: block.text,
+          });
+        if (block?.type === "tool_use") {
+          const tool = {
+            kind: "tool" as const,
+            key: `t${index}.${at}`,
+            id: String(block.id ?? ""),
+            name: String(block.name ?? "Tool"),
+            summary: toolSummary(block.input),
+            input: pretty(block.input ?? {}),
+            output: null,
+            error: false,
+          };
+          tools.set(tool.id, tool);
+          entries.push(tool);
+        }
+      });
+      return;
+    }
+    if (message.type === "result")
+      entries.push({
+        kind: "stop",
+        key: `r${index}`,
+        text:
+          message.subtype === "success"
+            ? "Turn ended"
+            : `Turn ended: ${String(message.subtype ?? "stopped").replace(/_/g, " ")}`,
+      });
+  });
+  return entries;
+}
+
+/** Live lines into the ones held: each line has its place, so repeats land once. */
+export function mergeLines(
+  held: Array<string | undefined>,
+  from: number,
+  lines: string[],
+): Array<string | undefined> {
+  const next = held.slice();
+  lines.forEach((line, index) => {
+    next[from + index] = line;
+  });
+  return next;
+}
+
+/** How many lines from the start are held without a gap. */
+export function heldThrough(lines: Array<string | undefined>): number {
+  let count = 0;
+  while (count < lines.length && lines[count] !== undefined) count++;
+  return count;
+}

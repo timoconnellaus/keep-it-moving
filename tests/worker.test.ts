@@ -2545,3 +2545,110 @@ describe("pushes to linked accounts' devices", () => {
     expect(s.pushed).toEqual([]);
   });
 });
+
+describe("a factory session's snapshot", () => {
+  /** R2 in memory: what was put, with its metadata. */
+  function memoryBucket() {
+    const objects = new Map<
+      string,
+      { bytes: Uint8Array; customMetadata: Record<string, string> }
+    >();
+    return {
+      objects,
+      async put(
+        key: string,
+        bytes: Uint8Array,
+        options: { customMetadata?: Record<string, string> } = {},
+      ) {
+        objects.set(key, {
+          bytes: new Uint8Array(bytes),
+          customMetadata: options.customMetadata ?? {},
+        });
+      },
+      async get(key: string) {
+        const found = objects.get(key);
+        return found
+          ? {
+              body: new Blob([found.bytes]).stream(),
+              customMetadata: found.customMetadata,
+            }
+          : null;
+      },
+      async delete() {},
+    };
+  }
+
+  it("goes from the owner's relay to the bucket and back to their page, never through the hub", async () => {
+    const s = setup();
+    const bucket = memoryBucket();
+    (s.env as unknown as { BLOBS: unknown }).BLOBS = bucket;
+    const email = "relay.owner@example.com";
+    const cookie = await s.signIn(email);
+    const { headers } = s.bearer(await s.cliToken(cookie));
+    const factory = (await (
+      await s.call("/api/sessions/factories", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ title: "App" }),
+      })
+    ).json()) as { id: string };
+    const session = "0d6f5f2e-6c1b-4a8e-9d43-2f0c3a1b7e55";
+    const path = `/api/sessions/factories/${factory.id}/sessions/${session}/snapshot`;
+    const { gzipSync } = await import("node:zlib");
+    const zipped = gzipSync(Buffer.from('{"type":"user"}\n'));
+    const put = await s.call(path, { method: "PUT", headers, body: zipped });
+    expect(put.status).toBe(200);
+    expect([...bucket.objects.keys()]).toEqual([
+      `user:${email}/factories/${factory.id}/sessions/${session}.jsonl.gz`,
+    ]);
+    // Not a transcript, too big, or not a session id: refused.
+    expect(
+      (await s.call(path, { method: "PUT", headers, body: "plain text" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await s.call(path, {
+          method: "PUT",
+          headers: { ...headers, "content-length": String(21 * 1024 * 1024) },
+          body: zipped,
+        })
+      ).status,
+    ).toBe(413);
+    // Someone else's CLI can't write it.
+    const other = await s.signIn("someone.else@example.com");
+    const theirs = s.bearer(await s.cliToken(other)).headers;
+    expect(
+      (await s.call(path, { method: "PUT", headers: theirs, body: zipped }))
+        .status,
+    ).toBe(404);
+    // The owner's page reads it back, as a download.
+    const read = await s.call(
+      `/api/browser/factories/${factory.id}/sessions/${session}/snapshot`,
+      { cookie },
+    );
+    expect(read.status).toBe(200);
+    expect(read.headers.get("content-disposition")).toBe("attachment");
+    expect(read.headers.get("x-kim-sealed")).toBe("0");
+    expect(new Uint8Array(await read.arrayBuffer())).toEqual(
+      new Uint8Array(zipped),
+    );
+    // Another account's page is told whose it is.
+    expect(
+      (
+        await s.call(
+          `/api/browser/factories/${factory.id}/sessions/${session}/snapshot`,
+          { cookie: other },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await s.call(
+          `/api/browser/factories/${factory.id}/sessions/other-session/snapshot`,
+          { cookie },
+        )
+      ).status,
+    ).toBe(404);
+  });
+});

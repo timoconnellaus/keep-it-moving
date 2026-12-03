@@ -1,6 +1,6 @@
 import type { FactorySummary } from "../../shared/factory.js";
 import { relativeTime } from "../overview.js";
-import { factoryUrl, lineView } from "./logic.js";
+import { factoryUrl, lineView, waitingKey } from "./logic.js";
 
 const WAITS_AT = {
   video: "Walkthrough",
@@ -55,11 +55,17 @@ export function FactoryRows({ factories }: { factories: FactorySummary[] }) {
               {factory.waiting.length > 0 && (
                 <span className="waiting-lines">
                   {factory.waiting.slice(0, 3).map((thing) => (
-                    <span key={`${thing.item}:${thing.gate ?? ""}`}>
+                    <span key={waitingKey(thing)}>
                       <b>
-                        {thing.gateType ? WAITS_AT[thing.gateType] : "Blocked"}
+                        {thing.approval
+                          ? "Approval"
+                          : thing.gateType
+                            ? WAITS_AT[thing.gateType]
+                            : "Blocked"}
                       </b>{" "}
-                      {thing.title}
+                      {thing.approval
+                        ? `${thing.item} ${thing.approval.role}: ${thing.approval.tool}`
+                        : thing.title}
                     </span>
                   ))}
                   {factory.waiting.length > 3 && (

@@ -10,6 +10,9 @@ import {
   gateUrl,
   historyMatches,
   itemBadge,
+  itemSessions,
+  sessionBadge,
+  sessionUrl,
   safeHref,
   foldDetail,
   type HistoryEvent,
@@ -27,6 +30,7 @@ import {
   Shell,
   Tags,
 } from "./parts.js";
+import { relativeTime } from "../overview.js";
 import { useFactory } from "./useFactory.js";
 
 export function Item({ factory, item }: { factory: string; item: string }) {
@@ -87,7 +91,13 @@ function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
   );
   const at = track.findIndex((station) => station.id === item.station);
   const gates = state.gates.filter((gate) => gate.item === item.id);
-  const waiting = view.waiting.find((thing) => thing.item === item.id);
+  const waiting = view.waiting.find(
+    (thing) => thing.item === item.id && !thing.approval,
+  );
+  const approval = view.waiting.find(
+    (thing) => thing.item === item.id && thing.approval,
+  );
+  const sessions = itemSessions(view, item.id);
   const stationLabel = (id: string | null) =>
     state.stations.find((station) => station.id === id)?.label;
 
@@ -121,6 +131,21 @@ function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
               {waiting.gateType === "decision" ? "Decide" : "Open the gate"}
             </a>
           )}
+        </div>
+      )}
+
+      {approval?.approval && (
+        <div className="item-waiting">
+          <span>
+            <b>Waiting for you.</b>{" "}
+            {`The ${approval.approval.role} needs approval: ${approval.approval.tool}`}
+          </span>
+          <a
+            className="submit"
+            href={sessionUrl(view.id, approval.approval.session)}
+          >
+            Approve
+          </a>
         </div>
       )}
 
@@ -214,6 +239,41 @@ function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
               </div>
             </dl>
           </section>
+          {sessions.length > 0 && (
+            <section className="card facts" aria-label="Sessions">
+              <h2 className="eyebrow">Sessions</h2>
+              {sessions.map((session) => {
+                const badge = sessionBadge(session);
+                return (
+                  <a
+                    className="gate-row session-row"
+                    key={session.id}
+                    href={sessionUrl(view.id, session.id)}
+                  >
+                    <span className="session-row-main">
+                      <span className="session-row-role">
+                        {session.connected && session.state === "live" && (
+                          <span className="agent-dot busy" aria-hidden="true" />
+                        )}
+                        {session.role}
+                      </span>
+                      {session.title && (
+                        <span className="session-row-title">
+                          {session.title}
+                        </span>
+                      )}
+                      <span className="session-row-when">
+                        {relativeTime(session.updatedAt)}
+                      </span>
+                    </span>
+                    <span className={`state-badge ${badge.className}`}>
+                      {badge.label}
+                    </span>
+                  </a>
+                );
+              })}
+            </section>
+          )}
           {gates.length > 0 && (
             <section className="card facts" aria-label="Your gates">
               <h2 className="eyebrow">Your gates</h2>
