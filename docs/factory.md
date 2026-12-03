@@ -2,7 +2,7 @@
 
 A **factory** is a software factory's face in kim. A headless engine on the owner's machine (any script driving agent sessions) moves work items through stations; it pushes its whole state to kim after each change. The owner watches the floor in kim, reorders stages, stops and restarts the line, and answers gates (a recorded walkthrough, a round of mockups). kim keeps only the owner's own inputs and hands each one to the engine as an event.
 
-This file is the contract between the service (built) and the screens (to build): the data the web app receives, the routes it calls, and where the screens go. The schemas themselves are in [`src/shared/factory.ts`](../src/shared/factory.ts); [`docs/factory/example-state.json`](factory/example-state.json) is a full snapshot with the mockups' sample data (a test checks it stays valid).
+This file is the contract between the service and the screens: the data the web app receives, the routes it calls, and where the screens are. The schemas themselves are in [`src/shared/factory.ts`](../src/shared/factory.ts); [`docs/factory/example-state.json`](factory/example-state.json) is a full snapshot with the mockups' sample data (a test checks it stays valid).
 
 ## Who owns what
 
@@ -26,7 +26,15 @@ Agreed mockups: home, floor-b (list, the default), floor-a (board), stage-order,
 | `/f/<factory>/items/<item>` | **Item**: stations strip, history (All / Yours / Failures), summary, the owner's gates                                                | `state.items[i]`, `owner.decisions`, `state.gates`          |
 | `/f/<factory>/gates/<gate>` | **Gate**: the walkthrough (video) or the mockup rounds                                                                                | `state.gates[g]`, `owner.comments`, `owner.decisions`       |
 
-The Worker already serves the app (`index.html`) for every `/f/…` path; `src/web/main.tsx` routes only `/s/` and `/cli-key` today, so add `/f/` there. Put the screens in `src/web/factory/` (for example `Floor.tsx`, `StageOrder.tsx`, `Item.tsx`, `VideoGate.tsx`, `MockupGate.tsx`, and a `useFactory(id)` hook), and the Factories list in `src/web/Home.tsx`. Push notifications are already built (`src/web/public/sw.js`) and open the URLs above.
+The Worker serves the app (`index.html`) for every `/f/…` path, and `src/web/main.tsx` hands those to `src/web/factory/FactoryApp.tsx`. The screens are in `src/web/factory/`: `Floor.tsx`, `StageOrder.tsx`, `Item.tsx`, `Gate.tsx` (`VideoGate.tsx`, `MockupGate.tsx`), the `useFactory(id)` hook, their shared parts (`parts.tsx`), what they work out from a view (`logic.ts`, tested in `tests/factory-ui.test.tsx`) and their styles (`factory.css`); the Factories list is `HomeFactories.tsx`, on `src/web/Home.tsx`. Push notifications (`src/web/public/sw.js`) open the URLs above; on a phone a walkthrough opens at its phone-width recording.
+
+To look at the screens with the example, run a local Worker and put the example on it (it needs `ffmpeg`, for the recordings):
+
+```sh
+npm run build
+npx wrangler dev --local --host localhost --port 8787 --var DEV_EMAIL:you@example.com --var PUBLIC_URL:http://localhost
+node scripts/factory-example.mjs http://localhost:8787   # in another terminal; prints the factory's address
+```
 
 ## Reading a factory
 
@@ -46,7 +54,7 @@ interface FactorySummary {
     at: string;
   } | null; // the owner's last stop/run
   current: { id; title; built; total } | null; // the first in-progress stage in the owner's order
-  counts: { items: number; byStation: Record<stationId, number> };
+  counts: { items: number; byStation: Record<stationId, number> }; // every station, in floor order
   waiting: FactoryWaiting[]; // newest first
   pushedAt: string | null;
   lastActivity: string;
@@ -55,6 +63,7 @@ interface FactorySummary {
 interface FactoryWaiting {
   item: string; // item id
   title: string; // the item's title (sealed)
+  station: string; // the station it waits in
   reason: string; // sealed, e.g. "Watch the walkthrough"
   since: string;
   gate: string | null; // null: blocked without a gate ("An item can't go on without you")
