@@ -1,0 +1,408 @@
+import type {
+  FactoryDecision,
+  FactoryGate,
+  FactoryItem,
+  FactorySnapshot,
+  FactoryStage,
+  FactorySummary,
+  FactoryView,
+} from "../../shared/factory.js";
+
+/** What the factory's pages decide from a view, kept apart from the screens. */
+
+export type Station = FactorySnapshot["stations"][number];
+export type HistoryEvent = FactoryItem["history"][number];
+
+// ------------------------------------------------------------------ the line
+
+export interface LineView {
+  /** What the engine last said. */
+  state: "running" | "stopped";
+  /** The owner's stop or run the engine hasn't taken yet. */
+  pending: "running" | "stopped" | null;
+  /** What the owner wants: their pending change, or else the engine's state. */
+  wanted: "running" | "stopped";
+  word: string;
+  reason: string | null;
+}
+
+/**
+ * The line as the floor shows it. The owner's stop or run is pending while
+ * it is newer than the engine's state and differs from it.
+ */
+export function lineView(
+  summary: Pick<FactorySummary, "line" | "ownerLine">,
+): LineView | null {
+  const { line, ownerLine } = summary;
+  if (!line) return null;
+  const pending =
+    ownerLine &&
+    ownerLine.state !== line.state &&
+    (!line.since || Date.parse(ownerLine.at) > Date.parse(line.since))
+      ? ownerLine.state
+      : null;
+  return {
+    state: line.state,
+    pending,
+    wanted: pending ?? line.state,
+    word:
+      pending === "stopped"
+        ? "Stopping…"
+        : pending === "running"
+          ? "Starting…"
+          : line.state === "running"
+            ? "Running"
+            : "Stopped",
+    reason:
+      pending === "stopped"
+        ? (ownerLine?.reason ?? null)
+        : line.state === "stopped"
+          ? line.reason
+          : null,
+  };
+}
+
+// --------------------------------------------------------------------- items
+
+/** you: it waits for the owner; agent: a session has it; queued; done. */
+export type ItemState = "you" | "agent" | "queued" | "done";
+
+export function itemState(
+  item: FactoryItem,
+  view: Pick<FactoryView, "waiting" | "state">,
+): ItemState {
+  if (view.waiting.some((thing) => thing.item === item.id)) return "you";
+  const stations = view.state?.stations ?? [];
+  const station = stations.find((known) => known.id === item.station);
+  if (station?.terminal) return "done";
+  // The first station is where items wait their turn.
+  return stations[0]?.id === item.station ? "queued" : "agent";
+}
+
+/** The badge an item wears: who has it, in words. */
+export function itemBadge(
+  item: FactoryItem,
+  view: Pick<FactoryView, "waiting" | "state" | "line">,
+): { label: string; className: string } {
+  const state = itemState(item, view);
+  if (state === "you")
+    return { label: "Waiting for you", className: "state-you" };
+  if (state === "agent")
+    return {
+      label: view.line?.state === "stopped" ? "Paused" : "Agent working",
+      className: "state-agent",
+    };
+  const station = view.state?.stations.find(
+    (known) => known.id === item.station,
+  );
+  if (state === "done" && item.pr?.state === "merged")
+    return { label: "Merged", className: "state-ok" };
+  return { label: station?.label ?? "Queued", className: "state-done" };
+}
+
+/** "2 waiting for you · 3 in progress · 3 queued · 3 done". */
+export function floorSummary(view: FactoryView): string {
+  const counts = { you: 0, agent: 0, queued: 0, done: 0 };
+  for (const item of view.state?.items ?? []) counts[itemState(item, view)]++;
+  return [
+    `${counts.you} waiting for you`,
+    `${counts.agent} in progress`,
+    `${counts.queued} queued`,
+    `${counts.done} done`,
+  ].join(" · ");
+}
+
+/**
+ * The stations the floor draws: all of them, but an empty resting place
+ * after the first (Dropped, with nothing dropped) is left out.
+ */
+export function floorStations(state: FactorySnapshot): Station[] {
+  const firstTerminal = state.stations.find((station) => station.terminal);
+  return state.stations.filter(
+    (station) =>
+      !station.terminal ||
+      station === firstTerminal ||
+      state.items.some((item) => item.station === station.id),
+  );
+}
+
+/** The list's groups: nearest to done first, then where finished items rest. */
+export function listOrder(stations: Station[]): Station[] {
+  return [
+    ...stations.filter((station) => !station.terminal).reverse(),
+    ...stations.filter((station) => station.terminal),
+  ];
+}
+
+/** Newest first: what a station shows, and a resting place trims. */
+export const newestFirst = (items: FactoryItem[]): FactoryItem[] =>
+  [...items].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+
+/** How many finished items a resting place shows before "Show N more". */
+export const TERMINAL_SHOWN = 3;
+
+// ----------------------------------------------------------------- the floor
+
+export type FloorView = "list" | "board";
+export const FLOOR_VIEW_KEY = "kim:factory:floor";
+
+/** The viewer's last choice of floor; the list when there is none. */
+export function readFloorView(storage?: Pick<Storage, "getItem">): FloorView {
+  try {
+    const value = (storage ?? window.localStorage).getItem(FLOOR_VIEW_KEY);
+    return value === "board" ? "board" : "list";
+  } catch {
+    // Storage can be blocked: the default view, then.
+    return "list";
+  }
+}
+
+export function writeFloorView(
+  view: FloorView,
+  storage?: Pick<Storage, "setItem">,
+): void {
+  try {
+    (storage ?? window.localStorage).setItem(FLOOR_VIEW_KEY, view);
+  } catch {
+    // Not remembered: the switch still works for this visit.
+  }
+}
+
+/** A phone always gets the list, whatever was chosen on a wider screen. */
+export const shownFloorView = (chosen: FloorView, phone: boolean): FloorView =>
+  phone ? "list" : chosen;
+
+// -------------------------------------------------------------------- stages
+
+/** The stages still to work, in the factory's order; finished ones apart. */
+export function stageLists(view: Pick<FactoryView, "state" | "order">): {
+  active: FactoryStage[];
+  finished: FactoryStage[];
+} {
+  const stages = view.state?.stages ?? [];
+  const byId = new Map(stages.map((stage) => [stage.id, stage]));
+  const ordered = [
+    ...view.order.flatMap((id) => byId.get(id) ?? []),
+    // A stage the order doesn't name yet follows, in the engine's order.
+    ...stages.filter((stage) => !view.order.includes(stage.id)),
+  ];
+  return {
+    active: ordered.filter((stage) => stage.state !== "finished"),
+    finished: ordered
+      .filter((stage) => stage.state === "finished")
+      .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? "")),
+  };
+}
+
+/** `order` with `id` moved `by` places; unchanged when it can't move. */
+export function moveBy(order: string[], id: string, by: number): string[] {
+  const from = order.indexOf(id);
+  return from < 0 ? order : moveTo(order, id, from + by);
+}
+
+/** `order` with `id` at index `to`; unchanged when that isn't a place. */
+export function moveTo(order: string[], id: string, to: number): string[] {
+  const from = order.indexOf(id);
+  if (from < 0 || to < 0 || to >= order.length || to === from) return order;
+  const next = order.filter((known) => known !== id);
+  next.splice(to, 0, id);
+  return next;
+}
+
+export interface Box {
+  top: number;
+  height: number;
+}
+
+/**
+ * Where a dragged row would land: it takes a neighbour's place once its
+ * edge passes that neighbour's middle. `boxes` are the rows as they lay
+ * when the drag began; `dy` is how far the pointer has moved since.
+ */
+export function dropIndex(boxes: Box[], from: number, dy: number): number {
+  const dragged = boxes[from];
+  if (!dragged) return from;
+  const top = dragged.top + dy;
+  const bottom = top + dragged.height;
+  let index = from;
+  for (let i = from - 1; i >= 0; i--) {
+    const box = boxes[i]!;
+    if (top < box.top + box.height / 2) index = i;
+    else break;
+  }
+  for (let i = from + 1; i < boxes.length; i++) {
+    const box = boxes[i]!;
+    if (bottom > box.top + box.height / 2) index = i;
+    else break;
+  }
+  return index;
+}
+
+export const sameOrder = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
+
+export const stepsBuilt = (stage: FactoryStage) =>
+  stage.steps.filter((step) => step.state === "built").length;
+
+export const STEP_WORDS: Record<
+  FactoryStage["steps"][number]["state"],
+  string
+> = {
+  built: "built",
+  building: "building now",
+  pulled: "pulled forward",
+  "not-built": "not built",
+};
+
+// --------------------------------------------------------------------- gates
+
+/** The server's undo time (src/server/factories.ts `UNDO_MS`). */
+export const UNDO_MS = 10_000;
+
+/**
+ * Milliseconds left to undo a decision. `decidedHere` is this device's
+ * clock when the decision came back from the server: with it the count
+ * doesn't depend on the two clocks agreeing.
+ */
+export function undoLeft(
+  decision: Pick<FactoryDecision, "at" | "undoUntil">,
+  now: number,
+  decidedHere?: number,
+): number {
+  if (!decision.undoUntil) return 0;
+  const span = Date.parse(decision.undoUntil) - Date.parse(decision.at);
+  const deadline =
+    decidedHere !== undefined
+      ? decidedHere + span
+      : Date.parse(decision.undoUntil);
+  return Math.max(0, Math.min(UNDO_MS, deadline - now));
+}
+
+/** The owner's decision on a gate's round, if they made one. */
+export const decisionFor = (
+  view: Pick<FactoryView, "owner">,
+  gate: Pick<FactoryGate, "id" | "round">,
+  round = gate.round,
+): FactoryDecision | undefined =>
+  view.owner.decisions.find(
+    (decision) => decision.gate === gate.id && decision.round === round,
+  );
+
+/** What a decision did, in a few words: the item page's gate badges. */
+export function decisionWord(
+  decision: FactoryDecision,
+  gate?: FactoryGate,
+): string {
+  if (decision.decision === "approve") return "Approved";
+  if (decision.decision === "changes") return "Asked changes";
+  if (decision.decision === "another-round") return "Asked another round";
+  const label = gate?.mockup?.rounds
+    .find((round) => round.round === decision.round)
+    ?.options.find((option) => option.id === decision.option)?.label;
+  return `Chose ${label ?? decision.option ?? "an option"}`;
+}
+
+/** 95 → "1:35". */
+export function clock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** What a walkthrough shows at a moment: the last scene that has begun. */
+export function sceneAt(
+  scenes: Array<{ at: number; text: string }>,
+  seconds: number,
+): string | null {
+  let shown: string | null = null;
+  for (const scene of [...scenes].sort((a, b) => a.at - b.at))
+    if (scene.at <= seconds) shown = scene.text;
+  return shown;
+}
+
+/** Comments in the order of the recording: part, then moment. */
+export function commentOrder<T extends { part: string; seconds: number }>(
+  comments: T[],
+  parts: Array<{ id: string }>,
+): T[] {
+  const index = (part: string) => {
+    const found = parts.findIndex((known) => known.id === part);
+    return found < 0 ? parts.length : found;
+  };
+  return [...comments].sort(
+    (a, b) => index(a.part) - index(b.part) || a.seconds - b.seconds,
+  );
+}
+
+// ------------------------------------------------------------------- history
+
+export type HistoryFilter = "all" | "yours" | "failures";
+
+export const historyMatches = (event: HistoryEvent, filter: HistoryFilter) =>
+  filter === "all" ||
+  (filter === "yours" ? event.actor === "owner" : event.outcome === "fail");
+
+/** How an event is drawn: the owner's, a failure, a pass, an agent's, or plain. */
+export const eventKind = (event: HistoryEvent) =>
+  event.actor === "owner"
+    ? "you"
+    : event.outcome === "fail"
+      ? "fail"
+      : event.outcome === "ok"
+        ? "ok"
+        : event.actor === "agent"
+          ? "agent"
+          : "plain";
+
+/** An event's first paragraph, and the rest: the page boxes the rest. */
+export function splitDetail(detail: string | null): {
+  lead: string;
+  rest: string;
+} {
+  const text = (detail ?? "").trim();
+  const cut = text.search(/\n\s*\n/);
+  return cut < 0
+    ? { lead: text, rest: "" }
+    : { lead: text.slice(0, cut), rest: text.slice(cut).trim() };
+}
+
+// --------------------------------------------------------------------- links
+
+export const factoryUrl = (id: string) => `/f/${id}`;
+export const stagesUrl = (id: string) => `/f/${id}/stages`;
+export const itemUrl = (id: string, item: string) =>
+  `/f/${id}/items/${encodeURIComponent(item)}`;
+export const gateUrl = (id: string, gate: string) =>
+  `/f/${id}/gates/${encodeURIComponent(gate)}`;
+
+export type FactoryRoute =
+  | { page: "floor"; factory: string }
+  | { page: "stages"; factory: string }
+  | { page: "item"; factory: string; item: string }
+  | { page: "gate"; factory: string; gate: string };
+
+/** The factory page a path names, or null when it names none. */
+export function parseRoute(pathname: string): FactoryRoute | null {
+  const parts = pathname.split("/").filter(Boolean).map(safeDecode);
+  if (parts[0] !== "f" || !parts[1]) return null;
+  const factory = parts[1];
+  if (parts.length === 2) return { page: "floor", factory };
+  if (parts.length === 3 && parts[2] === "stages")
+    return { page: "stages", factory };
+  if (parts.length === 4 && parts[2] === "items")
+    return { page: "item", factory, item: parts[3]! };
+  if (parts.length === 4 && parts[2] === "gates")
+    return { page: "gate", factory, gate: parts[3]! };
+  return null;
+}
+
+function safeDecode(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/** A link the engine sent is followed only when it is a web address. */
+export const safeHref = (url: string | null | undefined): string | undefined =>
+  url && /^https?:\/\//i.test(url) ? url : undefined;

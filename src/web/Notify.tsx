@@ -104,7 +104,7 @@ export function NotifyToggle() {
             aria-pressed="true"
             onClick={() => void turnOff()}
           >
-            <BellIcon /> Notifications on
+            <BellIcon /> <span className="notify-label">Notifications on</span>
           </button>
           <button
             type="button"
@@ -126,7 +126,7 @@ export function NotifyToggle() {
           disabled={state === "working"}
           onClick={() => void turnOn()}
         >
-          <BellIcon /> Notify me
+          <BellIcon /> <span className="notify-label">Notify me</span>
         </button>
       )}
       {error && (
