@@ -801,6 +801,7 @@ export class FactoryStore {
         {
           item: item.id,
           title: item.title,
+          station: item.station,
           reason: item.waiting.reason,
           since: item.waiting.since,
           gate: gate?.id ?? null,
@@ -821,7 +822,9 @@ export class FactoryStore {
     const current = stageOrder(state, ranking)
       .map((stageId) => stages.get(stageId)!)
       .find((stage) => stage.state === "in-progress");
+    // In floor order, the empty stations too: the home page draws a strip.
     const byStation: Record<string, number> = {};
+    for (const station of state?.stations ?? []) byStation[station.id] = 0;
     for (const item of state?.items ?? [])
       byStation[item.station] = (byStation[item.station] ?? 0) + 1;
     const project = this.interviews.projectFor(row.project_id);

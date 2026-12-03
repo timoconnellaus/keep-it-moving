@@ -414,6 +414,8 @@ export interface FactoryWaiting {
   item: string;
   /** The item's title (sealed in an encrypted factory). */
   title: string;
+  /** The station it waits in. */
+  station: string;
   reason: string;
   since: string;
   /** The gate it waits at, or null when it is blocked without one. */
@@ -440,6 +442,7 @@ export interface FactorySummary {
   } | null;
   /** The first stage in progress, in the owner's order. */
   current: { id: string; title: string; built: number; total: number } | null;
+  /** `byStation` has every station, in floor order. */
   counts: { items: number; byStation: Record<string, number> };
   waiting: FactoryWaiting[];
   pushedAt: string | null;

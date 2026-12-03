@@ -117,7 +117,7 @@ describe("a factory's state", () => {
       project: { key: "github.com/example/app" },
       url: `https://interviewer.test/f/${id}`,
       current: { id: "91", built: 4, total: 7 },
-      counts: { items: 11, byStation: { queued: 3, done: 3 } },
+      counts: { items: 11, byStation: { queued: 3, contract: 0, done: 3 } },
       order: ["91", "89", "78", "86", "88", "87"],
     });
     expect(view.waiting.map((thing: { item: string }) => thing.item)).toEqual([
@@ -125,6 +125,7 @@ describe("a factory's state", () => {
       "F-115",
     ]);
     expect(view.waiting[1]).toMatchObject({
+      station: "mockup",
       gate: "f115-mockup",
       gateType: "mockup",
       options: 3,
