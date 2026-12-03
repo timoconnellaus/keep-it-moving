@@ -2,8 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
 import { CliKey } from "./Encryption.js";
+import { FactoryApp } from "./factory/FactoryApp.js";
 import { Home } from "./Home.js";
 import "./styles.css";
+import "./factory/factory.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Application root is missing");
@@ -11,6 +13,8 @@ createRoot(root).render(
   <StrictMode>
     {window.location.pathname.startsWith("/s/") ? (
       <App />
+    ) : window.location.pathname.startsWith("/f/") ? (
+      <FactoryApp />
     ) : window.location.pathname === "/cli-key" ? (
       <CliKey />
     ) : (

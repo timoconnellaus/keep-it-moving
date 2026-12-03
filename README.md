@@ -75,7 +75,8 @@ You need a Cloudflare account with a domain on it, and a Google Cloud project fo
 1. In `wrangler.jsonc`, set `account_id` to yours, `routes` to your domain, and `PUBLIC_URL` to its origin. Create a KV namespace (`npx wrangler kv namespace create OAUTH_KV`) and put its id in `kv_namespaces`.
 2. Create the Google OAuth client and set its secrets, as in [Sign-in and secrets](#sign-in-and-secrets). Leave `OWNER_EMAIL` out.
 3. For phone notifications, generate a VAPID key pair: put the public key in `VAPID_PUBLIC_KEY` and the private JWK in the `VAPID_PRIVATE_JWK` secret. Without them, notifications are off.
-4. `npm install && npm run deploy`.
+4. For factories' files (walkthrough videos and mockups), create the R2 bucket `wrangler.jsonc` names: `npx wrangler r2 bucket create keep-it-moving-blobs`. Without it, uploads are refused and everything else works.
+5. `npm install && npm run deploy`.
 
 Your deployment serves its own CLI at `<your origin>/cli.tgz`. The CLI talks to keep-it-moving.zerobsai.com unless told otherwise, so set `KEEP_IT_MOVING_URL=<your origin>` in your shell profile before `kim login`.
 
@@ -377,6 +378,27 @@ Each pin reaches the agent with its element, the page it is on, the React compon
 
 The agent's side is `kim review wait | pins | seen | fixed | reply | stop`, and its hooks bring your comments in while it works, as they do an interview's answers. A stopped review keeps its pins, and `kim review resume <id>` serves it again on the same URL. The live-review skill teaches agents all of this.
 
+## Factories
+
+A factory is a software factory's face: an engine on your machine (any script driving agent sessions) moves work items through stations, and kim is where you watch it and answer what it needs from you. One per project, on the home page above the interviews.
+
+- **The floor** (`/f/<id>`): the line (running, or stopped and why), its measures, what waits for you first, then every item at its station, as a list or a board. Each item has its history, with the agent session that did each step.
+- **Stage order**: drag stages into the order to work them. The engine reads your order back.
+- **Gates**: watch a walkthrough recorded in parts at desktop and phone width, pin comments to moments of it, then approve or ask for changes; or choose between a round of mockups, each scored by a critic, or ask for another round.
+- **Line control**: stop the line with a reason, and run it again.
+- **Your phone** is notified when something newly waits for you, and when the engine stops the line: one notification, the newest, saying how many more wait.
+
+The engine owns the truth and pushes it whole after each change; kim keeps only your inputs and hands each to the engine as an event, with GitHub's (CI finished, a PR closed or merged, a push to main) from the factory's webhook:
+
+```sh
+kim factory create                       # in the repo, once
+kim factory webhook --register           # the repo's webhook, through `gh`
+kim factory push --file state.json       # after every change: stations, line, measures, items, stages, gates
+kim factory wait --ack <cursor>          # blocks until there are events; they stay until acknowledged
+```
+
+A gate's video or mockup is a `file` in the state; `push` uploads it (up to 25 MB, once). In an encrypted account the state, your inputs and the files are sealed under the factory's own key like an interview's; GitHub's events are plain metadata (PR numbers, commits, check results). [docs/factory.md](docs/factory.md) has the state's schema, the events and the API.
+
 ## Home page, projects and switching interviews
 
 The site root (`/`) lists every interview and what's left to do on it: its title and project, "N of M answered" with a bar, who it is waiting on, whom it's assigned to, and its last activity. Who it waits on:
@@ -551,7 +573,7 @@ browser ──HTTPS/WSS (Google sign-in)── Worker ── InterviewHub Durabl
 ```
 
 - **Worker** (`src/worker`): wraps everything in `@cloudflare/workers-oauth-provider`. `/api/sessions/**` needs an OAuth access token or an agent key, and goes to its user's workspace. Every other route needs the browser session from Google sign-in (`/auth/google/start`, `/auth/google/callback`, `/auth/logout`): a random id in an HttpOnly cookie, kept in `OAUTH_KV` for 30 days from last use. Signed-out pages go to `/signin`, signed-out API calls get a 401. `/authorize` completes OAuth straight from that session, and only for loopback redirect URIs, so only the CLI can collect a code. An agent key's owner is recorded in `OAUTH_KV` when it is made; a key with none recorded predates other users and is the owner's.
-- **InterviewHub** (`src/worker/hub.ts`): one SQLite Durable Object per user, holding everything of theirs: interviews, projects, agent keys and devices. Tables from features that have since been removed stay in older workspaces, unused. `hubFor` (`src/worker/hubs.ts`) picks it: `user:<email>` for most, and the original `interviews` for `OWNER_EMAIL`. Browser WebSockets hibernate, tagged by session.
+- **InterviewHub** (`src/worker/hub.ts`): one SQLite Durable Object per user, holding everything of theirs: interviews, factories, projects, agent keys and devices. Factories' files are in the `BLOBS` R2 bucket, under the hub's id. Tables from features that have since been removed stay in older workspaces, unused. `hubFor` (`src/worker/hubs.ts`) picks it: `user:<email>` for most, and the original `interviews` for `OWNER_EMAIL`. Browser WebSockets hibernate, tagged by session.
 - **Hub router and store** (`src/server`): the HTTP API (Hono) and the store, written against a small SQL interface so tests run them on `node:sqlite`.
 - **Encryption** (`src/shared/crypto.ts`, `src/sealedApi.ts`, `src/web/keys.ts`): see End-to-end encryption.
 - **CLI** (`src/cli.ts`): a thin client. `wait` chains 60 s requests with `partial=1` to stay under Cloudflare's 100 s idle cutoff; `attach` filters out the heartbeat lines that keep its stream alive.

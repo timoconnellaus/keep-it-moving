@@ -274,6 +274,105 @@ export async function open(
   );
 }
 
+// ------------------------------------------------------------------- blobs
+
+/**
+ * A sealed file (a factory's video or mockup) starts with this, then the
+ * key id and a dot: `kimb1.<kid>.`, an IV, and the AES-GCM ciphertext,
+ * with the key id as associated data. Not gzipped: video doesn't shrink.
+ */
+const BLOB_MAGIC = "kimb1.";
+/** The bytes a sealed blob adds to its file: prefix, IV and tag. */
+export const SEALED_BLOB_OVERHEAD = BLOB_MAGIC.length + 11 + 1 + 12 + 16;
+
+/** The key id a sealed blob starts with, or null when it isn't one. */
+export function sealedBlobKid(bytes: Uint8Array): string | null {
+  const head = decoder.decode(bytes.subarray(0, BLOB_MAGIC.length + 12));
+  const match = /^kimb1\.([A-Za-z0-9_-]{11})\.$/.exec(head);
+  return match ? match[1]! : null;
+}
+
+/** Seals a file's bytes under a key. */
+export async function sealBytes(
+  key: InterviewKey,
+  bytes: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const iv = random(12);
+  const sealed = await subtle().encrypt(
+    { name: "AES-GCM", iv, additionalData: encoder.encode(key.kid) },
+    key.key,
+    bytes,
+  );
+  return concat(
+    encoder.encode(`${BLOB_MAGIC}${key.kid}.`),
+    iv,
+    new Uint8Array(sealed),
+  );
+}
+
+/** Opens a sealed blob; throws when the key is wrong or it was changed. */
+export async function openBytes(
+  key: InterviewKey,
+  sealed: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (sealedBlobKid(sealed) !== key.kid)
+    throw new Error("Not sealed with this key");
+  const start = BLOB_MAGIC.length + 12;
+  return new Uint8Array(
+    await subtle().decrypt(
+      {
+        name: "AES-GCM",
+        iv: sealed.subarray(start, start + 12),
+        additionalData: encoder.encode(key.kid),
+      },
+      key.key,
+      sealed.subarray(start + 12),
+    ),
+  );
+}
+
+/**
+ * A blob's id: a hash of its bytes, keyed by the factory's key when it has
+ * one, so the same file uploads once and the service can't test a guess.
+ */
+export async function blobId(
+  bytes: Uint8Array,
+  key: InterviewKey | null,
+): Promise<string> {
+  const digest = key
+    ? await hmacOf(
+        new Uint8Array(
+          await subtle().digest(
+            "SHA-256",
+            concat(encoder.encode("kim1 blob"), key.raw),
+          ),
+        ),
+        bytes,
+      )
+    : new Uint8Array(await subtle().digest("SHA-256", bytes));
+  return toBase64Url(digest).slice(0, 32);
+}
+
+async function hmacOf(
+  secret: Uint8Array<ArrayBuffer>,
+  data: Uint8Array,
+): Promise<Uint8Array> {
+  const key = await subtle().importKey(
+    "raw",
+    secret,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return new Uint8Array(
+    await (
+      subtle() as unknown as {
+        sign(a: unknown, k: CryptoKey, d: Uint8Array): Promise<ArrayBuffer>;
+      }
+    ).sign("HMAC", key, data),
+  );
+}
+
 // ------------------------------------------------------------ account keys
 
 /** A public key, as the service keeps it and the directory hands it out. */

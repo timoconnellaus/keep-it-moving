@@ -1,0 +1,358 @@
+import { useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { FactoryItem, FactoryView } from "../../shared/factory.js";
+import {
+  decisionFor,
+  decisionWord,
+  eventKind,
+  gateUrl,
+  historyMatches,
+  itemBadge,
+  safeHref,
+  splitDetail,
+  type HistoryEvent,
+  type HistoryFilter,
+} from "./logic.js";
+import {
+  floorCrumb,
+  GateHead,
+  KindTag,
+  Missing,
+  NoState,
+  OutIcon,
+  PrLink,
+  RightIcon,
+  Shell,
+  Tags,
+} from "./parts.js";
+import { useFactory } from "./useFactory.js";
+
+export function Item({ factory, item }: { factory: string; item: string }) {
+  const page = useFactory(factory);
+  return (
+    <Shell
+      page={page}
+      title={`${item} history`}
+      crumbs={[...(page.view ? [floorCrumb(page.view)] : []), { label: item }]}
+      wide
+    >
+      {(view) => {
+        if (!view.state) return <NoState />;
+        const found = view.state.items.find((known) => known.id === item);
+        return found ? (
+          <ItemPage view={view} item={found} />
+        ) : (
+          <Missing what={`Item ${item}`} view={view} />
+        );
+      }}
+    </Shell>
+  );
+}
+
+const FILTERS: Array<[HistoryFilter, string]> = [
+  ["all", "All"],
+  ["yours", "Yours"],
+  ["failures", "Failures"],
+];
+
+const dayOf = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+const timeOf = (iso: string) =>
+  new Date(iso).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+
+function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
+  const state = view.state!;
+  const [filter, setFilter] = useState<HistoryFilter>("all");
+  const shown = item.history.filter((event) => historyMatches(event, filter));
+  // The stations it passes through, and the resting place it is in, if any.
+  const here = state.stations.findIndex(
+    (station) => station.id === item.station,
+  );
+  const track = state.stations.filter(
+    (station, index) =>
+      !station.terminal ||
+      index === here ||
+      (!state.stations[here]?.terminal &&
+        station === state.stations.find((known) => known.terminal)),
+  );
+  const at = track.findIndex((station) => station.id === item.station);
+  const gates = state.gates.filter((gate) => gate.item === item.id);
+  const waiting = view.waiting.find((thing) => thing.item === item.id);
+  const stationLabel = (id: string | null) =>
+    state.stations.find((station) => station.id === id)?.label;
+
+  let day = "";
+  return (
+    <>
+      <GateHead
+        eyebrow="Item"
+        title={item.title}
+        badge={itemBadge(item, view)}
+        meta={
+          <>
+            <span className="item-id">{item.id}</span>
+            <KindTag item={item} />
+            {item.source && <span>{item.source}</span>}
+            <Tags item={item} />
+            <PrLink item={item} />
+            {item.links.map((link, index) => (
+              <EventLink key={index} view={view} link={link} />
+            ))}
+          </>
+        }
+      />
+      {waiting && (
+        <div className="item-waiting">
+          <span>
+            <b>Waiting for you.</b> {waiting.reason}
+          </span>
+          {waiting.gate && (
+            <a className="submit" href={gateUrl(view.id, waiting.gate)}>
+              Open the gate
+            </a>
+          )}
+        </div>
+      )}
+
+      <ol className="track" aria-label="Stations this item goes through">
+        {track.map((station, index) => (
+          <li
+            key={station.id}
+            className={`${index <= at ? "passed" : ""}${index === at ? " here" : ""}`}
+            aria-current={index === at ? "step" : undefined}
+          >
+            <span>{station.label}</span>
+          </li>
+        ))}
+      </ol>
+
+      <div className="item-grid">
+        <section className="card history" aria-label="History">
+          <div className="history-head">
+            <h2>History</h2>
+            <span className="hint">
+              {shown.length === item.history.length
+                ? `${item.history.length} event${item.history.length === 1 ? "" : "s"}`
+                : `${shown.length} of ${item.history.length} events`}{" "}
+              · oldest first
+            </span>
+            <span className="spacer" />
+            <div className="seg" role="group" aria-label="Show">
+              {FILTERS.map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={filter === value ? "on" : ""}
+                  aria-pressed={filter === value}
+                  onClick={() => setFilter(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {shown.length === 0 ? (
+            <p className="history-none">
+              {item.history.length === 0
+                ? "Nothing has happened to this item yet."
+                : filter === "yours"
+                  ? "You haven't decided anything on this item."
+                  : "Nothing has failed on this item."}
+            </p>
+          ) : (
+            <ol className="timeline">
+              {shown.map((event, index) => {
+                const heading = dayOf(event.at);
+                const first = heading !== day;
+                day = heading;
+                return (
+                  <Event
+                    key={`${event.at}-${index}`}
+                    view={view}
+                    event={event}
+                    day={first ? heading : null}
+                    station={stationLabel(event.station)}
+                  />
+                );
+              })}
+            </ol>
+          )}
+        </section>
+        <aside className="item-aside">
+          <section className="card facts" aria-label="Summary">
+            <h2 className="eyebrow">Summary</h2>
+            <dl>
+              {item.summary.map((fact, index) => (
+                <div key={index}>
+                  <dt>{fact.label}</dt>
+                  <dd>
+                    {fact.value} {fact.detail && <span>{fact.detail}</span>}
+                  </dd>
+                </div>
+              ))}
+              <div>
+                <dt>Bounces</dt>
+                <dd>{item.counts.bounces}</dd>
+              </div>
+              <div>
+                <dt>CI fixes</dt>
+                <dd>{item.counts.ciFixes}</dd>
+              </div>
+              <div>
+                <dt>Changes asked</dt>
+                <dd>{item.counts.changesAsked}</dd>
+              </div>
+            </dl>
+          </section>
+          {gates.length > 0 && (
+            <section className="card facts" aria-label="Your gates">
+              <h2 className="eyebrow">Your gates</h2>
+              {gates.map((gate) => {
+                const decision = decisionFor(view, gate);
+                return (
+                  <a
+                    className="gate-row"
+                    key={gate.id}
+                    href={gateUrl(view.id, gate.id)}
+                  >
+                    <span>
+                      {gate.type === "video" ? "Walkthrough" : "Mockup"}
+                      {gate.round > 1 || gate.type === "mockup"
+                        ? `, round ${gate.round}`
+                        : ""}
+                    </span>
+                    {decision ? (
+                      <span className="state-badge state-done">
+                        {decisionWord(decision, gate)}
+                      </span>
+                    ) : gate.status === "open" ? (
+                      <span className="state-badge state-you">
+                        Waiting for you
+                      </span>
+                    ) : (
+                      <span className="state-badge state-done">Closed</span>
+                    )}
+                  </a>
+                );
+              })}
+            </section>
+          )}
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function EventLink({
+  view,
+  link,
+}: {
+  view: FactoryView;
+  link: HistoryEvent["links"][number];
+}) {
+  if (link.gate)
+    return view.state?.gates.some((gate) => gate.id === link.gate) ? (
+      <a className="gate-link" href={gateUrl(view.id, link.gate)}>
+        {link.label} <RightIcon />
+      </a>
+    ) : null;
+  const href = safeHref(link.url);
+  return href ? (
+    <a className="pr-link" href={href} target="_blank" rel="noreferrer">
+      {link.label} <OutIcon />
+      <span className="sr"> (opens in a new tab)</span>
+    </a>
+  ) : (
+    <span>{link.label}</span>
+  );
+}
+
+function Event({
+  view,
+  event,
+  day,
+  station,
+}: {
+  view: FactoryView;
+  event: HistoryEvent;
+  day: string | null;
+  station: string | undefined;
+}) {
+  const kind = eventKind(event);
+  const { lead, rest } = splitDetail(event.detail);
+  return (
+    <>
+      {day && <li className="day">{day}</li>}
+      <li className={`event ${kind}`}>
+        <span className="event-dot" aria-hidden="true" />
+        <div className="event-main">
+          <div className="event-top">
+            <h3>{event.title}</h3>
+            {station && <span className="tag">{station}</span>}
+            {event.tag && <span className="count-mark">{event.tag}</span>}
+            <span className="spacer" />
+            <time dateTime={event.at}>{timeOf(event.at)}</time>
+          </div>
+          {lead && (
+            <div className="event-lead md">
+              <Markdown remarkPlugins={[remarkGfm]}>{lead}</Markdown>
+            </div>
+          )}
+          {rest && (
+            <div className="event-detail md">
+              <Markdown remarkPlugins={[remarkGfm]}>{rest}</Markdown>
+            </div>
+          )}
+          {(event.sessions.length > 0 || event.links.length > 0) && (
+            <div className="event-links">
+              {event.sessions.map((session, index) => {
+                const href = safeHref(session.url);
+                const inner = (
+                  <>
+                    <span className="session-name">{session.title}</span>
+                    {(session.agent || session.duration) && (
+                      <span className="session-meta">
+                        {[session.agent, session.duration]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    )}
+                  </>
+                );
+                return href ? (
+                  <a
+                    key={index}
+                    className="session-link"
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {inner}
+                    <OutIcon />
+                    <span className="sr"> (opens in a new tab)</span>
+                  </a>
+                ) : (
+                  <span key={index} className="session-link">
+                    {inner}
+                  </span>
+                );
+              })}
+              {event.links.map((link, index) => (
+                <EventLink key={index} view={view} link={link} />
+              ))}
+            </div>
+          )}
+        </div>
+      </li>
+    </>
+  );
+}

@@ -43,6 +43,11 @@ export interface Env {
    * account's portal doesn't offer its other products. Optional.
    */
   STRIPE_PORTAL_CONFIGURATION?: string;
+  /**
+   * Factories' files (walkthrough videos, mockups), end-to-end encrypted
+   * like the rest when the account is. Without it they can't be uploaded.
+   */
+  BLOBS?: R2Bucket;
   /** Local development only: skips Google and signs in as this address on localhost. */
   DEV_EMAIL?: string;
 }

@@ -32,11 +32,19 @@ import {
 } from "./render.js";
 import { encodeContentKey, Encryption } from "./sealedApi.js";
 import {
+  blobId,
   handoffCode,
   importAccountKey,
   newAccountKey,
+  sealBytes,
+  SEALED_BLOB_OVERHEAD,
   unwrapWith,
 } from "./shared/crypto.js";
+import {
+  BLOB_TYPES,
+  FactoryGateSchema,
+  FactorySnapshotSchema,
+} from "./shared/factory.js";
 import {
   type AgentId,
   canonicalSkill,
@@ -174,6 +182,7 @@ async function main(args: string[]): Promise<void> {
   if (group === "cloud") return cloudCommand(action, rest);
   if (group === "skill") return skillCommand(action, rest);
   if (group === "inbox") return inboxCommand(action, rest);
+  if (group === "factory") return factoryCommand(action, rest);
   if (group === "review") return reviewCommand(action, rest);
   if (group === "pin") return pinCommand(action, rest);
   if (group === "draft")
@@ -901,6 +910,317 @@ function detectOrigin(args: string[]): Record<string, string> {
     (process.env.CLAUDE_CODE_REMOTE === "true" ? "cloud" : undefined);
   set("location", location ?? (process.env.CLAUDECODE ? "local" : undefined));
   return origin;
+}
+
+// ---------------------------------------------------------------- factories
+
+/** The engine's events on a wait, and how long one waits by default. */
+const FACTORY_WAIT_MS = 600_000;
+/** The largest file a factory takes (the service checks it too). */
+const FACTORY_FILE_MAX = 25 * 1024 * 1024;
+const MEDIA_BY_EXTENSION: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface FactoryListed {
+  id: string;
+  title: string;
+  project: { key: string; name: string } | null;
+}
+
+/**
+ * A factory named on the command line (its id, its project's name or key,
+ * or its title), or the one for the repo this runs in.
+ */
+async function factoryRef(ref: string | undefined): Promise<string> {
+  if (ref && UUID.test(ref)) return ref;
+  const { factories } = (await api("/api/sessions/factories")) as {
+    factories: FactoryListed[];
+  };
+  const projectKey = ref ? null : repoOrigin().projectKey;
+  if (!ref && !projectKey)
+    throw new Error(
+      "Name the factory (its id or project), or run this in its repo",
+    );
+  const wanted = (ref ?? "").toLowerCase();
+  const found = factories.find((factory) =>
+    ref
+      ? factory.id === ref ||
+        factory.project?.name.toLowerCase() === wanted ||
+        factory.project?.key === ref ||
+        factory.title.toLowerCase() === wanted
+      : factory.project?.key === projectKey,
+  );
+  if (!found)
+    throw new Error(
+      ref
+        ? `No factory ${ref}; \`kim factory list\` lists them`
+        : `This repo (${projectKey}) has no factory; \`kim factory create\` makes one`,
+    );
+  return found.id;
+}
+
+async function factoryCommand(action: string | undefined, args: string[]) {
+  if (action === "create") {
+    const origin = detectOrigin(args);
+    return output(
+      await api("/api/sessions/factories", {
+        method: "POST",
+        body: JSON.stringify({
+          title:
+            flag(args, "--title") ??
+            origin.project ??
+            (origin.projectKey ? projectName(origin.projectKey) : "Factory"),
+          origin: {
+            ...(origin.projectKey ? { projectKey: origin.projectKey } : {}),
+            ...(origin.project ? { project: origin.project } : {}),
+          },
+        }),
+      }),
+    );
+  }
+  if (action === "list") return output(await api("/api/sessions/factories"));
+  const named = positionals(args);
+  // `ack <cursor>` in the factory's repo names no factory.
+  const ref =
+    action === "ack" && named.length === 1 && /^\d+$/.test(named[0]!)
+      ? undefined
+      : named[0];
+  const id = await factoryRef(ref);
+  const path = `/api/sessions/factories/${encodeURIComponent(id)}`;
+  if (action === "show") return output(await api(path));
+  if (action === "push") {
+    const file = flag(args, "--file");
+    if (!file) throw new Error("--file <state.json|-> is required");
+    const state = FactorySnapshotSchema.parse(
+      await withUploads(id, await readJsonFile(file), fileDir(file)),
+    );
+    return output(
+      await api(`${path}/state`, {
+        method: "PUT",
+        body: JSON.stringify(state),
+      }),
+    );
+  }
+  if (action === "gate") {
+    const file = flag(args, "--file");
+    if (!file) throw new Error("--file <gate.json|-> is required");
+    const gate = FactoryGateSchema.parse(
+      await withUploads(id, await readJsonFile(file), fileDir(file)),
+    );
+    return output(
+      await api(`${path}/gates/${encodeURIComponent(gate.id)}`, {
+        method: "PUT",
+        body: JSON.stringify(gate),
+      }),
+    );
+  }
+  if (action === "upload") {
+    const files = named.slice(1);
+    if (!files.length) throw new Error("Name the files to upload");
+    const uploaded = [];
+    for (const file of files)
+      uploaded.push({ file, ...(await uploadFactoryFile(id, resolve(file))) });
+    return output({ files: uploaded });
+  }
+  if (action === "ranking") return output(await api(`${path}/ranking`));
+  if (action === "wait") return output(await factoryWait(id, path, args));
+  if (action === "ack") {
+    const cursor = ref === undefined ? named[0] : named[1];
+    if (!cursor || !/^\d+$/.test(cursor))
+      throw new Error("Give the cursor of the last event handled");
+    return output(
+      await api(`${path}/ack`, {
+        method: "POST",
+        body: JSON.stringify({ cursor: Number(cursor) }),
+      }),
+    );
+  }
+  if (action === "stop" || action === "run")
+    return output(
+      await api(`${path}/line`, {
+        method: "POST",
+        body: JSON.stringify(
+          action === "stop"
+            ? { state: "stopped", reason: flag(args, "--reason") ?? null }
+            : { state: "running" },
+        ),
+      }),
+    );
+  if (action === "webhook") return output(await factoryWebhook(id, path, args));
+  if (action === "delete") return output(await api(path, { method: "DELETE" }));
+  throw new Error(`Unknown factory action: ${action ?? ""}`);
+}
+
+const fileDir = (file: string) =>
+  file === "-" ? process.cwd() : dirname(resolve(file));
+
+async function readJsonFile(file: string): Promise<unknown> {
+  if (file === "-") {
+    let text = "";
+    for await (const chunk of process.stdin) text += chunk;
+    return JSON.parse(text);
+  }
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+/**
+ * Uploads every `file` a state or gate names (a walkthrough part's video,
+ * a mockup option), relative to its JSON, and puts the blob in its place.
+ */
+async function withUploads(
+  id: string,
+  value: unknown,
+  base: string,
+): Promise<unknown> {
+  if (Array.isArray(value))
+    return Promise.all(value.map((item) => withUploads(id, item, base)));
+  if (!value || typeof value !== "object") return value;
+  const entries = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(entries))
+    if (key !== "file") out[key] = await withUploads(id, item, base);
+  if (typeof entries.file !== "string") return out;
+  const uploaded = await uploadFactoryFile(
+    id,
+    resolve(base, entries.file),
+    typeof entries.contentType === "string" ? entries.contentType : undefined,
+  );
+  return { ...out, blob: uploaded.blob, contentType: uploaded.contentType };
+}
+
+/**
+ * One file into the factory's storage, sealed with its key when it has
+ * one. Its id is a hash of the file, so a file already there isn't sent.
+ */
+async function uploadFactoryFile(
+  id: string,
+  file: string,
+  type?: string,
+): Promise<{
+  blob: string;
+  contentType: string;
+  size: number;
+  uploaded: boolean;
+}> {
+  const contentType =
+    type ?? MEDIA_BY_EXTENSION[file.slice(file.lastIndexOf(".")).toLowerCase()];
+  if (!contentType || !(BLOB_TYPES as readonly string[]).includes(contentType))
+    throw new Error(
+      `${file}: a factory takes ${Object.keys(MEDIA_BY_EXTENSION).join(", ")} files`,
+    );
+  const bytes = new Uint8Array(readFileSync(file));
+  if (bytes.length > FACTORY_FILE_MAX)
+    throw new Error(
+      `${file} is ${(bytes.length / 1024 / 1024).toFixed(1)} MB; a factory takes files up to 25 MB`,
+    );
+  const key = await encryption.factoryKey(id);
+  const blob = await blobId(bytes, key);
+  const path = `/api/sessions/factories/${encodeURIComponent(id)}/blobs`;
+  const { missing } = (await rawApi(`${path}/missing`, {
+    method: "POST",
+    body: JSON.stringify({ ids: [blob] }),
+  })) as { missing: string[] };
+  if (missing.includes(blob)) {
+    const body = key ? await sealBytes(key, bytes) : bytes;
+    const response = await authorizedFetch(`${path}/${blob}`, {
+      method: "PUT",
+      body,
+      headers: { "content-type": contentType },
+    });
+    if (!response.ok) throw await apiError(response);
+  }
+  return {
+    blob,
+    contentType,
+    size: bytes.length + (key ? SEALED_BLOB_OVERHEAD : 0),
+    uploaded: missing.includes(blob),
+  };
+}
+
+/**
+ * The engine's events, once there are any: the owner's decisions, ranking
+ * and line control, and GitHub's. `--ack` first acknowledges what the last
+ * wait returned; until then it comes again.
+ */
+async function factoryWait(id: string, path: string, args: string[]) {
+  const deadline =
+    Date.now() + Number(flag(args, "--timeout") ?? FACTORY_WAIT_MS);
+  const ack = flag(args, "--ack");
+  if (ack !== undefined && !/^\d+$/.test(ack))
+    throw new Error("--ack takes the cursor the last wait returned");
+  let result: unknown;
+  await watchSocket(
+    `${path}/socket`,
+    () => ({
+      timeout: String(Math.max(0, deadline - Date.now())),
+      ...(ack !== undefined ? { ack } : {}),
+    }),
+    (message) => {
+      if (message.type !== "events") return;
+      const { cursor, events } = message;
+      result = { factory: id, cursor, events };
+      return "done";
+    },
+  );
+  return encryption.open(result);
+}
+
+/**
+ * The factory's GitHub webhook: a new address and secret (the old ones
+ * stop working), registered on the repo with \`gh\` when asked; or removed.
+ */
+async function factoryWebhook(id: string, path: string, args: string[]) {
+  if (args.includes("--remove"))
+    return api(`${path}/webhook`, { method: "DELETE" });
+  const hook = (await api(`${path}/webhook`, { method: "POST" })) as {
+    url: string;
+    secret: string;
+    events: string[];
+  };
+  if (!args.includes("--register")) return hook;
+  let repo = flag(args, "--repo");
+  if (!repo) {
+    const { project } = (await api(path)) as {
+      project: { key: string } | null;
+    };
+    const match = /^github\.com\/([^/]+\/[^/]+)$/.exec(project?.key ?? "");
+    if (!match)
+      throw new Error("Name the GitHub repo with --repo <owner/repo>");
+    repo = match[1]!;
+  }
+  const registered = JSON.parse(
+    execFileSync(
+      "gh",
+      ["api", `repos/${repo}/hooks`, "-X", "POST", "--input", "-"],
+      {
+        input: JSON.stringify({
+          name: "web",
+          active: true,
+          events: hook.events,
+          config: {
+            url: hook.url,
+            secret: hook.secret,
+            content_type: "json",
+            insecure_ssl: "0",
+          },
+        }),
+        encoding: "utf8",
+      },
+    ),
+  ) as { id?: number };
+  return { ...hook, registered: { repo, hookId: registered.id ?? null } };
 }
 
 async function projectCommand(action: string | undefined) {
@@ -3509,6 +3829,8 @@ const BOOLEAN_FLAGS = new Set([
   "--skip",
   "--send",
   "--full-page",
+  "--register",
+  "--remove",
 ]);
 
 /** The arguments that aren't flags or their values. */
@@ -3623,6 +3945,26 @@ Interviews sent to you (someone assigned you one; your agent drafts, you send):
   draft <interview> <question> [answer…] [--option <label>]… [--note <text>] [--skip] [--send] | --clear
     a draft answer the user reviews and sends at the url; --send answers now (only when the user said to)
     <interview> is its id or url; <question> its id or number
+
+A software factory (an engine on your machine moves work through stations; you watch it and
+answer its gates at the factory's url). <factory> is its id, its project's name or key, or left
+out in the project's repo. docs/factory.md has the state's JSON schema and the events:
+  factory create [--title T] [--project <name>]   the project's factory (made once; asking again returns it)
+  factory list | show [<factory>]   the factories; one whole, with the owner's inputs
+  factory push [<factory>] --file <state.json|->   the engine's whole state: stations, line, measures,
+    items, stages and gates. A \`file\` in a gate (a video, a mockup) is uploaded and becomes its \`blob\`
+  factory gate [<factory>] --file <gate.json|->   add or replace one gate in the last state (and notify)
+  factory upload [<factory>] <file>…   upload files (up to 25 MB each); prints each one's blob id
+  factory ranking [<factory>]   the stages in the order to work them: the owner's ranking, then yours
+  factory wait [<factory>] [--ack <cursor>] [--timeout MS]   blocks until there are events: gate.decided,
+    ranking.changed, line.stopped, line.running and github.*; prints {cursor, events}. Events come
+    again until acknowledged: pass the cursor as --ack on the next wait, or \`factory ack\`
+  factory ack [<factory>] <cursor>   acknowledge every event up to the cursor
+  factory stop [<factory>] --reason <text> | run [<factory>]   stop or restart the line, as the owner
+  factory webhook [<factory>] [--register [--repo owner/repo]] | --remove
+    a new GitHub webhook address and secret for CI, PR and push events (the old ones stop working);
+    --register adds it to the repo with \`gh api\`
+  factory delete <factory>   the factory, its events and its files
 
 Cloud sessions (claude.ai/code):
   key create <name> | list | revoke <id|name>   agent keys for cloud environments (KEEP_IT_MOVING_TOKEN)

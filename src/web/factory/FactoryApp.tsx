@@ -1,0 +1,21 @@
+import { Floor } from "./Floor.js";
+import { Gate } from "./Gate.js";
+import { Item } from "./Item.js";
+import { parseRoute } from "./logic.js";
+import { StageOrder } from "./StageOrder.js";
+
+/** A factory's pages, by address: /f/<factory> and what is under it. */
+export function FactoryApp() {
+  const route = parseRoute(window.location.pathname);
+  if (!route) {
+    // An address under /f/ that names no page: the home page has the list.
+    window.location.replace("/");
+    return null;
+  }
+  if (route.page === "stages") return <StageOrder factory={route.factory} />;
+  if (route.page === "item")
+    return <Item factory={route.factory} item={route.item} />;
+  if (route.page === "gate")
+    return <Gate factory={route.factory} gate={route.gate} />;
+  return <Floor factory={route.factory} />;
+}
