@@ -962,11 +962,11 @@ describe("the decision gate", () => {
     const options = screen.getByRole("radiogroup");
     expect(within(options).getAllByRole("radio")).toHaveLength(3);
     expect(within(options).getByText("Suggested")).toBeInTheDocument();
-    // Nothing is chosen for the owner.
-    for (const radio of within(options).getAllByRole("radio"))
-      expect(radio).not.toBeChecked();
-    const decide = screen.getByRole("button", { name: "Decide" });
-    expect(decide).toBeDisabled();
+    // The suggestion is chosen to start with, as an interview's default is.
+    expect(within(options).getByLabelText(/Send back to build/)).toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Send back to build" }),
+    ).toBeEnabled();
 
     // Carrying on needs a comment saying why.
     fireEvent.click(within(options).getByLabelText(/Carry on anyway/));

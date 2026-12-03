@@ -31,7 +31,11 @@ export function DecisionGate({
   const decision = decisionFor(view, gate);
   const open = gate.status === "open" && !decision;
 
-  const [picked, setPicked] = useState<string | null>(null);
+  // The engine's suggestion is chosen to start with, as an interview's default is, unless it
+  // needs the owner to say why.
+  const [picked, setPicked] = useState<string | null>(
+    () => asked.options.find((o) => o.primary && !o.needsComment)?.id ?? null,
+  );
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
