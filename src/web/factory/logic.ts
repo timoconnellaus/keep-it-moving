@@ -102,12 +102,17 @@ export function itemBadge(
   return { label: station?.label ?? "Queued", className: "state-done" };
 }
 
+/** How many items wait for the owner (an item can wait twice: once counted). */
+export const waitingCount = (view: FactoryView): number =>
+  (view.state?.items ?? []).filter((item) => itemState(item, view) === "you")
+    .length;
+
 /** "2 waiting for you · 3 in progress · 3 queued · 3 done". */
-export function floorSummary(view: FactoryView): string {
+export function floorSummary(view: FactoryView, withWaiting = true): string {
   const counts = { you: 0, agent: 0, queued: 0, done: 0 };
   for (const item of view.state?.items ?? []) counts[itemState(item, view)]++;
   return [
-    `${counts.you} waiting for you`,
+    ...(withWaiting ? [`${counts.you} waiting for you`] : []),
     `${counts.agent} in progress`,
     `${counts.queued} queued`,
     `${counts.done} done`,
@@ -143,7 +148,145 @@ export const newestFirst = (items: FactoryItem[]): FactoryItem[] =>
 /** How many finished items a resting place shows before "Show N more". */
 export const TERMINAL_SHOWN = 3;
 
+// ----------------------------------------------------------- time and tokens
+
+/** A length of time in its two largest units: "42m", "3h 10m", "2d 4h". */
+export function compactDuration(ms: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return "<1m";
+  const days = Math.floor(minutes / 1_440);
+  const hours = Math.floor((minutes % 1_440) / 60);
+  const rest = minutes % 60;
+  if (days) return hours ? `${days}d ${hours}h` : `${days}d`;
+  if (hours) return rest ? `${hours}h ${rest}m` : `${hours}h`;
+  return `${rest}m`;
+}
+
+/** A count in a few figures: 850, "3.4k", "850k", "3.4M". */
+export function compactCount(count: number): string {
+  const units = ["", "k", "M", "B"];
+  let value = Math.max(0, count);
+  let unit = 0;
+  const shown = () =>
+    unit === 0 || value >= 9.95
+      ? Math.round(value)
+      : Math.round(value * 10) / 10;
+  // 999,950 is "1M", not "1000k".
+  while (unit < units.length - 1 && shown() >= 1_000) {
+    value /= 1_000;
+    unit++;
+  }
+  return `${shown()}${units[unit]}`;
+}
+
+/** "850k tokens". */
+export const tokensText = (tokens: number): string =>
+  `${compactCount(tokens)} token${tokens === 1 ? "" : "s"}`;
+
+/**
+ * How long an item has run: from when it started to when it finished, or
+ * to now while it is on the line. Null when the engine didn't say when it
+ * started.
+ */
+export function itemDuration(
+  item: Pick<FactoryItem, "startedAt" | "finishedAt">,
+  now: number,
+): string | null {
+  if (!item.startedAt) return null;
+  const end = item.finishedAt ? Date.parse(item.finishedAt) : now;
+  return compactDuration(end - Date.parse(item.startedAt));
+}
+
+/** A card's meta line: "3h 10m · 850k tokens"; null when there is neither. */
+export function itemUsage(
+  item: Pick<FactoryItem, "startedAt" | "finishedAt" | "tokens">,
+  now: number,
+): string | null {
+  const parts = [
+    itemDuration(item, now),
+    item.tokens === null ? null : tokensText(item.tokens),
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 // ----------------------------------------------------------------- the floor
+
+/** The floor's address with an item's sheet open over it. */
+export const SHEET_PARAM = "item";
+
+/** The item whose sheet a floor address opens, if any. */
+export const sheetItem = (search: string): string | null =>
+  new URLSearchParams(search).get(SHEET_PARAM) || null;
+
+/** Whether each station is folded, where the owner chose: by station id. */
+export type Folds = Record<string, boolean>;
+export const foldsKey = (factory: string) => `kim:factory:folds:${factory}`;
+
+/**
+ * A station's fold when the owner hasn't chosen: a resting place (done,
+ * dropped) and a station with nothing in it start folded.
+ */
+export const foldedByDefault = (
+  station: Pick<Station, "terminal">,
+  count: number,
+): boolean => station.terminal || count === 0;
+
+export const isFolded = (
+  folds: Folds,
+  station: Pick<Station, "id" | "terminal">,
+  count: number,
+): boolean => folds[station.id] ?? foldedByDefault(station, count);
+
+/**
+ * The owner's choices with a station folded or opened. A choice that is
+ * the default again is forgotten, so the station follows its contents.
+ */
+export function withFold(
+  folds: Folds,
+  station: Pick<Station, "id" | "terminal">,
+  count: number,
+  folded: boolean,
+): Folds {
+  const next = { ...folds };
+  if (folded === foldedByDefault(station, count)) delete next[station.id];
+  else next[station.id] = folded;
+  return next;
+}
+
+export function readFolds(
+  factory: string,
+  storage?: Pick<Storage, "getItem">,
+): Folds {
+  try {
+    const value: unknown = JSON.parse(
+      (storage ?? window.localStorage).getItem(foldsKey(factory)) ?? "{}",
+    );
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
+      ),
+    );
+  } catch {
+    // Blocked, or not what was written: the defaults, then.
+    return {};
+  }
+}
+
+export function writeFolds(
+  factory: string,
+  folds: Folds,
+  storage?: Pick<Storage, "setItem">,
+): void {
+  try {
+    (storage ?? window.localStorage).setItem(
+      foldsKey(factory),
+      JSON.stringify(folds),
+    );
+  } catch {
+    // Not remembered: the fold still works for this visit.
+  }
+}
 
 export type FloorView = "list" | "board";
 export const FLOOR_VIEW_KEY = "kim:factory:floor";
@@ -473,6 +616,9 @@ export const factoryUrl = (id: string) => `/f/${id}`;
 export const stagesUrl = (id: string) => `/f/${id}/stages`;
 export const itemUrl = (id: string, item: string) =>
   `/f/${id}/items/${encodeURIComponent(item)}`;
+/** The floor with an item's sheet open: what a click on an item opens. */
+export const sheetUrl = (id: string, item: string) =>
+  `/f/${id}?${SHEET_PARAM}=${encodeURIComponent(item)}`;
 export const gateUrl = (id: string, gate: string) =>
   `/f/${id}/gates/${encodeURIComponent(gate)}`;
 export const sessionUrl = (id: string, session: string) =>

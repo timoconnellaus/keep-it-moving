@@ -9,7 +9,7 @@ import type {
 } from "../../shared/factory.js";
 import { AlsoWaiting, GateHeading } from "./Gate.js";
 import { choiceReady, chosenOption, decisionFor } from "./logic.js";
-import { Decided, noteDecided } from "./parts.js";
+import { Decided, GateSummary, noteDecided } from "./parts.js";
 import { send, sealText } from "./useFactory.js";
 
 /**
@@ -75,7 +75,7 @@ export function DecisionGate({
   return (
     <>
       <GateHeading view={view} gate={gate} item={item} made="Raised" />
-      {gate.summary && <p className="lead">{gate.summary}</p>}
+      <GateSummary text={gate.summary} />
       <div className={`decision-grid${asked.context ? "" : " single"}`}>
         <div className="decision-main">
           <h2 className="decision-question">{asked.question}</h2>

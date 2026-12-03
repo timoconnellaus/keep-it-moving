@@ -755,23 +755,107 @@ button.more-row:focus-visible {
   color: var(--muted);
   font: 500 12px var(--mono);
 }
-.station.empty-station {
+.station header .spacer {
+  flex: 1;
+}
+/* Folds the station to a rail. */
+.fold-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px -2px -2px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+}
+.fold-btn:hover {
+  background: var(--card);
+  color: var(--ink);
+}
+.station-none {
+  margin: 0;
+  padding: 2px 6px 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+/* A folded station is a rail: its count over its name, and pressing it
+   opens it. One with nothing in it is drawn fainter. */
+.station.folded {
   flex: 0 0 40px;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 0;
+  padding: 0;
+}
+.station.folded.none {
   border-style: dashed;
   border-color: var(--line-strong);
   background: transparent;
 }
-.station.empty-station h3 {
-  color: var(--muted);
+.station-fold {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  border-radius: 15px;
+  background: none;
+}
+.station-fold:hover {
+  background: rgb(14 15 17 / 0.04);
+}
+.station-fold:focus-visible {
+  outline-offset: -3px;
+}
+.station-name {
   font-size: 13px;
+  font-weight: 600;
   white-space: nowrap;
   writing-mode: vertical-rl;
 }
-.station.empty-station .station-count {
-  order: -1;
+.station.folded.none .station-name {
+  color: var(--muted);
+}
+.station.folded.waiting .station-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--yellow);
+  color: var(--ink);
+  font-weight: 700;
+}
+/* The list's station headings fold too. */
+.home-list h2:has(.fold-head) {
+  padding: 0;
+}
+.fold-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 14px 18px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: inherit;
+}
+.fold-head[aria-expanded="false"] {
+  padding-bottom: 14px;
+}
+.fold-head:hover {
+  color: var(--ink);
+}
+.fold-head:focus-visible {
+  outline-offset: -3px;
+}
+.fold-head .spacer {
+  flex: 1;
 }
 .item-card {
   display: flex;
@@ -782,9 +866,82 @@ button.more-row:focus-visible {
   border-radius: 12px;
   background: var(--card);
 }
+.item-card {
+  cursor: pointer;
+}
+.item-card:hover {
+  border-color: var(--line-strong);
+}
+/* Waiting for the owner: a yellow edge, and a band that says for what. */
 .item-card.you {
   border-color: #e2bd2b;
-  box-shadow: 0 0 0 3px rgb(255 210 63 / 0.25);
+  box-shadow:
+    inset 4px 0 0 var(--yellow),
+    0 0 0 3px rgb(255 210 63 / 0.25);
+}
+.item-card.you:hover {
+  border-color: #c9a514;
+}
+.card-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 6px 8px 6px 10px;
+  border-radius: 8px;
+  background: var(--yellow-soft);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-decoration: none;
+}
+.card-waiting b {
+  flex: 1 1 100%;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.card-waiting span {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.card-waiting svg {
+  flex: none;
+}
+a.card-waiting:hover {
+  background: var(--yellow);
+}
+/* Straight to the item's full page. */
+.full-link {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.full-link:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+.item-card-top .full-link {
+  margin: -3px -4px -3px -2px;
+}
+.row-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* How long it has run and its tokens: "3h 10m · 850k tokens". */
+.usage {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .item-card.done {
   color: var(--muted);
@@ -2457,6 +2614,160 @@ a.session-link:hover {
   font-weight: 400;
 }
 
+/* ------------------------------------------------- the floor, full page */
+/* The floor fills the window: the bar across the top, the page under it,
+   and no centred card. */
+.factory-full.home-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding: 0;
+  background: var(--panel);
+}
+.factory-full .top-bar {
+  max-width: none;
+  margin: 0;
+  padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px
+    max(20px, env(safe-area-inset-left, 0px));
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+.factory-full .home {
+  --pad: clamp(16px, 2.4vw, 32px);
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: var(--pad) max(var(--pad), env(safe-area-inset-right, 0px))
+    calc(var(--pad) + 8px) max(var(--pad), env(safe-area-inset-left, 0px));
+  border: 0;
+  border-radius: 0;
+}
+.factory-full .station {
+  max-width: 340px;
+}
+.factory-full .station.folded {
+  max-width: 40px;
+}
+
+/* ------------------------------------------------------- an item's sheet */
+/* The item's page over the floor: at the side, or from the bottom on a
+   phone. */
+.item-sheet {
+  position: fixed;
+  inset: 0 0 0 auto;
+  display: none;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 56px));
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+}
+.item-sheet[open] {
+  display: flex;
+  animation: sheet-in 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.item-sheet::backdrop {
+  background: rgb(14 15 17 / 0.36);
+}
+.item-sheet[open]::backdrop {
+  animation: sheet-dim 0.2s ease-out;
+}
+@keyframes sheet-in {
+  from {
+    transform: translateX(32px);
+    opacity: 0;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(32px);
+    opacity: 0;
+  }
+}
+@keyframes sheet-dim {
+  from {
+    opacity: 0;
+  }
+}
+/* The floor behind an open sheet stays where it is. */
+:root:has(.item-sheet[open]) {
+  overflow: hidden;
+}
+.item-sheet-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.item-sheet-bar .spacer {
+  flex: 1;
+}
+.item-sheet-bar a.pbtn {
+  color: inherit;
+  text-decoration: none;
+}
+.item-sheet-bar .pbtn.icon {
+  padding: 0;
+}
+.item-sheet-body {
+  flex: 1;
+  min-height: 0;
+  padding: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* In a sheet the page is one column, its facts above its history. */
+.item-sheet .item-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.item-sheet .item-aside {
+  order: -1;
+}
+.item-sheet .gate-head h1 {
+  font-size: 24px;
+}
+
+/* --------------------------------------------------------- gate summaries */
+/* What the engine says about a gate: its first paragraph leads, and what
+   follows (a list of what was checked) reads as plain text. */
+.gate-summary {
+  max-width: 72ch;
+  margin: -8px 0 20px;
+  font-size: 14px;
+}
+.gate-summary > p:first-child {
+  color: var(--muted);
+  font-size: 15px;
+}
+.gate-summary ul,
+.gate-summary ol {
+  padding-left: 20px;
+}
+.gate-summary li {
+  margin: 3px 0;
+}
+.gate-summary li::marker {
+  color: var(--muted);
+}
+.gate-summary code {
+  font-size: 12.5px;
+}
+.gate-summary a {
+  color: var(--blue);
+}
+
 /* ---------------------------------------------------------------- narrower */
 @media (max-width: 1000px) {
   .floor-grid {
@@ -2640,5 +2951,27 @@ a.session-link:hover {
   .reply-actions > * {
     flex: 1 1 0;
     min-height: 40px;
+  }
+  /* The sheet comes up from the bottom. */
+  .item-sheet {
+    inset: auto 0 0;
+    width: 100%;
+    height: auto;
+    max-height: calc(100dvh - 48px);
+    border-left: 0;
+    border-radius: 20px 20px 0 0;
+  }
+  .item-sheet[open] {
+    animation-name: sheet-up;
+  }
+  .item-sheet-bar {
+    padding: 10px 10px 10px 16px;
+  }
+  .item-sheet-body {
+    padding: 16px 14px max(20px, env(safe-area-inset-bottom, 0px));
+  }
+  .row-links .full-link {
+    width: 32px;
+    height: 32px;
   }
 }

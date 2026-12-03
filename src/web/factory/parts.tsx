@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type {
   FactoryDecision,
   FactoryItem,
@@ -13,6 +15,7 @@ import { NotifyToggle } from "../Notify.js";
 import { ProjectChip } from "../overview.js";
 import {
   factoryUrl,
+  itemUsage,
   lineView,
   safeHref,
   stageLists,
@@ -51,6 +54,22 @@ export const UpIcon = () => (
 export const DownIcon = () => (
   <svg width="14" height="14" {...stroke}>
     <path d="m6 9 6 6 6-6" />
+  </svg>
+);
+export const LeftIcon = () => (
+  <svg width="14" height="14" {...stroke}>
+    <path d="m15 6-6 6 6 6" />
+  </svg>
+);
+/** Open as a full page: the arrows of "expand". */
+export const ExpandIcon = () => (
+  <svg width="14" height="14" {...stroke}>
+    <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
+  </svg>
+);
+export const CloseIcon = () => (
+  <svg width="14" height="14" {...stroke}>
+    <path d="M6 6l12 12M18 6 6 18" />
   </svg>
 );
 export const GripIcon = () => (
@@ -106,6 +125,7 @@ export function Shell({
   title,
   crumbs,
   wide = false,
+  full = false,
   children,
 }: {
   page: FactoryPage;
@@ -114,6 +134,8 @@ export function Shell({
   /** After the project: the last one is this page. */
   crumbs: Crumb[];
   wide?: boolean;
+  /** The page fills the window: no centred card (the floor). */
+  full?: boolean;
   children: (view: FactoryView) => ReactNode;
 }) {
   const { view, problem, gone } = page;
@@ -123,7 +145,9 @@ export function Shell({
   }, [title]);
   const name = view ? (view.project?.name ?? view.title) : "";
   return (
-    <div className={`home-page${wide ? " factory-wide" : ""}`}>
+    <div
+      className={`home-page${wide ? " factory-wide" : ""}${full ? " factory-full" : ""}`}
+    >
       <header className="top-bar has-crumbs">
         <a href="/" className="top-bar-brand" aria-label="Keep it moving: home">
           <Logo />
@@ -407,6 +431,23 @@ export function PrLink({ item }: { item: FactoryItem }) {
   );
 }
 
+/**
+ * How long an item has run and the tokens it used, on one small line:
+ * "3h 10m · 850k tokens". Nothing when the engine sent neither.
+ */
+export function Usage({ item, now }: { item: FactoryItem; now: number }) {
+  const usage = itemUsage(item, now);
+  if (!usage) return null;
+  return (
+    <span className="usage">
+      {item.startedAt && (
+        <span className="sr">{item.finishedAt ? "Took " : "Running for "}</span>
+      )}
+      {usage}
+    </span>
+  );
+}
+
 export function Counts({ item }: { item: FactoryItem }) {
   const one = (count: number, single: string, many: string) => (
     <div className={count ? "" : "zero"}>
@@ -574,6 +615,19 @@ export function GateHead({
         <p className="gate-meta">{meta}</p>
       </div>
       <span className={`state-badge ${badge.className}`}>{badge.label}</span>
+    </div>
+  );
+}
+
+/**
+ * What the engine says about a gate, as Markdown: a lead sentence, then
+ * whatever follows it (a list of what was checked).
+ */
+export function GateSummary({ text }: { text: string | null }) {
+  if (!text?.trim()) return null;
+  return (
+    <div className="gate-summary md">
+      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
     </div>
   );
 }

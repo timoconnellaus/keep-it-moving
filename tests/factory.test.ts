@@ -7,6 +7,7 @@ import {
   FactoryGateSchema,
   FactorySnapshotSchema,
   mapText,
+  PLAIN_KEYS,
   type FactorySnapshot,
 } from "../src/shared/factory.js";
 import {
@@ -988,5 +989,51 @@ describe("agent keys", () => {
       ["DELETE", `/api/sessions/factories/${id}/webhook`],
     ] as const)
       expect(keyMayCall(method, path), `${method} ${path}`).toBe(false);
+  });
+});
+
+describe("an item's time and tokens", () => {
+  const withItem = (fields: Record<string, unknown>) => {
+    const state = JSON.parse(JSON.stringify(EXAMPLE)) as {
+      items: Array<Record<string, unknown>>;
+    };
+    const item = state.items[0]!;
+    delete item.startedAt;
+    delete item.finishedAt;
+    delete item.tokens;
+    Object.assign(item, fields);
+    return FactorySnapshotSchema.safeParse(state);
+  };
+
+  it("are null in a snapshot from before the engine sent them", () => {
+    const parsed = withItem({});
+    expect(parsed.success).toBe(true);
+    expect(parsed.data!.items[0]).toMatchObject({
+      startedAt: null,
+      finishedAt: null,
+      tokens: null,
+    });
+  });
+
+  it("take a start, a finish and a whole number of tokens", () => {
+    const parsed = withItem({
+      startedAt: "2026-12-03T00:00:00Z",
+      finishedAt: "2026-12-03T03:10:00+11:00",
+      tokens: 850_000,
+    });
+    expect(parsed.data!.items[0]).toMatchObject({
+      startedAt: "2026-12-03T00:00:00Z",
+      finishedAt: "2026-12-03T03:10:00+11:00",
+      tokens: 850_000,
+    });
+    expect(withItem({ tokens: 0 }).success).toBe(true);
+    expect(withItem({ tokens: -1 }).success).toBe(false);
+    expect(withItem({ tokens: 1.5 }).success).toBe(false);
+    expect(withItem({ startedAt: "yesterday" }).success).toBe(false);
+  });
+
+  it("stay plain in a sealed snapshot", () => {
+    expect(PLAIN_KEYS.has("startedAt")).toBe(true);
+    expect(PLAIN_KEYS.has("finishedAt")).toBe(true);
   });
 });

@@ -9,7 +9,9 @@ import {
   GATE_NAMES,
   gateUrl,
   historyMatches,
+  compactCount,
   itemBadge,
+  itemDuration,
   itemSessions,
   sessionBadge,
   sessionUrl,
@@ -31,7 +33,7 @@ import {
   Tags,
 } from "./parts.js";
 import { relativeTime } from "../overview.js";
-import { useFactory } from "./useFactory.js";
+import { useFactory, useNow } from "./useFactory.js";
 
 export function Item({ factory, item }: { factory: string; item: string }) {
   const page = useFactory(factory);
@@ -46,7 +48,7 @@ export function Item({ factory, item }: { factory: string; item: string }) {
         if (!view.state) return <NoState />;
         const found = view.state.items.find((known) => known.id === item);
         return found ? (
-          <ItemPage view={view} item={found} />
+          <ItemView view={view} item={found} />
         ) : (
           <Missing what={`Item ${item}`} view={view} />
         );
@@ -74,8 +76,17 @@ const timeOf = (iso: string) =>
     hour12: false,
   });
 
-function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
+/** An item: its page, and what its sheet on the floor shows. */
+export function ItemView({
+  view,
+  item,
+}: {
+  view: FactoryView;
+  item: FactoryItem;
+}) {
   const state = view.state!;
+  const now = useNow(60_000, Boolean(item.startedAt && !item.finishedAt));
+  const duration = itemDuration(item, now);
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const shown = item.history.filter((event) => historyMatches(event, filter));
   // The stations it passes through, and the resting place it is in, if any.
@@ -217,6 +228,20 @@ function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
           <section className="card facts" aria-label="Summary">
             <h2 className="eyebrow">Summary</h2>
             <dl>
+              {duration && (
+                <div>
+                  <dt>{item.finishedAt ? "Time taken" : "Running for"}</dt>
+                  <dd>{duration}</dd>
+                </div>
+              )}
+              {item.tokens !== null && (
+                <div>
+                  <dt>Tokens</dt>
+                  <dd title={item.tokens.toLocaleString()}>
+                    {compactCount(item.tokens)}
+                  </dd>
+                </div>
+              )}
               {item.summary.map((fact, index) => (
                 <div key={index}>
                   <dt>{fact.label}</dt>

@@ -7,7 +7,7 @@ import type {
 } from "../../shared/factory.js";
 import { AlsoWaiting, GateHeading } from "./Gate.js";
 import { decisionFor } from "./logic.js";
-import { Decided, noteDecided, OutIcon } from "./parts.js";
+import { Decided, GateSummary, noteDecided, OutIcon } from "./parts.js";
 import { send, sealText, useBlob } from "./useFactory.js";
 
 type Round = NonNullable<FactoryGate["mockup"]>["rounds"][number];
@@ -94,7 +94,7 @@ export function MockupGate({
         item={item}
         made="Drawn and scored"
       />
-      {gate.summary && <p className="lead">{gate.summary}</p>}
+      <GateSummary text={gate.summary} />
       <div className="round-bar">
         <div className="seg" role="group" aria-label="Round">
           {rounds.map((known) => (

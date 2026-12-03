@@ -27,6 +27,18 @@ import type { FactorySession } from "../src/shared/factorySessions.js";
 import { gzipSync } from "node:zlib";
 import {
   choiceReady,
+  compactCount,
+  compactDuration,
+  foldsKey,
+  isFolded,
+  itemDuration,
+  itemUsage,
+  readFolds,
+  sheetItem,
+  sheetUrl,
+  tokensText,
+  withFold,
+  writeFolds,
   chosenOption,
   clock,
   commentOrder,
@@ -1611,5 +1623,297 @@ describe("sessions on the floor and the item page", () => {
     expect(links[0]).toHaveTextContent("Working");
     expect(links[1]).toHaveTextContent("Build the quote screen");
     expect(links[1]).toHaveTextContent("Stopped");
+  });
+});
+
+// ------------------------------------------------- time, tokens, folds, sheets
+
+describe("an item's time and tokens", () => {
+  it("writes a length of time in its two largest units", () => {
+    expect(compactDuration(20_000)).toBe("<1m");
+    expect(compactDuration(42 * 60_000)).toBe("42m");
+    expect(compactDuration(60 * 60_000)).toBe("1h");
+    expect(compactDuration(190 * 60_000)).toBe("3h 10m");
+    expect(compactDuration((2 * 24 + 4) * 3_600_000 + 59 * 60_000)).toBe(
+      "2d 4h",
+    );
+    expect(compactDuration(3 * 24 * 3_600_000)).toBe("3d");
+    expect(compactDuration(-5)).toBe("<1m");
+  });
+
+  it("writes tokens in a few figures", () => {
+    expect(tokensText(0)).toBe("0 tokens");
+    expect(tokensText(1)).toBe("1 token");
+    expect(tokensText(850)).toBe("850 tokens");
+    expect(tokensText(3_400)).toBe("3.4k tokens");
+    expect(tokensText(85_000)).toBe("85k tokens");
+    expect(tokensText(850_000)).toBe("850k tokens");
+    expect(tokensText(999_950)).toBe("1M tokens");
+    expect(tokensText(3_400_000)).toBe("3.4M tokens");
+    expect(tokensText(12_000_000)).toBe("12M tokens");
+    expect(compactCount(2_500_000_000)).toBe("2.5B");
+  });
+
+  it("counts to now while it runs, to its finish once done, and shows neither when null", () => {
+    const now = Date.parse("2026-12-03T03:10:00Z");
+    const running = {
+      startedAt: "2026-12-03T00:00:00Z",
+      finishedAt: null,
+      tokens: 850_000,
+    };
+    expect(itemDuration(running, now)).toBe("3h 10m");
+    expect(itemUsage(running, now)).toBe("3h 10m · 850k tokens");
+    expect(
+      itemUsage({ ...running, finishedAt: "2026-12-03T00:42:00Z" }, now),
+    ).toBe("42m · 850k tokens");
+    expect(itemUsage({ ...running, tokens: null }, now)).toBe("3h 10m");
+    expect(itemUsage({ ...running, startedAt: null }, now)).toBe("850k tokens");
+    expect(
+      itemUsage({ startedAt: null, finishedAt: null, tokens: null }, now),
+    ).toBeNull();
+  });
+});
+
+describe("a station's fold", () => {
+  const build = { id: "build", terminal: false };
+  const done = { id: "done", terminal: true };
+
+  it("starts folded when it is empty or a resting place", () => {
+    expect(isFolded({}, build, 2)).toBe(false);
+    expect(isFolded({}, build, 0)).toBe(true);
+    expect(isFolded({}, done, 5)).toBe(true);
+  });
+
+  it("keeps the owner's choice, and forgets one that is the default again", () => {
+    let folds = withFold({}, build, 2, true);
+    expect(folds).toEqual({ build: true });
+    expect(isFolded(folds, build, 2)).toBe(true);
+    folds = withFold(folds, done, 5, false);
+    expect(isFolded(folds, done, 5)).toBe(false);
+    folds = withFold(folds, build, 0, false);
+    expect(isFolded(folds, build, 0)).toBe(false);
+    expect(withFold(folds, build, 2, false)).toEqual({ done: false });
+  });
+
+  it("is remembered per factory, and survives blocked or broken storage", () => {
+    writeFolds("fac", { build: true });
+    expect(readFolds("fac")).toEqual({ build: true });
+    expect(readFolds("other")).toEqual({});
+    localStorage.setItem(foldsKey("fac"), '{"build":"yes","done":false}');
+    expect(readFolds("fac")).toEqual({ done: false });
+    localStorage.setItem(foldsKey("fac"), "not json");
+    expect(readFolds("fac")).toEqual({});
+    const blocked = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(readFolds("fac", blocked)).toEqual({});
+    expect(() => writeFolds("fac", {}, blocked)).not.toThrow();
+  });
+});
+
+describe("the floor's sheet, folds and cards", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/f/fac");
+  });
+  const board = async () => {
+    localStorage.setItem(FLOOR_VIEW_KEY, "board");
+    render(<Floor factory="fac" />);
+    return screen.findByRole("group", { name: "Items by station" });
+  };
+
+  it("reads the item a sheet address names", () => {
+    expect(sheetUrl("fac", "F 1")).toBe("/f/fac?item=F%201");
+    expect(sheetItem("?item=F%201")).toBe("F 1");
+    expect(sheetItem("")).toBeNull();
+  });
+
+  it("opens an item in a sheet, with its address, and closes it with Escape", async () => {
+    const stations = await board();
+    const title = within(stations).getByRole("link", {
+      name: "Trades product: menu and words",
+    });
+    expect(title).toHaveAttribute("href", "/f/fac?item=F-113");
+    // Beside it, the way straight to the full page.
+    expect(
+      within(stations).getByRole("link", {
+        name: "Trades product: menu and words: open the full page",
+      }),
+    ).toHaveAttribute("href", "/f/fac/items/F-113");
+
+    fireEvent.click(title);
+    const sheet = screen.getByRole("dialog", {
+      name: "F-113: Trades product: menu and words",
+    });
+    expect(window.location.search).toBe("?item=F-113");
+    // The item's page, in the sheet.
+    expect(
+      within(sheet).getByRole("region", { name: "History" }),
+    ).toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("link", { name: "Full page" }),
+    ).toHaveAttribute("href", "/f/fac/items/F-113");
+
+    fireEvent.keyDown(sheet, { key: "Escape" });
+    // Back is how it closes: the address loses the item.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.location.search).toBe("");
+  });
+
+  it("opens the sheet an address names, and closes it without a floor behind", async () => {
+    window.history.replaceState(null, "", "/f/fac?item=F-113");
+    render(<Floor factory="fac" />);
+    const sheet = await screen.findByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.pathname + window.location.search).toBe("/f/fac");
+  });
+
+  it("opens the sheet from anywhere on a card but its links", async () => {
+    const stations = await board();
+    const card = within(stations)
+      .getByRole("link", { name: "Trades product: menu and words" })
+      .closest("article")!;
+    fireEvent.click(within(card).getByText("F-113"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("folds and opens any station, remembering it for this factory", async () => {
+    const stations = await board();
+    // Empty stations and resting places start folded; the rest open.
+    expect(
+      within(stations).getByRole("button", {
+        name: "Contract: no items. Expand",
+      }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      within(stations).getByRole("button", { name: "Done: 3 items. Expand" }),
+    ).toBeInTheDocument();
+    expect(
+      within(stations).queryByRole("link", { name: "Price list import" }),
+    ).toBeNull();
+
+    fireEvent.click(
+      within(stations).getByRole("button", { name: "Collapse Queued" }),
+    );
+    fireEvent.click(
+      within(stations).getByRole("button", { name: "Done: 3 items. Expand" }),
+    );
+    fireEvent.click(
+      within(stations).getByRole("button", {
+        name: "Contract: no items. Expand",
+      }),
+    );
+    expect(
+      within(stations).getByRole("button", {
+        name: "Queued: 3 items. Expand",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(stations).getByRole("link", { name: "Price list import" }),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        within(stations).getByRole("region", { name: "Contract" }),
+      ).getByText("Nothing here"),
+    ).toBeInTheDocument();
+    expect(readFolds("fac")).toEqual({
+      queued: true,
+      done: false,
+      contract: false,
+    });
+
+    cleanup();
+    const again = await board();
+    expect(
+      within(again).getByRole("button", { name: "Collapse Done" }),
+    ).toBeInTheDocument();
+    expect(
+      within(again).getByRole("button", { name: "Queued: 3 items. Expand" }),
+    ).toBeInTheDocument();
+  });
+
+  it("folds the list's stations with the same choices", async () => {
+    render(<Floor factory="fac" />);
+    const done = await screen.findByRole("region", { name: "Done" });
+    expect(within(done).queryByRole("link")).toBeNull();
+    fireEvent.click(within(done).getByRole("button", { name: /^Done/ }));
+    expect(
+      within(done).getByRole("link", { name: "Price list import" }),
+    ).toBeInTheDocument();
+    expect(readFolds("fac")).toEqual({ done: false });
+  });
+
+  it("marks a card that waits for the owner, with what it waits for", async () => {
+    const stations = await board();
+    expect(
+      within(stations).getByRole("link", {
+        name: /Waiting for you\s*Watch the walkthrough/,
+      }),
+    ).toHaveAttribute("href", "/f/fac/gates/f112-walkthrough-1");
+    expect(
+      within(stations).getByRole("link", {
+        name: /Waiting for you\s*Stuck after 3 bounces at verify/,
+      }),
+    ).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+    // A card nobody waits on says nothing of the kind.
+    const card = within(stations)
+      .getByRole("link", { name: "Trades product: menu and words" })
+      .closest("article")!;
+    expect(card).not.toHaveTextContent("Waiting for you");
+    // The page's heading counts them.
+    expect(screen.getByText("3 waiting for you")).toBeInTheDocument();
+  });
+
+  it("shows a card's time and tokens on one line, and neither when null", async () => {
+    const state = structuredClone(EXAMPLE);
+    const item = state.items.find((known) => known.id === "F-113")!;
+    item.startedAt = "2026-12-03T00:00:00Z";
+    item.finishedAt = "2026-12-03T03:10:00Z";
+    item.tokens = 850_000;
+    const bare = state.items.find((known) => known.id === "F-117")!;
+    bare.startedAt = bare.finishedAt = bare.tokens = null;
+    view = example({ state });
+    const stations = await board();
+    const card = (name: string) =>
+      within(stations).getByRole("link", { name }).closest("article")!;
+    expect(card("Trades product: menu and words")).toHaveTextContent(
+      "3h 10m · 850k tokens",
+    );
+    expect(card("Invoice from a finished job")).not.toHaveTextContent("tokens");
+
+    cleanup();
+    render(<Item factory="fac" item="F-113" />);
+    const summary = await screen.findByRole("region", { name: "Summary" });
+    expect(summary).toHaveTextContent("Time taken3h 10m");
+    expect(summary).toHaveTextContent("Tokens850k");
+  });
+});
+
+describe("a gate's summary", () => {
+  it("is drawn as Markdown: a lead, then its list", async () => {
+    const state = structuredClone(EXAMPLE);
+    state.gates.find((gate) => gate.id === "f112-walkthrough-1")!.summary =
+      "Acted out at both widths.\n\n- **Add a template** at 1280 and 390px: checks pass\n- **Edit a line** at 1280px: checks pass";
+    view = example({ state });
+    render(<Gate factory="fac" gate="f112-walkthrough-1" />);
+    expect(
+      await screen.findByText("Acted out at both widths."),
+    ).toBeInTheDocument();
+    const items = screen
+      .getAllByRole("listitem")
+      .filter((item) => item.closest(".gate-summary"));
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Add a template at 1280 and 390px: checks pass",
+      "Edit a line at 1280px: checks pass",
+    ]);
+    expect(within(items[0]!).getByText("Add a template").tagName).toBe(
+      "STRONG",
+    );
+    expect(screen.queryByText(/\*\*/)).toBeNull();
   });
 });

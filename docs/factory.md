@@ -27,6 +27,12 @@ Agreed mockups: home, floor-b (list, the default), floor-a (board), stage-order,
 | `/f/<factory>/gates/<gate>`  | **Gate**: the walkthrough (video), the mockup rounds, or a decision's question, context and options                                           | `state.gates[g]`, `owner.comments`, `owner.decisions`            |
 | `/f/<factory>/sessions/<id>` | **Session**: an agent session's transcript (the snapshot, then live lines while it is open), its approval card and, once stopped, a reply box | `sessions[i]`, the snapshot, `/ws/factories/<id>/sessions/<sid>` |
 
+The floor fills the window (no centred card). On it:
+
+- **An item opens in a sheet** (`ItemSheet.tsx`: at the side, from the bottom on a phone) that shows the item's page (`ItemView` from `Item.tsx`). The address says which (`/f/<factory>?item=<item>`), so Back closes it, as do Escape and a click outside; "Full page" in the sheet, and the arrows on each card and row, open `/f/<factory>/items/<item>`.
+- **Every station folds**, on the board (to a rail) and in the list (to its heading). With no choice stored, a station with nothing in it and a resting place (done, dropped) start folded and the rest open; the owner's choices are kept per factory in `localStorage` (`kim:factory:folds:<factory>`), and a choice that matches the default again is forgotten.
+- **A card that waits for the owner** (an item in `waiting`: at an open gate, blocked with a reason, or with a session asking approval) has a yellow edge and a "Waiting for you" band saying what for; the heading counts them.
+
 The Worker serves the app (`index.html`) for every `/f/…` path, and `src/web/main.tsx` hands those to `src/web/factory/FactoryApp.tsx`. The screens are in `src/web/factory/`: `Floor.tsx`, `StageOrder.tsx`, `Item.tsx`, `Gate.tsx` (`VideoGate.tsx`, `MockupGate.tsx`, `DecisionGate.tsx`), `Session.tsx`, the `useFactory(id)` hook, their shared parts (`parts.tsx`), what they work out from a view (`logic.ts`, tested in `tests/factory-ui.test.tsx`) and their styles (`factory.css`); the Factories list is `HomeFactories.tsx`, on `src/web/Home.tsx`. Push notifications (`src/web/public/sw.js`) open the URLs above; on a phone a walkthrough opens at its phone-width recording.
 
 To look at the screens with the example, run a local Worker and put the example on it (it needs `ffmpeg`, for the recordings):
@@ -103,6 +109,7 @@ An item that waits at a gate the owner has decided (in the current round) is no 
 - `measures`: `{ window (text, "last 30 days"), list[]: { id, label, value, detail } }` (all text but `id`): the four tiles.
 - `items[]`:
   - `id` ("F-112"), `title`, `kind` (text: feature, bug, change, factory…), `station`, `activity` (the line under the title: "Walkthrough recorded in 3 parts"), `updatedAt`.
+  - `startedAt`, `finishedAt` (set when it reaches done or dropped) and `tokens` (the total its agent sessions used), each optional and null when the engine doesn't send it. A card and the item's summary show how long it has run (`finishedAt`, or now, minus `startedAt`: "3h 10m") and its tokens ("850k tokens"), and neither when it is null.
   - `waiting: { reason (text), since, gate (id|null) } | null`.
   - `source` (text: "Stage 91, step 5"), `stage` (a stage id or null).
   - `pr: { number, url (text), state: open|merged|closed|null } | null`.
