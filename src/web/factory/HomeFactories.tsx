@@ -2,7 +2,11 @@ import type { FactorySummary } from "../../shared/factory.js";
 import { relativeTime } from "../overview.js";
 import { factoryUrl, lineView } from "./logic.js";
 
-const WAITS_AT = { video: "Walkthrough", mockup: "Mockup" } as const;
+const WAITS_AT = {
+  video: "Walkthrough",
+  mockup: "Mockup",
+  decision: "Decision",
+} as const;
 
 /** The home page's factories: each one's line, stage and what waits. */
 export function FactoryRows({ factories }: { factories: FactorySummary[] }) {

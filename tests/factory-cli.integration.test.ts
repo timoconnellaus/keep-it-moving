@@ -114,7 +114,7 @@ describe("kim factory", () => {
       "--file",
       stateWithFiles(),
     );
-    expect(pushed).toMatchObject({ ok: true, waiting: 2 });
+    expect(pushed).toMatchObject({ ok: true, waiting: 3 });
     expect(harness.blobs.size).toBe(16);
     // Pushing again uploads nothing new.
     await kim(null, "factory", "push", id, "--file", stateWithFiles());

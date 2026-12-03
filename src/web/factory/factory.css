@@ -1688,6 +1688,118 @@ a.session:hover {
 .answer .pbtn:disabled {
   opacity: 0.45;
 }
+
+/* ---------------------------------------------------------- decision gate */
+.decision-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+  align-items: start;
+  gap: 20px;
+  margin-bottom: 16px;
+}
+.decision-grid.single {
+  grid-template-columns: minmax(0, 640px);
+}
+.decision-main {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.decision-question {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.decision-context {
+  padding: 16px 18px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.decision-context code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--panel);
+  font: 500 0.88em var(--mono);
+}
+.decision-context pre {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+}
+.decision-context pre code {
+  padding: 0;
+}
+.decision-side {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.decision-grid.single .decision-side {
+  grid-row: 2;
+}
+.decision-options {
+  display: grid;
+  gap: 8px;
+}
+.choice-card.decision-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.decision-options.past .decision-option {
+  cursor: default;
+}
+.decision-options.past .decision-option:not(.selected) {
+  border-color: var(--line);
+  opacity: 0.6;
+}
+.decision-option input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--blue);
+}
+.decision-option-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.decision-option-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.decision-option-top .default-mark {
+  margin-left: 0;
+  padding: 1px 7px;
+  font-size: 10.5px;
+}
+.decision-option-detail {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.decision-option-needs {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+.answer.decision-answer {
+  grid-template-columns: minmax(0, 1fr);
+}
+.decision-answer .answer-actions .big {
+  width: 100%;
+}
 .mockup-dialog {
   width: min(1320px, calc(100vw - 24px));
   max-width: none;
@@ -2096,7 +2208,8 @@ a.session-link:hover {
 }
 @media (max-width: 960px) {
   .gate-grid,
-  .item-grid {
+  .item-grid,
+  .decision-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .comments {

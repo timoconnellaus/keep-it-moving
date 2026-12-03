@@ -660,6 +660,15 @@ export class FactoryStore {
         throw new Error("A walkthrough is approved, or changes are asked for");
       if (decision === "changes" && !comments.length && !comment)
         throw new Error("Asking for changes needs a comment saying what");
+    } else if (gate.type === "decision") {
+      if (decision !== "choose")
+        throw new Error("A decision ends with one of its options chosen");
+      const chosen = gate.decision!.options.find((item) => item.id === option);
+      if (!chosen) throw new Error("Choose one of this decision's options");
+      if (chosen.needsComment && !comment)
+        throw new Error(
+          "This option needs a comment saying why, for the factory",
+        );
     } else {
       const mockup = gate.mockup!;
       const round = mockup.rounds.find((item) => item.round === gate.round)!;
@@ -680,7 +689,7 @@ export class FactoryStore {
     }
     const at = now();
     const undoUntil = new Date(Date.parse(at) + UNDO_MS).toISOString();
-    const chosen = decision === "pick" ? option : null;
+    const chosen = decision === "pick" || decision === "choose" ? option : null;
     const eventId = this.queue(
       id,
       "gate.decided",
@@ -806,11 +815,14 @@ export class FactoryStore {
           since: item.waiting.since,
           gate: gate?.id ?? null,
           gateType: gate?.type ?? null,
-          options: round ? round.options.length : null,
+          options: round
+            ? round.options.length
+            : (gate?.decision?.options.length ?? null),
           pick: round?.pick
             ? (round.options.find((option) => option.id === round.pick)
                 ?.label ?? null)
             : null,
+          question: gate?.decision?.question ?? null,
         },
       ];
     });

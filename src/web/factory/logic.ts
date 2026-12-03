@@ -6,6 +6,7 @@ import type {
   FactoryStage,
   FactorySummary,
   FactoryView,
+  FactoryWaiting,
 } from "../../shared/factory.js";
 
 /** What the factory's pages decide from a view, kept apart from the screens. */
@@ -296,10 +297,63 @@ export function decisionWord(
   if (decision.decision === "approve") return "Approved";
   if (decision.decision === "changes") return "Asked changes";
   if (decision.decision === "another-round") return "Asked another round";
+  if (decision.decision === "choose") {
+    const chosen = gate?.decision?.options.find(
+      (option) => option.id === decision.option,
+    )?.label;
+    return chosen ?? "Decided";
+  }
   const label = gate?.mockup?.rounds
     .find((round) => round.round === decision.round)
     ?.options.find((option) => option.id === decision.option)?.label;
   return `Chose ${label ?? decision.option ?? "an option"}`;
+}
+
+/** What each kind of gate is called: a gate row, a heading's eyebrow. */
+export const GATE_NAMES: Record<FactoryGate["type"], string> = {
+  video: "Walkthrough",
+  mockup: "Mockup",
+  decision: "Decision",
+};
+
+/** The button that opens a gate an item waits at: "Decide" for a decision. */
+export const gateAction = (
+  thing: Pick<FactoryWaiting, "gateType" | "reason">,
+): string => (thing.gateType === "decision" ? "Decide" : thing.reason);
+
+/**
+ * Why an item waits, when its row should say so: it is blocked, or it
+ * waits at a decision (whose button only says "Decide"). A walkthrough's
+ * or mockup's button says it already.
+ */
+export const waitingNote = (
+  thing: Pick<FactoryWaiting, "gate" | "gateType" | "reason">,
+): string | undefined =>
+  !thing.gate || thing.gateType === "decision" ? thing.reason : undefined;
+
+type Choice = NonNullable<FactoryGate["decision"]>["options"][number];
+
+/**
+ * The option chosen on a decision gate's page, if any. Nothing is chosen
+ * for the owner: the engine's primary option is only marked as suggested.
+ */
+export const chosenOption = (
+  options: Choice[],
+  picked: string | null,
+): Choice | null => options.find((option) => option.id === picked) ?? null;
+
+/** Whether a decision can be sent, and if not, what is missing. */
+export function choiceReady(
+  option: Choice | null,
+  comment: string,
+): { ready: boolean; missing: string | null } {
+  if (!option) return { ready: false, missing: "Choose one of the options." };
+  if (option.needsComment && !comment.trim())
+    return {
+      ready: false,
+      missing: `"${option.label}" needs a comment saying why.`,
+    };
+  return { ready: true, missing: null };
 }
 
 /** 95 → "1:35". */

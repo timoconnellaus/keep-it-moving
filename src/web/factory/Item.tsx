@@ -6,6 +6,7 @@ import {
   decisionFor,
   decisionWord,
   eventKind,
+  GATE_NAMES,
   gateUrl,
   historyMatches,
   itemBadge,
@@ -117,7 +118,7 @@ function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
           </span>
           {waiting.gate && (
             <a className="submit" href={gateUrl(view.id, waiting.gate)}>
-              Open the gate
+              {waiting.gateType === "decision" ? "Decide" : "Open the gate"}
             </a>
           )}
         </div>
@@ -225,7 +226,7 @@ function ItemPage({ view, item }: { view: FactoryView; item: FactoryItem }) {
                     href={gateUrl(view.id, gate.id)}
                   >
                     <span>
-                      {gate.type === "video" ? "Walkthrough" : "Mockup"}
+                      {GATE_NAMES[gate.type]}
                       {gate.round > 1 || gate.type === "mockup"
                         ? `, round ${gate.round}`
                         : ""}

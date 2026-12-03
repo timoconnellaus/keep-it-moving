@@ -223,7 +223,11 @@
       "kind": "feature",
       "station": "verify",
       "updatedAt": "2026-12-03T03:28:00Z",
-      "waiting": null,
+      "waiting": {
+        "reason": "Stuck after 3 bounces at verify",
+        "since": "2026-12-03T03:28:00Z",
+        "gate": "f114-decision"
+      },
       "source": "Stage 91, step 4",
       "stage": "91",
       "pr": {
@@ -232,15 +236,72 @@
         "state": "open"
       },
       "counts": {
-        "bounces": 2,
+        "bounces": 3,
         "ciFixes": 0,
         "changesAsked": 0
       },
       "tags": [],
-      "history": [],
+      "history": [
+        {
+          "at": "2026-12-03T01:40:00Z",
+          "type": "verify-fail",
+          "title": "Verify failed",
+          "station": "verify",
+          "detail": "Acceptance criterion 4: a line's discount is applied after tax; the spec says before.",
+          "actor": "agent",
+          "outcome": "fail",
+          "tag": "Bounce 1",
+          "sessions": [
+            {
+              "title": "verify-f114-1",
+              "agent": "Claude Code",
+              "duration": "9 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-12-03T02:35:00Z",
+          "type": "verify-fail",
+          "title": "Verify failed",
+          "station": "verify",
+          "detail": "Acceptance criterion 4 again: the build moved the discount before tax, and the quote total no longer matches the price list import's.",
+          "actor": "agent",
+          "outcome": "fail",
+          "tag": "Bounce 2",
+          "sessions": [
+            {
+              "title": "verify-f114-2",
+              "agent": "Claude Code",
+              "duration": "11 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-12-03T03:28:00Z",
+          "type": "stuck",
+          "title": "Stuck: needs your decision",
+          "station": "verify",
+          "detail": "Verify failed a third time on criterion 4. The factory stops an item after 3 bounces.",
+          "actor": "engine",
+          "outcome": "fail",
+          "tag": "Bounce 3",
+          "sessions": [],
+          "links": [
+            {
+              "label": "See the options",
+              "url": null,
+              "gate": "f114-decision"
+            }
+          ]
+        }
+      ],
       "links": [],
       "summary": [],
-      "activity": "Checking acceptance criterion 4 of 9"
+      "activity": "Stopped after 3 bounces: the build and the verifier disagree on criterion 4"
     },
     {
       "id": "F-113",
@@ -1329,6 +1390,47 @@
                 "weakest": "Not a record page as the standard defines it: no fixed summary."
               }
             ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "f114-decision",
+      "item": "F-114",
+      "type": "decision",
+      "title": "Quote line items editor",
+      "status": "open",
+      "openedAt": "2026-12-03T03:28:00Z",
+      "closedAt": null,
+      "round": 1,
+      "summary": null,
+      "by": null,
+      "video": null,
+      "mockup": null,
+      "decision": {
+        "question": "Verify failed 3 times on the same criterion. What should the factory do?",
+        "context": "**Acceptance criterion 4**: *a line's discount is applied before tax.*\n\nThe build and the verifier disagree:\n\n- Bounce 1: the discount was applied after tax.\n- Bounce 2: the build moved it before tax, and the quote's total no longer matched the price list import, which applies it after.\n- Bounce 3: the build restored the import's rule to keep its totals, and criterion 4 failed again.\n\nThe spec and the price list import can't both hold. The builder thinks the spec is right and the import should change in a step of its own.",
+        "options": [
+          {
+            "id": "send-back",
+            "label": "Send back to build",
+            "detail": "Build it as the spec says, discount before tax, and leave the import as it is for now.",
+            "primary": true,
+            "needsComment": false
+          },
+          {
+            "id": "carry-on",
+            "label": "Carry on anyway",
+            "detail": "Pass verify with criterion 4 failing; the PR says why.",
+            "primary": false,
+            "needsComment": true
+          },
+          {
+            "id": "drop",
+            "label": "Drop it",
+            "detail": "Close the PR and move the item to Dropped.",
+            "primary": false,
+            "needsComment": true
           }
         ]
       }
