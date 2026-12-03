@@ -11,7 +11,7 @@ import {
   historyMatches,
   itemBadge,
   safeHref,
-  splitDetail,
+  foldDetail,
   type HistoryEvent,
   type HistoryFilter,
 } from "./logic.js";
@@ -289,7 +289,7 @@ function Event({
   station: string | undefined;
 }) {
   const kind = eventKind(event);
-  const { lead, rest } = splitDetail(event.detail);
+  const { lead, more } = foldDetail(event.summary, event.detail);
   return (
     <>
       {day && <li className="day">{day}</li>}
@@ -308,10 +308,15 @@ function Event({
               <Markdown remarkPlugins={[remarkGfm]}>{lead}</Markdown>
             </div>
           )}
-          {rest && (
-            <div className="event-detail md">
-              <Markdown remarkPlugins={[remarkGfm]}>{rest}</Markdown>
-            </div>
+          {more && (
+            <details className="event-more">
+              <summary>
+                {event.outcome === "fail" ? "Full finding" : "More"}
+              </summary>
+              <div className="event-detail md">
+                <Markdown remarkPlugins={[remarkGfm]}>{more}</Markdown>
+              </div>
+            </details>
           )}
           {(event.sessions.length > 0 || event.links.length > 0) && (
             <div className="event-links">

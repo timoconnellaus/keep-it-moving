@@ -45,6 +45,7 @@ import {
   safeHref,
   sceneAt,
   shownFloorView,
+  foldDetail,
   splitDetail,
   stageLists,
   undoLeft,
@@ -347,6 +348,31 @@ describe("small things the pages read", () => {
     });
     expect(splitDetail("One.")).toEqual({ lead: "One.", rest: "" });
     expect(splitDetail(null)).toEqual({ lead: "", rest: "" });
+  });
+
+  it("leads an event with its summary, folding the whole detail under it", () => {
+    expect(
+      foldDetail("The card shows a raw date.", "## Findings\n\n1. x"),
+    ).toEqual({
+      lead: "The card shows a raw date.",
+      more: "## Findings\n\n1. x",
+    });
+    // No summary: the first paragraph, the rest folded.
+    expect(foldDetail(null, "One.\n\nTwo.")).toEqual({
+      lead: "One.",
+      more: "Two.",
+    });
+    // A wall of text: whole sentences up to the limit lead, all of it folds.
+    const wall = `Design check at e3b5418d6. ${"The walkthrough stopped. ".repeat(20)}`;
+    const { lead, more } = foldDetail(null, wall);
+    expect(lead.startsWith("Design check at e3b5418d6. The walkthrough")).toBe(
+      true,
+    );
+    expect(lead.length).toBeLessThanOrEqual(280);
+    expect(lead.endsWith(".")).toBe(true);
+    expect(more).toBe(wall.trim());
+    // One sentence longer than the limit is cut.
+    expect(foldDetail(null, "x".repeat(400)).lead).toMatch(/…$/);
   });
 
   it("reads a factory page's address", () => {
