@@ -56,6 +56,7 @@ export const PLAIN_KEYS = new Set([
   "at",
   "since",
   "updatedAt",
+  "startedAt",
   "openedAt",
   "closedAt",
   "finishedAt",
@@ -118,6 +119,12 @@ function schemas(text: Text) {
     /** What is happening to it now, e.g. "Walkthrough recorded in 3 parts". */
     activity: text(500).nullable().default(null),
     updatedAt: IsoSchema,
+    /** When work on it started; null when the engine doesn't say. */
+    startedAt: IsoSchema.nullable().default(null),
+    /** When it reached done or dropped; null while it is on the line. */
+    finishedAt: IsoSchema.nullable().default(null),
+    /** The tokens its agent sessions have used, in all. */
+    tokens: z.number().int().min(0).nullable().default(null),
     waiting: z
       .object({
         reason: text(1_000),

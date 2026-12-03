@@ -8,7 +8,13 @@ import type {
 } from "../../shared/factory.js";
 import { AlsoWaiting, GateHeading } from "./Gate.js";
 import { clock, commentOrder, decisionFor, sceneAt } from "./logic.js";
-import { Decided, noteDecided, PauseIcon, PlayIcon } from "./parts.js";
+import {
+  Decided,
+  GateSummary,
+  noteDecided,
+  PauseIcon,
+  PlayIcon,
+} from "./parts.js";
 import { send, sealText, useBlob, usePhone } from "./useFactory.js";
 
 type Width = "desktop" | "phone";
@@ -165,7 +171,7 @@ export function VideoGate({
   return (
     <>
       <GateHeading view={view} gate={gate} item={item} made="Recorded" />
-      {gate.summary && <p className="lead">{gate.summary}</p>}
+      <GateSummary text={gate.summary} />
       <div className="gate-grid">
         <section className="card player" aria-label="Walkthrough recording">
           <div className="player-bar">

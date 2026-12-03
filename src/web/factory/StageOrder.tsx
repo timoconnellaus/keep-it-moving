@@ -23,6 +23,8 @@ import { send, useFactory } from "./useFactory.js";
 
 /** The gap between rows (`.stage-list`), which a dragged row's place includes. */
 const GAP = 8;
+/** How long a moved stage takes to slide to its new place. */
+const SLIDE_MS = 200;
 
 export function StageOrder({ factory }: { factory: string }) {
   const page = useFactory(factory);
@@ -105,8 +107,46 @@ function Stages({ view }: { view: FactoryView }) {
     )?.focus();
   });
 
+  // Where each row was when the owner moved one: from there each slides to
+  // its new place (first, last, invert, play).
+  const from = useRef<Map<string, number> | null>(null);
+  const sliding = useRef(new Map<Element, Animation>());
+  useLayoutEffect(() => {
+    const before = from.current;
+    if (!before) return;
+    from.current = null;
+    for (const row of list.current?.children ?? []) {
+      // Where it lies now, without a slide that was still playing.
+      sliding.current.get(row)?.cancel();
+      sliding.current.delete(row);
+      const was = before.get((row as HTMLElement).dataset.stage ?? "");
+      const dy = was === undefined ? 0 : was - row.getBoundingClientRect().top;
+      if (!dy || typeof row.animate !== "function") continue;
+      const slide = row.animate(
+        [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+        { duration: SLIDE_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+      );
+      sliding.current.set(row, slide);
+      slide.onfinish = () => sliding.current.delete(row);
+    }
+  });
+
   const save = async (next: string[], moved: FactoryStage) => {
     if (sameOrder(next, order)) return;
+    // Measured before the order changes; not at all for reduced motion.
+    from.current =
+      list.current &&
+      !(
+        typeof matchMedia === "function" &&
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        ? new Map(
+            [...list.current.children].map((row) => [
+              (row as HTMLElement).dataset.stage ?? "",
+              row.getBoundingClientRect().top,
+            ]),
+          )
+        : null;
     setMine(next);
     setSaid(
       `${moved.title} is now ${next.indexOf(moved.id) + 1} of ${next.length}.`,
