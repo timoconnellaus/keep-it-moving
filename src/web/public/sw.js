@@ -2,6 +2,8 @@
  * Shows a notification when the Worker pushes. Pushes carry no data, so
  * this asks the server which interview is waiting; with the sign-in
  * expired that request fails and a plain "needs you" opens the home page.
+ * A push can come from an account linked to the signed-in one; the
+ * overview carries those accounts' interviews and factories too.
  */
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) =>
@@ -91,7 +93,11 @@ async function waitingNotification() {
     });
     if (response.ok) {
       const overview = await response.json();
-      sessions = overview.sessions;
+      // A linked account's interviews are this person's too: they count
+      // with the rest, and their pages open from this account.
+      sessions = overview.sessions
+        ? [...overview.sessions, ...(overview.linkedSessions ?? [])]
+        : null;
       factories = overview.factories ?? [];
     }
   } catch {

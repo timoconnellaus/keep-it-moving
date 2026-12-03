@@ -129,6 +129,12 @@ export interface HubOptions {
   agentSockets?: AgentSockets | undefined;
   /** Web Push to the user's devices; absent when no VAPID key is configured. */
   push?: { publicKey: string; send: PushSender } | undefined;
+  /**
+   * Pushes the devices of the accounts linked to this one, past those in
+   * `skip` (this hub's own): one person's phone hears about their linked
+   * accounts' interviews and factories too. Links are read at send time.
+   */
+  pushLinked?: ((skip: string[]) => Promise<void>) | undefined;
   /** This user's agents waiting in `kim inbox wait`, on interviews sent to them. */
   inboxSockets?: InboxSockets | undefined;
   /**
@@ -405,9 +411,12 @@ export function createHub(options: HubOptions) {
   // An interview that had nothing open and gains questions now waits on the
   // user: notify their devices once per burst of added questions.
   const added = new Map<string, number>();
-  const notify = async () => {
-    if (!options.push) return;
-    const endpoints = store.pushSubscriptions();
+  /** Pushes this workspace's devices but those in `skip`; returns those pushed. */
+  const pushOwn = async (skip: ReadonlySet<string> = new Set()) => {
+    if (!options.push) return [];
+    const endpoints = store
+      .pushSubscriptions()
+      .filter((endpoint) => !skip.has(endpoint));
     await Promise.all(
       endpoints.map(async (endpoint) => {
         const status = await options.push!.send(endpoint).catch(() => 0);
@@ -416,6 +425,13 @@ export function createHub(options: HubOptions) {
           store.removePushSubscription(endpoint);
       }),
     );
+    return endpoints;
+  };
+  // This workspace's devices, then its linked accounts' (each device once).
+  const notify = async () => {
+    if (!options.push) return;
+    const pushed = await pushOwn();
+    await options.pushLinked?.(pushed).catch(() => undefined);
   };
   // The agent's chat replies notify too, once per burst.
   const replied = new Set<string>();
@@ -1014,9 +1030,10 @@ export function createHub(options: HubOptions) {
     store.removePushSubscription(String((await body(c)).endpoint ?? ""));
     return c.json({ ok: true });
   });
+  // A test reaches only this workspace's devices.
   app.post("/api/browser/push/test", async (c) => {
     if (!options.push) return c.json({ error: "Push is not configured" }, 503);
-    await notify();
+    await pushOwn();
     return c.json({ ok: true, devices: store.pushSubscriptions().length });
   });
   // Encryption in the browser: setting up, the ways to unlock, grants.
@@ -1342,6 +1359,15 @@ export function createHub(options: HubOptions) {
     if (c.req.header("upgrade")?.toLowerCase() !== "websocket")
       return c.json({ error: "Expected a WebSocket" }, 426);
     return options.inboxSockets.accept();
+  });
+  // A linked account's hub pushing: this workspace's devices it hasn't
+  // reached yet. Never passed on, so links can't make it loop.
+  app.post("/internal/push", async (c) => {
+    const { skip } = await body(c);
+    const pushed = await pushOwn(
+      new Set(Array.isArray(skip) ? skip.map(String) : []),
+    );
+    return c.json({ pushed });
   });
   app.post("/internal/inbox/ping", async (c) => {
     const { token } = await body(c);

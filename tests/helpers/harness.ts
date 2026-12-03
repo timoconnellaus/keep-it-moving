@@ -21,6 +21,7 @@ export function hubHarness(
     path?: string;
     sockets?: BrowserSockets;
     push?: { publicKey: string; send: PushSender };
+    pushLinked?: (skip: string[]) => Promise<void>;
   } = {},
 ) {
   /** Factories' files, as the R2 bucket would hold them. */
@@ -36,6 +37,7 @@ export function hubHarness(
     sql,
     baseUrl: "https://interviewer.test",
     push: options.push,
+    pushLinked: options.pushLinked,
     blobs: {
       put: async (key, bytes, contentType) =>
         void blobs.set(key, { bytes, contentType }),

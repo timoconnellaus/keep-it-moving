@@ -425,7 +425,7 @@ const site: ExportedHandler<Env> = {
         request.method === "GET" &&
         response.ok
       )
-        return withLinkedFactories(request, env, user.email, response);
+        return withLinked(request, env, user.email, response);
       return response;
     }
     // The interview list, each interview and each factory are the same app.
@@ -615,9 +615,12 @@ async function factoryNotHere(
 /**
  * The home page's overview, with the factories in the workspaces of the
  * accounts linked to this one: one person's factories, wherever the engine
- * made them. Each names the account it is in.
+ * made them. Each names the account it is in. Their active interviews come
+ * as `linkedSessions`, which the home page leaves alone: the service worker
+ * reads them, so a push from a linked account says what waits there and
+ * counts it with the rest.
  */
-async function withLinkedFactories(
+async function withLinked(
   request: Request,
   env: Env,
   email: string,
@@ -629,18 +632,28 @@ async function withLinkedFactories(
   const theirs = await Promise.all(
     linked.map(async (account) => {
       const listed = await hubFor(env, account)
-        .fetch(new Request(new URL("/api/browser/factories", request.url)))
+        .fetch(new Request(new URL("/api/browser/overview", request.url)))
         .catch(() => null);
-      if (!listed?.ok) return [];
-      const { factories = [] } = (await listed.json()) as {
+      if (!listed?.ok) return { factories: [], sessions: [] };
+      const { factories = [], sessions = [] } = (await listed.json()) as {
         factories?: Array<Record<string, unknown>>;
+        sessions?: Array<Record<string, unknown>>;
       };
-      return factories.map((factory) => ({ ...factory, account }));
+      return {
+        factories: factories.map((factory) => ({ ...factory, account })),
+        sessions: sessions
+          .filter((session) => session.status === "active")
+          .map((session) => ({ ...session, account })),
+      };
     }),
   );
   return Response.json({
     ...overview,
-    factories: [...(overview.factories ?? []), ...theirs.flat()],
+    factories: [
+      ...(overview.factories ?? []),
+      ...theirs.flatMap((one) => one.factories),
+    ],
+    linkedSessions: theirs.flatMap((one) => one.sessions),
   });
 }
 
