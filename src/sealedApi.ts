@@ -1,5 +1,6 @@
 import { composeParts, type AnswerParts } from "./shared/answers.js";
 import { artifactValues } from "./shared/bindings.js";
+import { mapText } from "./shared/factory.js";
 import {
   fromBase64Url,
   grantFor,
@@ -56,6 +57,9 @@ const NEEDS_KEY =
 type Json = Record<string, unknown>;
 
 const SESSION = /^\/api\/sessions\/([^/?]+)/;
+const FACTORY = /^\/api\/sessions\/factories(?:\/([^/?]+))?/;
+/** A factory's routes whose bodies carry text to seal. */
+const FACTORY_TEXT = /^(PUT \/state|PUT \/gates\/[^/]+|POST \/line)$/;
 const INBOX = /^\/api\/sessions\/inbox\/([A-Za-z0-9_-]{32})/;
 
 export class Encryption {
@@ -143,6 +147,19 @@ export class Encryption {
     return key;
   }
 
+  /** A factory's key, or null when it isn't encrypted. */
+  factoryKey(id: string): Promise<InterviewKey | null> {
+    const cacheId = `factory:${id}`;
+    const cached = this.keys.get(cacheId);
+    if (cached) return cached;
+    const key = this.grantKey(
+      `/api/sessions/factories/${encodeURIComponent(id)}/grant`,
+    );
+    this.keys.set(cacheId, key);
+    key.catch(() => this.keys.delete(cacheId));
+    return key;
+  }
+
   /** The key of an interview sent to this user, or null when it isn't encrypted. */
   inboxKey(token: string): Promise<InterviewKey | null> {
     const id = `inbox:${token}`;
@@ -197,13 +214,30 @@ export class Encryption {
     let after: ((response: unknown) => Promise<unknown>) | undefined;
     let sealed: unknown = body;
     try {
+      const factory = FACTORY.exec(path);
       if (route === "POST /api/sessions")
         sealed = await this.createSession(body);
-      else if (inbox) sealed = await this.inboxRequest(route, inbox, body);
+      else if (route === "POST /api/sessions/factories")
+        sealed = await this.createFactory(body);
+      else if (factory) {
+        const id = factory[1] ? decodeURIComponent(factory[1]) : null;
+        const tail = route.replace(
+          /^(\w+) \/api\/sessions\/factories\/[^/]+/,
+          "$1 ",
+        );
+        if (id && body !== undefined && FACTORY_TEXT.test(tail)) {
+          const key = await this.factoryKey(id);
+          if (key) sealed = await mapText(body, (text) => seal(key, text));
+        }
+      } else if (inbox) sealed = await this.inboxRequest(route, inbox, body);
       else if (body !== undefined || /\/artifacts\/[^/]+\/page$/.test(path)) {
         const id = SESSION.exec(path)?.[1];
         const key =
-          id && id !== "kim" && id !== "inbox" && id !== "projects"
+          id &&
+          id !== "kim" &&
+          id !== "inbox" &&
+          id !== "projects" &&
+          id !== "factories"
             ? await this.sessionKey(decodeURIComponent(id))
             : null;
         if (key) {
@@ -287,6 +321,56 @@ export class Encryption {
         ),
       },
     };
+  }
+
+  /**
+   * A new factory is encrypted when the account is: under a new key of its
+   * own, granted to the account's keys (and its linked accounts').
+   */
+  private async createFactory(body: unknown): Promise<unknown> {
+    const recipients = await this.recipients();
+    if (!recipients) return body;
+    const input = (body ?? {}) as Json;
+    const key = await newInterviewKey();
+    this.keyring.add(key);
+    return {
+      ...input,
+      title: await seal(key, String(input.title ?? "Factory")),
+      encryption: {
+        kid: key.kid,
+        grants: await Promise.all(
+          recipients.map(async (listed) => ({
+            fp: listed.fp,
+            role: "owner",
+            wrapped: await grantFor(listed.publicKey, key),
+          })),
+        ),
+      },
+    };
+  }
+
+  /**
+   * The account's public keys, and its linked accounts', when it encrypts;
+   * null when it doesn't. Refuses when this CLI can't seal for it.
+   */
+  private async recipients(): Promise<Array<{
+    fp: string;
+    publicKey: PublicKey;
+  }> | null> {
+    const { publicKey: accountPublic } = (await this.raw(
+      "/api/sessions/kim/account",
+    )) as { publicKey: PublicKey | null };
+    if (!accountPublic) return null;
+    const account = await this.accountKey();
+    if (!account) throw new Error(NEEDS_KEY);
+    const { keys } = (await this.raw("/api/sessions/kim/pubkeys")) as {
+      keys: Array<{ fp: string; publicKey: PublicKey }>;
+    };
+    if (!keys.some((listed) => listed.fp === account.fingerprint))
+      throw new Error(
+        "This CLI's key is from before your account's encryption was reset. Run `kim login` to get the new one",
+      );
+    return keys;
   }
 
   private async sessionRequest(

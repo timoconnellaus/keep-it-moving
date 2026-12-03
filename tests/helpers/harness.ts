@@ -23,6 +23,8 @@ export function hubHarness(
     push?: { publicKey: string; send: PushSender };
   } = {},
 ) {
+  /** Factories' files, as the R2 bucket would hold them. */
+  const blobs = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const sql = nodeSql(options.path);
   const store = new InterviewStore(sql);
   const agents = fakeAgentSockets(() => hub);
@@ -34,6 +36,12 @@ export function hubHarness(
     sql,
     baseUrl: "https://interviewer.test",
     push: options.push,
+    blobs: {
+      put: async (key, bytes, contentType) =>
+        void blobs.set(key, { bytes, contentType }),
+      get: async (key) => blobs.get(key)?.bytes ?? null,
+      delete: async (keys) => keys.forEach((key) => blobs.delete(key)),
+    },
     agentSockets: agents,
     inboxSockets: inbox,
     // One hub stands in for the assignee's too: the ping reaches its own sockets.
@@ -80,6 +88,7 @@ export function hubHarness(
     agents,
     inbox,
     pings,
+    blobs,
   };
 }
 

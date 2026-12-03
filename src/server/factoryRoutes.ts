@@ -1,0 +1,409 @@
+import type { Context, Hono } from "hono";
+import { sealedBlobKid } from "../shared/crypto.js";
+import { BlobIdSchema, BlobTypeSchema } from "../shared/factory.js";
+import { blobKey, type FactoryStore } from "./factories.js";
+import { githubEvent, GITHUB_EVENTS, verifySignature } from "./github.js";
+import type { AgentSocket, AgentSockets, BrowserSockets } from "./hub.js";
+
+/** Where a factory's files are kept: an R2 bucket in production. */
+export interface BlobStore {
+  put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  get(key: string): Promise<ReadableStream | Uint8Array | null>;
+  delete(keys: string[]): Promise<void>;
+}
+
+/** An engine's `kim factory wait` socket is an agent socket on this id. */
+export const FACTORY_WATCH = "factory:";
+/** The tag of a factory page's browser socket. */
+export const factoryPageTag = (id: string) => `factory-page:${id}`;
+
+/** How long `kim factory wait` waits by default, and at most (sockets hibernate). */
+const WAIT_DEFAULT_MS = 600_000;
+const WAIT_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+/** A webhook delivery bigger than this is refused (GitHub's own cap is 25 MB). */
+export const HOOK_MAX_BYTES = 10 * 1024 * 1024;
+
+interface Deps {
+  app: Hono;
+  factories: FactoryStore;
+  baseUrl: string;
+  sockets: BrowserSockets;
+  agentSockets: AgentSockets | undefined;
+  blobs: BlobStore | undefined;
+  /** Pushes to the owner's devices. */
+  notify: () => Promise<void>;
+  /** Tells open pages the home list changed. */
+  pingOverview: () => void;
+  endSocket: (socket: AgentSocket, last: unknown, code?: number) => void;
+  wake: () => void;
+}
+
+/**
+ * A workspace's factories over HTTP: the engine's routes under
+ * /api/sessions/factories, the owner's pages' under /api/browser/factories,
+ * and GitHub's deliveries, which the Worker hands to /internal. Registered
+ * before the interview routes, whose `:id` would take these paths.
+ */
+export function factoryRoutes(deps: Deps) {
+  const { app, factories, baseUrl, sockets, agentSockets, blobs } = deps;
+  const watchTag = (id: string) => `${FACTORY_WATCH}${id}`;
+  const watching = (id: string) =>
+    Boolean(agentSockets?.list(watchTag(id)).length);
+  const view = (id: string) =>
+    factories.view(id, baseUrl, { watching: watching(id) });
+  const message = (id: string) =>
+    JSON.stringify({ type: "factory", factory: view(id) });
+  /** Something changed: its pages redraw, and the home list refetches. */
+  const changed = (id: string) => {
+    setTimeout(() => {
+      try {
+        sockets.send(factoryPageTag(id), message(id));
+      } catch {
+        /* deleted meanwhile */
+      }
+      deps.pingOverview();
+    }, 0);
+  };
+  /** An event was queued: a waiting engine may have it now, or soon. */
+  const queued = (id: string) => {
+    deps.wake();
+    changed(id);
+  };
+  const body = async (c: Context): Promise<Record<string, unknown>> =>
+    ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  const factory = (c: Context) => {
+    const id = c.req.param("id")!;
+    factories.kidOf(id);
+    return id;
+  };
+  const grantOf = (c: Context, id: string) => {
+    const kid = factories.kidOf(id);
+    if (!kid) return { kid: null };
+    const grants = factories.grants(id);
+    const fp = c.req.query("fp");
+    return {
+      kid,
+      wrapped: grants.find((grant) => grant.fp === fp)?.wrapped ?? null,
+      grants: grants.map(({ fp: key, role }) => ({ fp: key, role })),
+    };
+  };
+  const deleteBlobs = (keys: string[]) =>
+    keys.length && blobs ? blobs.delete(keys).catch(() => undefined) : null;
+
+  /** The engine's batch: events it hasn't acknowledged, and its cursor. */
+  const batch = (id: string, at = Date.now()) => {
+    const events = factories.pending(id, new Date(at).toISOString());
+    return {
+      type: "events",
+      cursor: events.at(-1)?.id ?? factories.cursor(id),
+      events,
+    };
+  };
+  /** Settles a waiting engine's socket; returns when it next needs a look. */
+  const review = (socket: AgentSocket, now: number): number | null => {
+    const id = socket.watch.sessionId.slice(FACTORY_WATCH.length);
+    if (!factories.has(id)) {
+      deps.endSocket(
+        socket,
+        { type: "deleted", message: "Factory not found" },
+        4404,
+      );
+      return null;
+    }
+    const ready = batch(id, now);
+    if (ready.events.length || socket.watch.deadline <= now) {
+      deps.endSocket(socket, ready);
+      return null;
+    }
+    const next = factories.nextAvailable(id, new Date(now).toISOString());
+    return next === null
+      ? socket.watch.deadline
+      : Math.min(next, socket.watch.deadline);
+  };
+  const ackFrom = (id: string, raw: string | undefined) => {
+    if (raw === undefined || raw === "") return;
+    factories.ack(id, Number(raw));
+  };
+
+  // ------------------------------------------------------------ the engine
+
+  app.get("/api/sessions/factories", (c) =>
+    c.json({ factories: factories.summaries(baseUrl) }),
+  );
+  app.post("/api/sessions/factories", async (c) => {
+    const { id, created } = factories.create(await body(c));
+    if (created) changed(id);
+    return c.json({ ...view(id), created });
+  });
+  app.get("/api/sessions/factories/:id", (c) => c.json(view(factory(c))));
+  app.delete("/api/sessions/factories/:id", async (c) => {
+    const id = factory(c);
+    const { hookId, blobs: keys } = factories.delete(id);
+    await deleteBlobs(keys);
+    for (const socket of agentSockets?.list(watchTag(id)) ?? [])
+      deps.endSocket(
+        socket,
+        { type: "deleted", message: "Factory not found" },
+        4404,
+      );
+    sockets.closeSession?.(factoryPageTag(id));
+    deps.pingOverview();
+    // The Worker forgets the webhook's address.
+    return c.json({ ok: true, id, hookId });
+  });
+  app.get("/api/sessions/factories/:id/grant", (c) =>
+    c.json(grantOf(c, factory(c))),
+  );
+  app.put("/api/sessions/factories/:id/state", async (c) => {
+    const id = factory(c);
+    const { pushedAt, notify } = factories.push(id, await c.req.json());
+    if (notify) void deps.notify();
+    void deleteBlobs(factories.unusedBlobs(id));
+    changed(id);
+    const summary = view(id);
+    return c.json({
+      ok: true,
+      pushedAt,
+      waiting: summary.waiting.length,
+      notified: notify,
+    });
+  });
+  app.put("/api/sessions/factories/:id/gates/:gate", async (c) => {
+    const id = factory(c);
+    const input = await body(c);
+    if (input.id !== undefined && input.id !== c.req.param("gate"))
+      throw new Error("The gate's id doesn't match its URL");
+    const { notify } = factories.upsertGate(id, {
+      ...input,
+      id: c.req.param("gate"),
+    });
+    if (notify) void deps.notify();
+    changed(id);
+    return c.json({ ok: true, notified: notify });
+  });
+  app.post("/api/sessions/factories/:id/blobs/missing", async (c) => {
+    const id = factory(c);
+    const input = await body(c);
+    const ids = Array.isArray(input.ids) ? input.ids.map(String) : [];
+    return c.json({ missing: factories.missingBlobs(id, ids.slice(0, 1_000)) });
+  });
+  app.put("/api/sessions/factories/:id/blobs/:blob", async (c) => {
+    const id = factory(c);
+    if (!blobs)
+      return c.json(
+        { error: "This deployment has no file storage (the BLOBS bucket)" },
+        501,
+      );
+    const blobId = BlobIdSchema.parse(c.req.param("blob"));
+    const contentType = BlobTypeSchema.parse(
+      (c.req.header("content-type") ?? "").split(";")[0]!.trim(),
+    );
+    const declared = Number(c.req.header("content-length") ?? NaN);
+    if (Number.isFinite(declared)) factories.checkBlob(id, declared);
+    if (factories.blob(id, blobId)) return c.json({ ok: true, id: blobId });
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    factories.checkBlob(id, bytes.length);
+    const kid = factories.kidOf(id);
+    const sealedWith = sealedBlobKid(bytes);
+    if (kid && sealedWith !== kid)
+      throw new Error(
+        "This factory is encrypted: a file must be sealed with its key",
+      );
+    if (!kid && sealedWith)
+      throw new Error("This factory isn't encrypted; send the file as it is");
+    await blobs.put(blobKey(id, blobId), bytes, contentType);
+    factories.addBlob(id, blobId, contentType, bytes.length);
+    return c.json({ ok: true, id: blobId, size: bytes.length });
+  });
+  app.get("/api/sessions/factories/:id/ranking", (c) => {
+    const id = factory(c);
+    const v = view(id);
+    return c.json({ stages: v.order, owner: v.owner.ranking });
+  });
+  app.post("/api/sessions/factories/:id/line", async (c) => {
+    const id = factory(c);
+    const line = factories.setLine(id, await body(c));
+    queued(id);
+    return c.json(line);
+  });
+  app.get("/api/sessions/factories/:id/events", (c) => {
+    const id = factory(c);
+    ackFrom(id, c.req.query("ack"));
+    factories.seen(id);
+    return c.json(batch(id));
+  });
+  app.post("/api/sessions/factories/:id/ack", async (c) => {
+    const id = factory(c);
+    factories.ack(id, Number((await body(c)).cursor));
+    return c.json({ ok: true, cursor: factories.cursor(id) });
+  });
+  // `kim factory wait`: a socket the Durable Object hibernates until an
+  // event comes or the wait times out; the newest engine's wait wins.
+  app.get("/api/sessions/factories/:id/socket", (c) => {
+    if (!agentSockets)
+      return c.json({ error: "Sockets are not available here" }, 501);
+    const id = factory(c);
+    if (c.req.header("upgrade")?.toLowerCase() !== "websocket")
+      return c.json({ error: "Expected a WebSocket" }, 426);
+    ackFrom(id, c.req.query("ack"));
+    factories.seen(id);
+    for (const socket of agentSockets.list(watchTag(id)))
+      deps.endSocket(
+        socket,
+        {
+          type: "replaced",
+          message: "Replaced by a newer wait on this factory",
+        },
+        4409,
+      );
+    const raw = Number(c.req.query("timeout") ?? WAIT_DEFAULT_MS);
+    const timeout = Number.isFinite(raw)
+      ? Math.min(Math.max(raw, 0), WAIT_MAX_MS)
+      : WAIT_DEFAULT_MS;
+    const { response } = agentSockets.accept({
+      sessionId: watchTag(id),
+      mode: "factory",
+      idle: 0,
+      deadline: Date.now() + timeout,
+    });
+    deps.wake();
+    return response;
+  });
+  app.post("/api/sessions/factories/:id/webhook", (c) => {
+    const id = factory(c);
+    const { hookId, secret, previous } = factories.setHook(id);
+    changed(id);
+    return c.json({
+      hookId,
+      previous,
+      url: `${baseUrl}/hooks/github/${hookId}`,
+      secret,
+      contentType: "json",
+      events: GITHUB_EVENTS,
+    });
+  });
+  app.delete("/api/sessions/factories/:id/webhook", (c) => {
+    const id = factory(c);
+    const hookId = factories.clearHook(id);
+    changed(id);
+    return c.json({ ok: true, hookId });
+  });
+
+  // ------------------------------------------------------------ the owner
+
+  app.get("/api/browser/factories", (c) =>
+    c.json({ factories: factories.summaries(baseUrl) }),
+  );
+  app.get("/api/browser/factories/:id", (c) => c.json(view(factory(c))));
+  app.get("/api/browser/factories/:id/grant", (c) =>
+    c.json(grantOf(c, factory(c))),
+  );
+  app.post("/api/browser/factories/:id/ranking", async (c) => {
+    const id = factory(c);
+    const ranking = factories.setRanking(id, await body(c));
+    queued(id);
+    return c.json(ranking);
+  });
+  app.post("/api/browser/factories/:id/line", async (c) => {
+    const id = factory(c);
+    const line = factories.setLine(id, await body(c));
+    queued(id);
+    return c.json(line);
+  });
+  app.post("/api/browser/factories/:id/gates/:gate/comments", async (c) => {
+    const id = factory(c);
+    const comment = factories.addComment(
+      id,
+      c.req.param("gate"),
+      await body(c),
+    );
+    changed(id);
+    return c.json(comment);
+  });
+  app.delete(
+    "/api/browser/factories/:id/gates/:gate/comments/:comment",
+    (c) => {
+      const id = factory(c);
+      factories.deleteComment(id, c.req.param("gate"), c.req.param("comment"));
+      changed(id);
+      return c.json({ ok: true });
+    },
+  );
+  app.post("/api/browser/factories/:id/gates/:gate/decision", async (c) => {
+    const id = factory(c);
+    const decision = factories.decide(id, c.req.param("gate"), await body(c));
+    queued(id);
+    return c.json(decision);
+  });
+  app.delete("/api/browser/factories/:id/gates/:gate/decision", (c) => {
+    const id = factory(c);
+    factories.undo(id, c.req.param("gate"));
+    queued(id);
+    return c.json({ ok: true });
+  });
+  // A file as stored: sealed bytes the page opens, never a page on this site.
+  app.get("/api/browser/factories/:id/blobs/:blob", async (c) => {
+    const id = factory(c);
+    const blobId = c.req.param("blob");
+    const known = factories.blob(id, blobId);
+    const stored = known && blobs ? await blobs.get(blobKey(id, blobId)) : null;
+    if (!known || !stored) throw new Error("File not found");
+    return new Response(stored, {
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-disposition": "attachment",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "sandbox",
+        "x-kim-content-type": known.contentType,
+        "x-kim-sealed": factories.kidOf(id) ? "1" : "0",
+        // Ids are hashes of the files: one never changes.
+        "cache-control": "private, max-age=31536000, immutable",
+      },
+    });
+  });
+
+  // ---------------------------------------------------------------- GitHub
+
+  // A delivery, handed over by the Worker as GitHub sent it.
+  app.post("/internal/factories/hooks/:hook", async (c) => {
+    const found = factories.byHook(c.req.param("hook"));
+    if (!found) return c.json({ error: "Not found" }, 404);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.length > HOOK_MAX_BYTES)
+      return c.json({ error: "Too large" }, 413);
+    if (
+      !(await verifySignature(
+        found.secret,
+        bytes,
+        c.req.header("x-hub-signature-256"),
+      ))
+    )
+      return c.json({ error: "Bad signature" }, 401);
+    const name = c.req.header("x-github-event") ?? "";
+    const delivery = c.req.header("x-github-delivery") ?? null;
+    if (!factories.delivered(found.id, name, delivery))
+      return c.json({ ok: true, duplicate: true });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      return c.json(
+        { error: "Expected JSON (content type application/json)" },
+        400,
+      );
+    }
+    const event = githubEvent(name, parsed);
+    if (!event) return c.json({ ok: true, ignored: name });
+    factories.queue(found.id, event.type, event.payload, { delivery });
+    // CI sends bursts: the engine hears each, the pages its next push.
+    deps.wake();
+    return c.json({ ok: true, queued: event.type });
+  });
+
+  return {
+    review,
+    message,
+    has: (id: string) => factories.has(id),
+    isFactoryWatch: (sessionId: string) => sessionId.startsWith(FACTORY_WATCH),
+  };
+}

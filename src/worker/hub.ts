@@ -6,6 +6,7 @@ import {
   type AgentSocket,
   type AgentWatch,
 } from "../server/hub.js";
+import { factoryPageTag, type BlobStore } from "../server/factoryRoutes.js";
 import { durableObjectSql } from "../server/sql.js";
 import { InterviewStore } from "../server/store.js";
 import type { Env } from "./env.js";
@@ -37,6 +38,7 @@ export class InterviewHub extends DurableObject<Env> {
       sql,
       baseUrl: env.PUBLIC_URL,
       push: webPush(env),
+      blobs: env.BLOBS ? r2Blobs(env.BLOBS, ctx.id.toString()) : undefined,
       inboxSockets: {
         accept: () => {
           const [client, server] = Object.values(new WebSocketPair()) as [
@@ -158,6 +160,10 @@ export class InterviewHub extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
+    const factory = new URL(request.url).pathname.match(
+      /^\/ws\/factories\/([^/]+)$/,
+    );
+    if (factory) return this.factorySocket(request, factory[1]!);
     const socket = new URL(request.url).pathname.match(/^\/ws\/([^/]+)$/);
     if (!socket) return this.hub.app.fetch(request);
     // WebSockets skip CORS, so check the page opening one is our own.
@@ -197,6 +203,31 @@ export class InterviewHub extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  /** A factory's page listens for its state; only the owner's pages. */
+  private factorySocket(request: Request, id: string): Response {
+    if (!sameSite(request))
+      return new Response("Cross-site socket refused", { status: 403 });
+    if (request.headers.get("upgrade") !== "websocket")
+      return new Response("Expected a WebSocket", { status: 426 });
+    if (request.headers.get(RESPONDENT_HEADER) !== null)
+      return new Response("Not shared with you", { status: 403 });
+    if (!this.hub.hasFactory(id))
+      return new Response("Factory not found", { status: 404 });
+    const tag = factoryPageTag(id);
+    if (
+      this.ctx.getWebSockets(tag).length >= SOCKETS_PER_PAGE ||
+      this.ctx.getWebSockets().length >= SOCKETS_PER_HUB
+    )
+      return new Response("Too many open pages", { status: 429 });
+    const [client, server] = Object.values(new WebSocketPair()) as [
+      WebSocket,
+      WebSocket,
+    ];
+    this.ctx.acceptWebSocket(server, [tag]);
+    server.send(this.hub.factoryMessage(id));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
   /** A waiting agent's batch or timeout is due. */
   override async alarm(): Promise<void> {
     this.hub.wake();
@@ -232,6 +263,27 @@ const respondentTag = (sessionId: string) => `respondent:${sessionId}`;
 const INBOX = "inbox";
 const AGENT = "agent:";
 const agentTag = (sessionId: string) => `${AGENT}${sessionId}`;
+
+/**
+ * Factories' files in R2, under this workspace's Durable Object id, so no
+ * two workspaces' keys meet.
+ */
+function r2Blobs(bucket: R2Bucket, workspace: string): BlobStore {
+  const key = (name: string) => `${workspace}/${name}`;
+  return {
+    async put(name, bytes, contentType) {
+      await bucket.put(key(name), bytes, { httpMetadata: { contentType } });
+    },
+    async get(name) {
+      const found = await bucket.get(key(name));
+      return found ? found.body : null;
+    },
+    async delete(names) {
+      for (let start = 0; start < names.length; start += 1_000)
+        await bucket.delete(names.slice(start, start + 1_000).map(key));
+    },
+  };
+}
 
 const agentSocket = (socket: WebSocket): AgentSocket => ({
   watch: socket.deserializeAttachment() as AgentWatch,

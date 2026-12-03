@@ -40,6 +40,7 @@ import {
   setComp,
 } from "./plans.js";
 import { checkout, portal, stripeWebhook } from "./stripe.js";
+import { HOOK_MAX_BYTES } from "../server/factoryRoutes.js";
 import { DESIGN_VIEWER_PATH } from "../server/designPage.js";
 import {
   linkedEmails,
@@ -77,6 +78,13 @@ const keyOwner = (hash: string) => `agent-key:${hash}`;
  * verdict, asked on every request, decides whether it still works.
  */
 const keyOwners = ttlCache<string | null>(5 * 60_000);
+
+/** Which user a factory's GitHub webhook address belongs to. */
+const hookOwner = (hookId: string) => `factory-hook:${hookId}`;
+const hookOwners = ttlCache<string | null>(5 * 60_000);
+const FACTORY_WEBHOOK = /^\/api\/sessions\/factories\/[^/]+\/webhook$/;
+const FACTORY = /^\/api\/sessions\/factories\/[^/]+$/;
+const HOOK_PATH = /^\/hooks\/github\/([A-Za-z0-9_-]{24})$/;
 
 const AGENT_ASSIGN = /^\/api\/sessions\/[^/]+\/assign$/;
 const AGENT_DELETE = /^\/api\/sessions\/(?!kim(?:\/|$))[^/]+$/;
@@ -172,6 +180,12 @@ const agentApi: ExportedHandler<Env> = {
         forwarded,
       );
     const response = await toHub(env, email, forwarded);
+    if (
+      response.ok &&
+      request.method !== "GET" &&
+      (FACTORY_WEBHOOK.test(path) || FACTORY.test(path))
+    )
+      await trackHook(env, email, request.method, response);
     if (request.method === "DELETE" && AGENT_DELETE.test(path) && response.ok) {
       const { token, assignee } = (await response.clone().json()) as {
         token?: string;
@@ -200,6 +214,67 @@ const agentApi: ExportedHandler<Env> = {
     return response;
   },
 };
+
+/**
+ * Keeps the webhook directory in step with a factory's hub: a new address
+ * is its owner's, and a replaced, removed or deleted one is no one's.
+ */
+async function trackHook(
+  env: Env,
+  email: string,
+  method: string,
+  response: Response,
+) {
+  const { hookId, previous } = (await response.clone().json()) as {
+    hookId?: string | null;
+    previous?: string | null;
+  };
+  if (method === "POST" && hookId) {
+    hookOwners.set(hookId, email);
+    await env.OAUTH_KV.put(hookOwner(hookId), email);
+  }
+  const gone = method === "DELETE" ? hookId : previous;
+  if (gone) {
+    hookOwners.set(gone, null);
+    await env.OAUTH_KV.delete(hookOwner(gone));
+  }
+}
+
+/**
+ * A GitHub delivery for a factory: public, since only GitHub holds the
+ * webhook's secret; the owner's hub checks the signature.
+ */
+async function githubHook(request: Request, env: Env, hookId: string) {
+  if (env.API_LIMITER) {
+    const { success } = await env.API_LIMITER.limit({ key: `hook:${hookId}` });
+    if (!success)
+      return Response.json({ error: "Too many deliveries" }, { status: 429 });
+  }
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > HOOK_MAX_BYTES)
+    return Response.json({ error: "Too large" }, { status: 413 });
+  const owner = await hookOwners.get(hookId, () =>
+    env.OAUTH_KV.get(hookOwner(hookId)),
+  );
+  if (!owner) return Response.json({ error: "Not found" }, { status: 404 });
+  const headers = new Headers();
+  for (const name of [
+    "content-type",
+    "x-github-event",
+    "x-github-delivery",
+    "x-hub-signature-256",
+  ]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return hubFor(env, owner).fetch(
+    new Request(`https://hub/internal/factories/hooks/${hookId}`, {
+      method: "POST",
+      headers,
+      body: await request.arrayBuffer(),
+    }),
+  );
+}
 
 /** A design viewer file, open to sandboxed frames. */
 async function designViewerFile(request: Request, env: Env): Promise<Response> {
@@ -231,6 +306,10 @@ const site: ExportedHandler<Env> = {
     // Only Stripe can sign it, so it needs no sign-in.
     if (url.pathname === "/stripe/webhook" && request.method === "POST")
       return stripeWebhook(request, env);
+    // A factory's GitHub webhook: only GitHub holds its secret.
+    const hook = HOOK_PATH.exec(url.pathname);
+    if (hook && request.method === "POST")
+      return githubHook(request, env, hook[1]!);
     const user = await currentUser(request, env);
     // Public, and says what to do next to whoever is signed in.
     if (url.pathname === "/pricing")
@@ -319,11 +398,12 @@ const site: ExportedHandler<Env> = {
       await trackAccountKey(request, env, user.email, response);
       return response;
     }
-    // The interview list and each interview are the same app.
+    // The interview list, each interview and each factory are the same app.
     if (
       url.pathname === "/" ||
       url.pathname === "/cli-key" ||
-      url.pathname.startsWith("/s/")
+      url.pathname.startsWith("/s/") ||
+      url.pathname.startsWith("/f/")
     )
       return env.ASSETS.fetch(new Request(new URL("/index.html", url)));
     return env.ASSETS.fetch(request);

@@ -347,7 +347,7 @@ export class InterviewStore {
    * existing project; otherwise the detected key finds or creates one, so
    * every worktree and cloud session of a repo shares it.
    */
-  private resolveProject(origin: {
+  resolveProject(origin: {
     project?: string | undefined;
     projectKey?: string | undefined;
     projectName?: string | undefined;
@@ -846,7 +846,7 @@ export class InterviewStore {
     return this.chat(sessionId).find((message) => message.id === id)!;
   }
 
-  private projectFor(projectId: unknown): ProjectView | null {
+  projectFor(projectId: unknown): ProjectView | null {
     if (!projectId) return null;
     const row = first(
       this.sql,

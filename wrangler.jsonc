@@ -26,6 +26,10 @@
     // the ledger of Cloudflare browser time they used to keep goes with them.
     { "tag": "v3", "deleted_classes": ["ScreenshotBudget"] },
   ],
+  // Factories' files (walkthrough videos, mockups), encrypted on the
+  // owner's machine when their account is. Create it once with
+  // `npx wrangler r2 bucket create keep-it-moving-blobs`.
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "keep-it-moving-blobs" }],
   "kv_namespaces": [
     { "binding": "OAUTH_KV", "id": "362d9bb9c4cb4509a8d8d3a540dad73c" },
   ],

@@ -2172,3 +2172,80 @@ describe("comping a plan on /admin", () => {
     expect(s.kv.data.has("plan:ann@example.com")).toBe(false);
   });
 });
+
+describe("factories through the Worker", () => {
+  it("routes a factory's GitHub webhook to its owner's hub, signed", async () => {
+    const s = setup();
+    const cookie = await s.signIn("ann@example.com");
+    const token = await s.cliToken(cookie);
+    const json = (body: unknown) => ({
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    const factory = (await (
+      await s.call("/api/sessions/factories", json({ title: "App" }))
+    ).json()) as { id: string; url: string };
+    expect(new URL(factory.url).pathname).toBe(`/f/${factory.id}`);
+    const hook = (await (
+      await s.call(`/api/sessions/factories/${factory.id}/webhook`, json({}))
+    ).json()) as { hookId: string; secret: string; url: string };
+    expect(new URL(hook.url).pathname).toBe(`/hooks/github/${hook.hookId}`);
+    expect(s.kv.data.get(`factory-hook:${hook.hookId}`)).toBe(
+      "ann@example.com",
+    );
+    const deliver = (path: string, secret: string) => {
+      const body = JSON.stringify({
+        action: "completed",
+        check_suite: {
+          head_sha: "abc1234",
+          head_branch: "main",
+          conclusion: "success",
+          pull_requests: [],
+          app: { slug: "github-actions" },
+        },
+      });
+      return s.call(path, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "check_suite",
+          "x-github-delivery": crypto.randomUUID(),
+          "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+        },
+        body,
+      });
+    };
+    const path = new URL(hook.url).pathname;
+    expect((await deliver(path, "not the secret")).status).toBe(401);
+    const delivered = await deliver(path, hook.secret);
+    expect(await delivered.json()).toMatchObject({
+      queued: "github.check_suite",
+    });
+    expect(
+      (await deliver("/hooks/github/AAAAAAAAAAAAAAAAAAAAAAAA", hook.secret))
+        .status,
+    ).toBe(404);
+    // A new address retires the old one.
+    const next = (await (
+      await s.call(`/api/sessions/factories/${factory.id}/webhook`, json({}))
+    ).json()) as { hookId: string };
+    expect(s.kv.data.has(`factory-hook:${hook.hookId}`)).toBe(false);
+    expect(s.kv.data.get(`factory-hook:${next.hookId}`)).toBe(
+      "ann@example.com",
+    );
+    // Deleting the factory forgets its address.
+    await s.call(`/api/sessions/factories/${factory.id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(s.kv.data.has(`factory-hook:${next.hookId}`)).toBe(false);
+    // Its page is the app, signed in.
+    expect(await (await s.call(`/f/${factory.id}`, { cookie })).text()).toBe(
+      "asset /index.html",
+    );
+  });
+});

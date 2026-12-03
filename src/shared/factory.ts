@@ -1,0 +1,474 @@
+import { z } from "zod";
+import { sealedText } from "./schema.js";
+
+/**
+ * A software factory's shape, shared by the service, the CLI and the web
+ * app (docs/factory.md). An engine on the owner's machine moves work items
+ * through stations and pushes its whole state here as one snapshot; the
+ * owner sees it and answers gates; their inputs go back to the engine as
+ * events.
+ *
+ * In an encrypted account every text field is sealed under the factory's
+ * own key, as an interview's are. What stays plain is structure: ids,
+ * states, kinds of gate, counts, times, sizes and blob ids.
+ */
+
+/** An id the engine chooses: an item, station, stage, step, gate or part. */
+export const FactoryIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/,
+    "An id is 1 to 64 letters, digits and . _ : -, starting with a letter or digit",
+  );
+
+/** A blob's id: a hash of its file (see crypto.ts `blobId`). */
+export const BlobIdSchema = z.string().regex(/^[A-Za-z0-9_-]{32}$/);
+
+const IsoSchema = z.iso.datetime({ offset: true });
+
+/** What a blob may hold, as plain metadata the browser renders it by. */
+export const BLOB_TYPES = [
+  "video/mp4",
+  "video/webm",
+  "text/html",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/svg+xml",
+] as const;
+export const BlobTypeSchema = z.enum(BLOB_TYPES);
+
+/** The widths a walkthrough is recorded at. */
+export const VideoWidthSchema = z.enum(["desktop", "phone"]);
+
+/**
+ * Keys whose string values stay plain in a sealed snapshot or input;
+ * every other string is text, and sealed. The schemas below agree.
+ */
+export const PLAIN_KEYS = new Set([
+  "id",
+  "station",
+  "state",
+  "status",
+  "type",
+  "at",
+  "since",
+  "updatedAt",
+  "openedAt",
+  "closedAt",
+  "finishedAt",
+  "item",
+  "stage",
+  "gate",
+  "blob",
+  "contentType",
+  "width",
+  "part",
+  "pick",
+  "chosen",
+  "actor",
+  "outcome",
+  "decision",
+  "option",
+]);
+
+/** Text in a snapshot: plain, or sealed under the factory's key. */
+type Text = (max: number) => z.ZodType<string>;
+const plainText: Text = (max) => z.string().max(max);
+
+function schemas(text: Text) {
+  const session = z.object({
+    title: text(200),
+    agent: text(100).nullable().default(null),
+    duration: text(50).nullable().default(null),
+    url: text(2_000).nullable().default(null),
+  });
+  const fact = z.object({
+    label: text(100),
+    value: text(200),
+    detail: text(500).nullable().default(null),
+  });
+  const link = z.object({
+    label: text(100),
+    url: text(2_000).nullable().default(null),
+    gate: FactoryIdSchema.nullable().default(null),
+  });
+  const history = z.object({
+    at: IsoSchema,
+    /** The engine's event, e.g. verify-fail. */
+    type: FactoryIdSchema,
+    title: text(200),
+    station: FactoryIdSchema.nullable().default(null),
+    detail: text(10_000).nullable().default(null),
+    actor: z.enum(["owner", "agent", "engine", "github"]).default("engine"),
+    outcome: z.enum(["ok", "fail"]).nullable().default(null),
+    tag: text(100).nullable().default(null),
+    sessions: z.array(session).max(10).default([]),
+    links: z.array(link).max(10).default([]),
+  });
+  const item = z.object({
+    id: FactoryIdSchema,
+    title: text(300),
+    kind: text(50),
+    station: FactoryIdSchema,
+    /** What is happening to it now, e.g. "Walkthrough recorded in 3 parts". */
+    activity: text(500).nullable().default(null),
+    updatedAt: IsoSchema,
+    waiting: z
+      .object({
+        reason: text(1_000),
+        since: IsoSchema,
+        gate: FactoryIdSchema.nullable().default(null),
+      })
+      .nullable()
+      .default(null),
+    source: text(200).nullable().default(null),
+    stage: FactoryIdSchema.nullable().default(null),
+    pr: z
+      .object({
+        number: z.number().int().positive(),
+        url: text(500).nullable().default(null),
+        state: z.enum(["open", "merged", "closed"]).nullable().default(null),
+      })
+      .nullable()
+      .default(null),
+    counts: z
+      .object({
+        bounces: z.number().int().min(0).default(0),
+        ciFixes: z.number().int().min(0).default(0),
+        changesAsked: z.number().int().min(0).default(0),
+      })
+      .default({ bounces: 0, ciFixes: 0, changesAsked: 0 }),
+    tags: z.array(text(100)).max(10).default([]),
+    history: z.array(history).max(200).default([]),
+    links: z.array(link).max(20).default([]),
+    summary: z.array(fact).max(20).default([]),
+  });
+  const stage = z.object({
+    id: FactoryIdSchema,
+    title: text(200),
+    state: z.enum(["not-started", "in-progress", "finished"]),
+    finishedAt: IsoSchema.nullable().default(null),
+    steps: z
+      .array(
+        z.object({
+          id: FactoryIdSchema,
+          title: text(300),
+          state: z.enum(["built", "building", "pulled", "not-built"]),
+          note: text(300).nullable().default(null),
+        }),
+      )
+      .max(100)
+      .default([]),
+    notes: z
+      .array(
+        z.object({
+          label: text(100),
+          title: text(300).nullable().default(null),
+          detail: text(500).nullable().default(null),
+        }),
+      )
+      .max(20)
+      .default([]),
+  });
+  const video = z.object({
+    width: VideoWidthSchema,
+    /** The width it was recorded at, in CSS pixels. */
+    px: z.number().int().min(200).max(4_000),
+    blob: BlobIdSchema,
+    contentType: z.enum(["video/mp4", "video/webm"]).default("video/mp4"),
+    seconds: z.number().min(0).max(36_000).nullable().default(null),
+  });
+  const part = z.object({
+    id: FactoryIdSchema,
+    title: text(200),
+    seconds: z.number().min(0).max(36_000),
+    scenes: z
+      .array(z.object({ at: z.number().min(0).max(36_000), text: text(500) }))
+      .max(50)
+      .default([]),
+    videos: z.array(video).min(1).max(4),
+  });
+  const option = z.object({
+    id: FactoryIdSchema,
+    /** What the page calls it, e.g. A. */
+    label: text(10),
+    title: text(200),
+    blob: BlobIdSchema,
+    contentType: z.enum([
+      "text/html",
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "image/svg+xml",
+    ]),
+    overall: z.number().min(0).max(5).nullable().default(null),
+    scores: z
+      .array(
+        z.object({ criterion: text(100), score: z.number().min(0).max(5) }),
+      )
+      .max(20)
+      .default([]),
+    strongest: text(1_000).nullable().default(null),
+    weakest: text(1_000).nullable().default(null),
+  });
+  const round = z.object({
+    round: z.number().int().min(1).max(20),
+    /** What the owner asked for that started this round. */
+    request: text(2_000).nullable().default(null),
+    options: z.array(option).min(1).max(6),
+    /** The critic's pick. */
+    pick: FactoryIdSchema.nullable().default(null),
+  });
+  const gate = z
+    .object({
+      id: FactoryIdSchema,
+      item: FactoryIdSchema,
+      type: z.enum(["video", "mockup"]),
+      title: text(300),
+      status: z.enum(["open", "closed"]).default("open"),
+      openedAt: IsoSchema,
+      closedAt: IsoSchema.nullable().default(null),
+      /** Which round the owner decides now: a walkthrough's recording, a mockup's round. */
+      round: z.number().int().min(1).max(20).default(1),
+      summary: text(5_000).nullable().default(null),
+      by: session.nullable().default(null),
+      video: z
+        .object({ parts: z.array(part).min(1).max(20) })
+        .nullable()
+        .default(null),
+      mockup: z
+        .object({
+          maxRounds: z.number().int().min(1).max(20).default(3),
+          rounds: z.array(round).min(1).max(20),
+        })
+        .nullable()
+        .default(null),
+    })
+    .superRefine((value, context) => {
+      if (value.type === "video" && !value.video)
+        context.addIssue({
+          code: "custom",
+          message: "A video gate needs `video`",
+        });
+      if (value.type === "mockup" && !value.mockup)
+        context.addIssue({
+          code: "custom",
+          message: "A mockup gate needs `mockup`",
+        });
+    });
+  const snapshot = z.object({
+    stations: z
+      .array(
+        z.object({
+          id: FactoryIdSchema,
+          label: text(100),
+          /** Where finished items rest, such as done or dropped. */
+          terminal: z.boolean().default(false),
+        }),
+      )
+      .min(1)
+      .max(30),
+    line: z.object({
+      state: z.enum(["running", "stopped"]),
+      reason: text(2_000).nullable().default(null),
+      since: IsoSchema.nullable().default(null),
+      parallel: z.number().int().min(0).max(100).default(1),
+      /** Agent sessions working now. */
+      working: z.number().int().min(0).max(1_000).nullable().default(null),
+    }),
+    measures: z
+      .object({
+        window: text(100).nullable().default(null),
+        list: z
+          .array(
+            z.object({
+              id: FactoryIdSchema,
+              label: text(100),
+              value: text(100),
+              detail: text(500).nullable().default(null),
+            }),
+          )
+          .max(20)
+          .default([]),
+      })
+      .default({ window: null, list: [] }),
+    items: z.array(item).max(500).default([]),
+    stages: z.array(stage).max(200).default([]),
+    gates: z.array(gate).max(200).default([]),
+  });
+  return { snapshot, gate };
+}
+
+const plain = schemas(plainText);
+const sealed = schemas(sealedText);
+
+/** The engine's snapshot, as `kim factory push` reads it (plain). */
+export const FactorySnapshotSchema = plain.snapshot;
+export type FactorySnapshot = z.output<typeof FactorySnapshotSchema>;
+export type FactoryItem = FactorySnapshot["items"][number];
+export type FactoryStage = FactorySnapshot["stages"][number];
+export type FactoryGate = FactorySnapshot["gates"][number];
+export const FactoryGateSchema = plain.gate;
+
+/** The schemas the service checks a factory's writes with. */
+export const snapshotSchema = (encrypted: boolean) =>
+  encrypted ? sealed.snapshot : plain.snapshot;
+export const gateSchema = (encrypted: boolean) =>
+  encrypted ? sealed.gate : plain.gate;
+export const textSchema = (encrypted: boolean, max: number) =>
+  encrypted ? sealedText(max) : plainText(max);
+
+/**
+ * Every text string in a value, mapped by `fn` (to seal it), leaving the
+ * plain keys alone; arrays of strings (tags) are text too.
+ */
+export async function mapText<T>(
+  value: T,
+  fn: (text: string) => Promise<string>,
+  key?: string,
+): Promise<T> {
+  if (typeof value === "string")
+    return (key !== undefined && PLAIN_KEYS.has(key) ? value : fn(value)) as T;
+  if (Array.isArray(value))
+    return (await Promise.all(
+      value.map((item) => mapText(item, fn, key)),
+    )) as T;
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      await Promise.all(
+        Object.entries(value).map(async ([name, item]) => [
+          name,
+          await mapText(item, fn, name),
+        ]),
+      ),
+    ) as T;
+  return value;
+}
+
+// ------------------------------------------------------------ owner inputs
+
+/** The owner drags stages into order: their ids, first first. */
+export const RankingInputSchema = z.object({
+  stages: z.array(FactoryIdSchema).max(200),
+});
+
+export const lineInputSchema = (encrypted: boolean) =>
+  z.object({
+    state: z.enum(["running", "stopped"]),
+    reason: textSchema(encrypted, 2_000).nullable().default(null),
+  });
+
+/** A comment pinned to a moment of a walkthrough. */
+export const commentInputSchema = (encrypted: boolean) =>
+  z.object({
+    round: z.number().int().min(1).max(20).optional(),
+    part: FactoryIdSchema,
+    width: VideoWidthSchema,
+    seconds: z.number().min(0).max(36_000),
+    text: textSchema(encrypted, 5_000),
+  });
+
+/**
+ * The owner's decision on a gate: a walkthrough is approved or sent back
+ * with its comments; a mockup round ends with a pick or another round.
+ */
+export const decisionInputSchema = (encrypted: boolean) =>
+  z.object({
+    decision: z.enum(["approve", "changes", "pick", "another-round"]),
+    option: FactoryIdSchema.nullable().default(null),
+    comment: textSchema(encrypted, 5_000).nullable().default(null),
+  });
+
+// ------------------------------------------------------------------- views
+
+export interface FactoryComment {
+  id: string;
+  gate: string;
+  round: number;
+  part: string;
+  width: "desktop" | "phone";
+  seconds: number;
+  text: string;
+  at: string;
+}
+
+export interface FactoryDecision {
+  gate: string;
+  item: string;
+  round: number;
+  type: "video" | "mockup";
+  decision: "approve" | "changes" | "pick" | "another-round";
+  option: string | null;
+  comment: string | null;
+  comments: Array<Omit<FactoryComment, "id" | "gate" | "round" | "at">>;
+  at: string;
+  /** Until when the owner can take it back; null once the engine may have it. */
+  undoUntil: string | null;
+}
+
+/** Something on the line that waits for the owner. */
+export interface FactoryWaiting {
+  item: string;
+  /** The item's title (sealed in an encrypted factory). */
+  title: string;
+  reason: string;
+  since: string;
+  /** The gate it waits at, or null when it is blocked without one. */
+  gate: string | null;
+  gateType: "video" | "mockup" | null;
+  /** A mockup gate's options this round, and the critic's pick's label. */
+  options: number | null;
+  pick: string | null;
+}
+
+/** A factory as the home page and the service worker list it. */
+export interface FactorySummary {
+  id: string;
+  title: string;
+  kid: string | null;
+  url: string;
+  project: { id: string; key: string; name: string; color: string } | null;
+  line: FactorySnapshot["line"] | null;
+  /** The owner's last stop or run, which the engine may not have taken yet. */
+  ownerLine: {
+    state: "running" | "stopped";
+    reason: string | null;
+    at: string;
+  } | null;
+  /** The first stage in progress, in the owner's order. */
+  current: { id: string; title: string; built: number; total: number } | null;
+  counts: { items: number; byStation: Record<string, number> };
+  waiting: FactoryWaiting[];
+  pushedAt: string | null;
+  lastActivity: string;
+}
+
+/** A factory whole: what its pages show. */
+export interface FactoryView extends FactorySummary {
+  state: FactorySnapshot | null;
+  /** The stages' ids in the order the factory works them: the owner's first. */
+  order: string[];
+  owner: {
+    ranking: { stages: string[]; at: string } | null;
+    comments: FactoryComment[];
+    decisions: FactoryDecision[];
+  };
+  webhook: {
+    configured: boolean;
+    lastDelivery: string | null;
+    lastEvent: string | null;
+  };
+  engine: { watching: boolean; seenAt: string | null };
+  createdAt: string;
+}
+
+/** What `kim factory wait` hands the engine. */
+export interface FactoryEvent {
+  id: number;
+  type: string;
+  at: string;
+  payload: Record<string, unknown>;
+}

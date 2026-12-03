@@ -378,6 +378,7 @@ describe("the CLI package", () => {
       "package/dist/shared/bindings.js",
       "package/dist/shared/crypto.js",
       "package/dist/shared/designs.js",
+      "package/dist/shared/factory.js",
       "package/dist/shared/questions.js",
       "package/dist/shared/remote.js",
       "package/dist/shared/schema.js",
