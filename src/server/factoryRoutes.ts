@@ -1,9 +1,19 @@
 import type { Context, Hono } from "hono";
 import { sealedBlobKid } from "../shared/crypto.js";
 import { BlobIdSchema, BlobTypeSchema } from "../shared/factory.js";
+import {
+  SESSION_LIMITS,
+  SessionIdSchema,
+  type ToRelay,
+} from "../shared/factorySessions.js";
 import { blobKey, type FactoryStore } from "./factories.js";
 import { githubEvent, GITHUB_EVENTS, verifySignature } from "./github.js";
-import type { AgentSocket, AgentSockets, BrowserSockets } from "./hub.js";
+import type {
+  AgentSocket,
+  AgentSockets,
+  BrowserSockets,
+  SessionSockets,
+} from "./hub.js";
 
 /** Where a factory's files are kept: an R2 bucket in production. */
 export interface BlobStore {
@@ -30,6 +40,7 @@ interface Deps {
   sockets: BrowserSockets;
   agentSockets: AgentSockets | undefined;
   blobs: BlobStore | undefined;
+  sessionSockets: SessionSockets | undefined;
   /** Pushes to the owner's devices. */
   notify: () => Promise<void>;
   /** Tells open pages the home list changed. */
@@ -46,11 +57,20 @@ interface Deps {
  */
 export function factoryRoutes(deps: Deps) {
   const { app, factories, baseUrl, sockets, agentSockets, blobs } = deps;
+  const sessionSockets = deps.sessionSockets;
+  const sessions = factories.sessions;
   const watchTag = (id: string) => `${FACTORY_WATCH}${id}`;
   const watching = (id: string) =>
     Boolean(agentSockets?.list(watchTag(id)).length);
+  const relayOpen = (id: string) => (session: string) =>
+    Boolean(sessionSockets?.relayOpen(id, session));
   const view = (id: string) =>
-    factories.view(id, baseUrl, { watching: watching(id) });
+    factories.view(
+      id,
+      baseUrl,
+      { watching: watching(id) },
+      sessions.list(id, relayOpen(id)),
+    );
   const message = (id: string) =>
     JSON.stringify({ type: "factory", factory: view(id) });
   /** Something changed: its pages redraw, and the home list refetches. */
@@ -89,6 +109,76 @@ export function factoryRoutes(deps: Deps) {
   };
   const deleteBlobs = (keys: string[]) =>
     keys.length && blobs ? blobs.delete(keys).catch(() => undefined) : null;
+  const sessionOf = (c: Context) =>
+    SessionIdSchema.parse(c.req.param("session"));
+  const toRelay = (id: string, session: string, message: ToRelay) =>
+    Boolean(sessionSockets?.sendRelay(id, session, JSON.stringify(message)));
+  /** Turns a session's streaming on for its pages (again: a new page catches up too). */
+  const watchOn = (id: string, session: string) => {
+    if (!sessionSockets?.viewers(id, session)) return;
+    if (!sessions.hasContent(id, session)) return;
+    toRelay(id, session, {
+      type: "watch",
+      on: true,
+      from: sessions.snapshotLines(id, session),
+    });
+  };
+
+  /** What a session's relay said: a key event, or live lines for its pages. */
+  const relayMessage = (id: string, session: string, data: string) => {
+    let message: { type?: unknown; event?: unknown; from?: unknown };
+    try {
+      message = JSON.parse(data) as typeof message;
+    } catch {
+      return;
+    }
+    if (message.type === "lines") {
+      const { from, lines } = message as { from?: unknown; lines?: unknown };
+      if (
+        !Number.isInteger(from) ||
+        !Array.isArray(lines) ||
+        !lines.every((line) => typeof line === "string") ||
+        data.length > SESSION_LIMITS.relayMessage ||
+        !sessions.hasContent(id, session)
+      )
+        return;
+      sessionSockets?.sendViewers(
+        id,
+        session,
+        JSON.stringify({ type: "lines", from, lines }),
+      );
+      return;
+    }
+    if (message.type !== "event") return;
+    try {
+      const applied = sessions.event(id, session, message.event);
+      void deleteBlobs(applied.dropped);
+      const news = factories.news(id);
+      if (applied.notify && news) void deps.notify();
+      changed(id);
+    } catch (error) {
+      // The relay carries on regardless; it may log why.
+      sessionSockets?.sendRelay(
+        id,
+        session,
+        JSON.stringify({
+          type: "error",
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  };
+  const relayClosed = (id: string, session: string) => {
+    if (!factories.has(id) || sessionSockets?.relayOpen(id, session)) return;
+    sessions.disconnected(id, session);
+    factories.refresh(id);
+    changed(id);
+  };
+  const viewerOpened = (id: string, session: string) => watchOn(id, session);
+  const viewerClosed = (id: string, session: string) => {
+    if (sessionSockets?.viewers(id, session)) return;
+    toRelay(id, session, { type: "watch", on: false });
+  };
 
   /** The engine's batch: events it hasn't acknowledged, and its cursor. */
   const batch = (id: string, at = Date.now()) => {
@@ -147,6 +237,7 @@ export function factoryRoutes(deps: Deps) {
         4404,
       );
     sockets.closeSession?.(factoryPageTag(id));
+    sessionSockets?.closeFactory(id);
     deps.pingOverview();
     // The Worker forgets the webhook's address.
     return c.json({ ok: true, id, hookId });
@@ -269,6 +360,31 @@ export function factoryRoutes(deps: Deps) {
     deps.wake();
     return response;
   });
+  // `kim factory relay`: the session's one socket, idle (and hibernating)
+  // unless the owner has it open; the newest relay of a session wins.
+  app.get("/api/sessions/factories/:id/sessions/:session/relay", (c) => {
+    if (!sessionSockets)
+      return c.json({ error: "Sockets are not available here" }, 501);
+    const id = factory(c);
+    const session = sessionOf(c);
+    if (c.req.header("upgrade")?.toLowerCase() !== "websocket")
+      return c.json({ error: "Expected a WebSocket" }, 426);
+    sessionSockets.closeRelays(
+      id,
+      session,
+      JSON.stringify({
+        type: "replaced",
+        message: "Replaced by a newer relay of this session",
+      } satisfies ToRelay),
+      4409,
+    );
+    const response = sessionSockets.acceptRelay(id, session);
+    sessions.connected(id, session);
+    factories.refresh(id);
+    watchOn(id, session);
+    changed(id);
+    return response;
+  });
   app.post("/api/sessions/factories/:id/webhook", (c) => {
     const id = factory(c);
     const { hookId, secret, previous } = factories.setHook(id);
@@ -341,6 +457,35 @@ export function factoryRoutes(deps: Deps) {
     queued(id);
     return c.json({ ok: true });
   });
+  // The owner answers a session: a permission request, or a stopped turn.
+  app.post(
+    "/api/browser/factories/:id/sessions/:session/approval",
+    async (c) => {
+      const id = factory(c);
+      const session = sessionOf(c);
+      const answer = sessions.approve(
+        id,
+        session,
+        await body(c),
+        relayOpen(id)(session),
+      );
+      toRelay(id, session, answer);
+      factories.refresh(id);
+      changed(id);
+      return c.json({ ok: true, requestId: answer.requestId });
+    },
+  );
+  app.post("/api/browser/factories/:id/sessions/:session/reply", async (c) => {
+    const id = factory(c);
+    const session = sessionOf(c);
+    toRelay(
+      id,
+      session,
+      sessions.reply(id, session, await body(c), relayOpen(id)(session)),
+    );
+    changed(id);
+    return c.json({ ok: true });
+  });
   // A file as stored: sealed bytes the page opens, never a page on this site.
   app.get("/api/browser/factories/:id/blobs/:blob", async (c) => {
     const id = factory(c);
@@ -404,6 +549,18 @@ export function factoryRoutes(deps: Deps) {
     review,
     message,
     has: (id: string) => factories.has(id),
+    hasSession: (id: string, session: string) => {
+      try {
+        sessions.get(id, session, () => false);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    relayMessage,
+    relayClosed,
+    viewerOpened,
+    viewerClosed,
     isFactoryWatch: (sessionId: string) => sessionId.startsWith(FACTORY_WATCH),
   };
 }

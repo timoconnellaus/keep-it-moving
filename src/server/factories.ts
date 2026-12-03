@@ -23,6 +23,8 @@ import {
   KidSchema,
   type Grant,
 } from "../shared/schema.js";
+import type { FactorySession } from "../shared/factorySessions.js";
+import { SESSIONS_TABLE, SessionStore } from "./factorySessions.js";
 import { first, type Row, type Sql } from "./sql.js";
 import { LIMIT_REACHED, type InterviewStore } from "./store.js";
 
@@ -86,10 +88,15 @@ interface Owned {
  * engine hasn't acknowledged, their files and their GitHub webhook.
  */
 export class FactoryStore {
+  /** Each factory's agent sessions, as their relays report them. */
+  readonly sessions: SessionStore;
+
   constructor(
     private readonly sql: Sql,
     private readonly interviews: InterviewStore,
   ) {
+    this.sessions = new SessionStore(sql, (id) => this.kidOf(id));
+    sql.exec(SESSIONS_TABLE);
     sql.exec(`
       CREATE TABLE IF NOT EXISTS factories (
         id TEXT PRIMARY KEY, project_id TEXT UNIQUE, title TEXT NOT NULL, kid TEXT,
@@ -224,6 +231,7 @@ export class FactoryStore {
     id: string,
     baseUrl: string,
     engine: { watching: boolean },
+    sessions: FactorySession[] = [],
   ): FactoryView {
     const row = this.row(id);
     const state = row.state ? json<FactorySnapshot>(row.state) : null;
@@ -246,6 +254,7 @@ export class FactoryStore {
         watching: engine.watching,
         seenAt: optional(row.engine_seen_at),
       },
+      sessions,
       createdAt: String(row.created_at),
     };
   }
@@ -257,6 +266,7 @@ export class FactoryStore {
       .all("SELECT id FROM factory_blobs WHERE factory_id = ?", id)
       .map((blob) => blobKey(id, String(blob.id)));
     this.sql.transaction(() => {
+      blobs.push(...this.sessions.deleteAll(id));
       for (const table of [
         "factory_events",
         "factory_grants",
@@ -823,9 +833,35 @@ export class FactoryStore {
                 ?.label ?? null)
             : null,
           question: gate?.decision?.question ?? null,
+          approval: null,
         },
       ];
     });
+    // A session's tool call waiting for permission waits for the owner too.
+    const items = new Map(state?.items.map((item) => [item.id, item]));
+    for (const { session, item, role, pending } of this.sessions.approvals(
+      id,
+    )) {
+      const known = items.get(item);
+      waiting.push({
+        item,
+        title: known?.title ?? item,
+        station: known?.station ?? "",
+        reason: `Approve ${pending.tool}`,
+        since: pending.at,
+        gate: null,
+        gateType: null,
+        options: null,
+        pick: null,
+        question: null,
+        approval: {
+          session,
+          role,
+          tool: pending.tool,
+          requestId: pending.requestId,
+        },
+      });
+    }
     waiting.sort((a, b) => b.since.localeCompare(a.since));
     const ranking = row.ranking
       ? { stages: json<string[]>(row.ranking), at: String(row.ranking_at) }
@@ -877,8 +913,10 @@ export class FactoryStore {
   private newlyWaiting(id: string, summary: FactorySummary): boolean {
     const row = this.row(id);
     const told = new Set(json<string[]>(row.notified));
-    const keys = summary.waiting.map(
-      (thing) => `item:${thing.item}:${thing.gate ?? ""}:${thing.since}`,
+    const keys = summary.waiting.map((thing) =>
+      thing.approval
+        ? `approval:${thing.approval.session}:${thing.approval.requestId}`
+        : `item:${thing.item}:${thing.gate ?? ""}:${thing.since}`,
     );
     const line = summary.line;
     // A stop the owner made themselves from kim isn't news to them.
@@ -893,6 +931,14 @@ export class FactoryStore {
       id,
     );
     return keys.some((key) => !told.has(key));
+  }
+
+  /**
+   * Works the summary out again after something besides a push (a
+   * session's event); returns whether something newly waits for the owner.
+   */
+  news(id: string): boolean {
+    return this.newlyWaiting(id, this.refresh(id));
   }
 
   // ---------------------------------------------------------- encryption

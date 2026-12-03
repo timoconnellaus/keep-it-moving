@@ -2,6 +2,7 @@ import { Floor } from "./Floor.js";
 import { Gate } from "./Gate.js";
 import { Item } from "./Item.js";
 import { parseRoute } from "./logic.js";
+import { Session } from "./Session.js";
 import { StageOrder } from "./StageOrder.js";
 
 /** A factory's pages, by address: /f/<factory> and what is under it. */
@@ -17,5 +18,7 @@ export function FactoryApp() {
     return <Item factory={route.factory} item={route.item} />;
   if (route.page === "gate")
     return <Gate factory={route.factory} gate={route.gate} />;
+  if (route.page === "session")
+    return <Session factory={route.factory} session={route.session} />;
   return <Floor factory={route.factory} />;
 }

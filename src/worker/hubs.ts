@@ -14,6 +14,16 @@ export const isOwner = (email: string, env: Env) =>
  */
 export const WORKSPACE_HEADER = "x-kim-workspace";
 
+const hubName = (env: Env, email: string) =>
+  isOwner(email, env) ? OWNER_HUB : `user:${email.trim().toLowerCase()}`;
+
+/**
+ * A workspace's Durable Object id, as its hub knows itself: the prefix of
+ * its keys in the bucket (`r2Blobs` in hub.ts).
+ */
+export const hubIdFor = (env: Env, email: string) =>
+  env.HUB.idFromName(hubName(env, email)).toString();
+
 /**
  * Each user's workspace is its own InterviewHub, and everything they own
  * (interviews, keys, devices) lives in it. This is the one
@@ -21,8 +31,7 @@ export const WORKSPACE_HEADER = "x-kim-workspace";
  */
 export function hubFor(env: Env, email: string) {
   const workspace = email.trim().toLowerCase();
-  const name = isOwner(email, env) ? OWNER_HUB : `user:${workspace}`;
-  const stub = env.HUB.get(env.HUB.idFromName(name));
+  const stub = env.HUB.get(env.HUB.idFromName(hubName(env, email)));
   return {
     fetch(input: RequestInfo | URL, init?: RequestInit) {
       const request = new Request(input, init);

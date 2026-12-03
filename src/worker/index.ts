@@ -40,6 +40,12 @@ import {
   setComp,
 } from "./plans.js";
 import { checkout, portal, stripeWebhook } from "./stripe.js";
+import {
+  getSnapshot,
+  isSnapshotRead,
+  isSnapshotUpload,
+  putSnapshot,
+} from "./snapshots.js";
 import { HOOK_MAX_BYTES } from "../server/factoryRoutes.js";
 import { DESIGN_VIEWER_PATH } from "../server/designPage.js";
 import {
@@ -170,6 +176,8 @@ const agentApi: ExportedHandler<Env> = {
     // Anyone's public keys, from the directory, not a hub.
     const keys = await pubkeys(request, env, email);
     if (keys) return keys;
+    // A session's transcript goes to the bucket, not through the hub.
+    if (isSnapshotUpload(path)) return putSnapshot(request, env, email);
     // Interviews sent to this user live in their senders' hubs.
     if (isInbox(path))
       return inbox(forwardable(request), env, email, props.via);
@@ -407,6 +415,8 @@ const site: ExportedHandler<Env> = {
       if (where instanceof Response) return where;
       if (where) workspace = where;
     }
+    if (isSnapshotRead(url.pathname))
+      return getSnapshot(request, env, workspace);
     if (request.method === "POST" && BROWSER_ASSIGN.test(url.pathname))
       return assign(
         env,

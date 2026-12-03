@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { FactorySession } from "./factorySessions.js";
 import { sealedText } from "./schema.js";
 
 /**
@@ -464,6 +465,16 @@ export interface FactoryWaiting {
   pick: string | null;
   /** A decision gate's question (sealed in an encrypted factory). */
   question: string | null;
+  /**
+   * A session's tool call that waits for the owner's permission; its gate
+   * fields are null. The tool's name stays plain.
+   */
+  approval: {
+    session: string;
+    role: string;
+    tool: string;
+    requestId: string;
+  } | null;
 }
 
 /** A factory as the home page and the service worker list it. */
@@ -510,6 +521,8 @@ export interface FactoryView extends FactorySummary {
     lastEvent: string | null;
   };
   engine: { watching: boolean; seenAt: string | null };
+  /** The factory's agent sessions, newest first (factorySessions.ts). */
+  sessions: FactorySession[];
   createdAt: string;
 }
 

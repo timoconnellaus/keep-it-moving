@@ -52,7 +52,24 @@ function factoryNews(factories) {
   const news = [];
   for (const factory of factories ?? []) {
     const name = factory.project?.name ?? "A factory";
-    for (const thing of factory.waiting ?? [])
+    for (const thing of factory.waiting ?? []) {
+      // A session's tool call waiting for permission: answerable from here.
+      if (thing.approval) {
+        news.push({
+          at: thing.since,
+          waits: true,
+          factory: name,
+          title: `${thing.item} ${thing.approval.role} needs approval: ${thing.approval.tool}`,
+          body: sealed(thing.title) ? name : thing.title,
+          url: `/f/${factory.id}/sessions/${encodeURIComponent(thing.approval.session)}`,
+          approval: {
+            factory: factory.id,
+            session: thing.approval.session,
+            requestId: thing.approval.requestId,
+          },
+        });
+        continue;
+      }
       news.push({
         at: thing.since,
         waits: true,
@@ -67,6 +84,7 @@ function factoryNews(factories) {
           ? `/f/${factory.id}/gates/${encodeURIComponent(thing.gate)}`
           : `/f/${factory.id}/items/${encodeURIComponent(thing.item)}`,
       });
+    }
     const line = factory.line;
     const ownStop =
       factory.ownerLine?.state === "stopped" &&
@@ -145,7 +163,15 @@ async function waitingNotification() {
       badge: BADGE,
       tag: "keep-it-moving",
       renotify: true,
-      data: { url: newest.url },
+      data: { url: newest.url, approval: newest.approval ?? null },
+      ...(newest.approval
+        ? {
+            actions: [
+              { action: "approve", title: "Approve" },
+              { action: "deny", title: "Deny" },
+            ],
+          }
+        : {}),
     });
   }
   // An agent's chat reply pushes too; show it when it is the newest thing.
@@ -199,12 +225,44 @@ self.addEventListener("push", (event) =>
   event.waitUntil(waitingNotification()),
 );
 
+/*
+ * Approve or Deny on an approval's notification answers it from here; the
+ * session page opens instead when the answer is refused (it was answered
+ * already, or the session's relay is gone).
+ */
+async function answerApproval(approval, behavior) {
+  try {
+    const response = await fetch(
+      `/api/browser/factories/${approval.factory}/sessions/${encodeURIComponent(approval.session)}/approval`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ requestId: approval.requestId, behavior }),
+      },
+    );
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = new URL(event.notification.data?.url ?? "/", self.location.origin)
     .href;
+  const approval = event.notification.data?.approval;
   event.waitUntil(
     (async () => {
+      if (
+        approval &&
+        (event.action === "approve" || event.action === "deny") &&
+        (await answerApproval(
+          approval,
+          event.action === "approve" ? "allow" : "deny",
+        ))
+      )
+        return;
       const windows = await self.clients.matchAll({
         type: "window",
         includeUncontrolled: true,

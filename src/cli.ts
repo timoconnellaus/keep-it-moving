@@ -31,8 +31,11 @@ import {
   viewerFiles,
 } from "./render.js";
 import { encodeContentKey, Encryption } from "./sealedApi.js";
+import { runRelay, type RelayKim, type RelaySocket } from "./relay.js";
 import {
   blobId,
+  open as openSealed,
+  seal,
   handoffCode,
   importAccountKey,
   newAccountKey,
@@ -158,6 +161,9 @@ const defaultBase = (
 async function main(args: string[]): Promise<void> {
   // Hooks run between an agent's steps: no housekeeping, and never an error.
   if (args[0] === "hook") return hookCommand(args[1]);
+  // A relay sits in a session's stream: nothing may print, nothing may wait.
+  if (args[0] === "factory" && args[1] === "relay")
+    return factoryRelay(args.slice(2));
   // A review is served by a detached kim, for as long as it runs.
   if (args[0] === "review" && args[1] === "__daemon")
     return reviewDaemon(args.slice(2));
@@ -1061,6 +1067,85 @@ async function factoryCommand(action: string | undefined, args: string[]) {
   if (action === "webhook") return output(await factoryWebhook(id, path, args));
   if (action === "delete") return output(await api(path, { method: "DELETE" }));
   throw new Error(`Unknown factory action: ${action ?? ""}`);
+}
+
+/**
+ * `kim factory relay <factory> --item <id> --role <role> [--title <text>]
+ * [--content none] -- <command> <args…>`: runs an agent session (Claude
+ * Code in stream-json mode, as Orca starts it) under kim's relay, which
+ * passes the stream through untouched and tells kim its key events. Exits
+ * as the child does.
+ */
+async function factoryRelay(args: string[]) {
+  const split = args.indexOf("--");
+  if (split < 0 || split === args.length - 1)
+    throw new Error(
+      "Give the command after --: kim factory relay <factory> --item <id> --role <role> -- claude …",
+    );
+  const own = args.slice(0, split);
+  const [command, ...commandArgs] = args.slice(split + 1);
+  const ref = positionals(own)[0];
+  const item = flag(own, "--item");
+  const role = flag(own, "--role");
+  if (!item || !role) throw new Error("--item and --role are required");
+  const content = flag(own, "--content") ?? "full";
+  if (content !== "full" && content !== "none")
+    throw new Error("--content is full (the default) or none");
+  // Each problem with kim once: stderr is the session's too.
+  const said = new Set<string>();
+  const kim: RelayKim = {
+    async resolve() {
+      const factory = await factoryRef(ref);
+      const key = await encryption.factoryKey(factory);
+      return {
+        factory,
+        key: key && {
+          seal: (text) => seal(key, text),
+          open: (text) => openSealed(key, text),
+          sealBytes: (bytes) => sealBytes(key, bytes),
+        },
+      };
+    },
+    async socket(path) {
+      const token = await accessToken();
+      // Node's WebSocket takes headers, unlike a browser's.
+      return new WebSocket(`${defaultBase.replace(/^http/, "ws")}${path}`, {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      } as unknown as string[]) as unknown as RelaySocket;
+    },
+    async upload(path, bytes) {
+      const response = await authorizedFetch(path, {
+        method: "PUT",
+        body: bytes as Uint8Array<ArrayBuffer>,
+        headers: { "content-type": "application/octet-stream" },
+      });
+      if (!response.ok) throw await apiError(response);
+    },
+  };
+  const { code, signal } = await runRelay({
+    factoryRef: ref ?? "this-repo",
+    item,
+    role,
+    title: flag(own, "--title") ?? null,
+    content,
+    command: command!,
+    args: commandArgs,
+    stdin: process.stdin,
+    stdout: process.stdout,
+    spoolDir: join(envPaths("keep-it-moving").config, "factory-sessions"),
+    kim,
+    forwardSignals: true,
+    log: (message) => {
+      if (said.has(message)) return;
+      said.add(message);
+      process.stderr.write(`${message}\n`);
+    },
+  });
+  if (signal) {
+    process.removeAllListeners(signal);
+    process.kill(process.pid, signal);
+  }
+  process.exit(code ?? 1);
 }
 
 const fileDir = (file: string) =>
@@ -3962,6 +4047,11 @@ out in the project's repo. docs/factory.md has the state's JSON schema and the e
     again until acknowledged: pass the cursor as --ack on the next wait, or \`factory ack\`
   factory ack [<factory>] <cursor>   acknowledge every event up to the cursor
   factory stop [<factory>] --reason <text> | run [<factory>]   stop or restart the line, as the owner
+  factory relay [<factory>] --item <id> --role <role> [--title T] [--content none] -- <command> <args…>
+    run an agent session (Claude Code in stream-json mode, as Orca starts it) through kim: the
+    stream passes through untouched both ways; kim hears it start, need an approval, stop and
+    end, keeps a transcript snapshot at every stop, and streams it live while you have the
+    session open, where you can approve, deny or reply. --content none sends no words
   factory webhook [<factory>] [--register [--repo owner/repo]] | --remove
     a new GitHub webhook address and secret for CI, PR and push events (the old ones stop working);
     --register adds it to the repo with \`gh api\`

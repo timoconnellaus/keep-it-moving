@@ -18,15 +18,16 @@ One factory per project (the git remote, as for interviews). A workspace holds u
 
 Agreed mockups: home, floor-b (list, the default), floor-a (board), stage-order, video-gate, mockup-gate, item, notification. The decision gate follows the other gates' layout.
 
-| URL                         | Screen                                                                                                                                | Data                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `/`                         | **Home**: heading "Home", a **Factories** list above the interviews                                                                   | `GET /api/browser/overview` → `factories: FactorySummary[]` |
-| `/f/<factory>`              | **Floor**: List (default) or Board, a switch remembered per viewer (`localStorage`, wrapped in try/catch); on a phone always the list | `FactoryView`                                               |
-| `/f/<factory>/stages`       | **Stage order**: drag to reorder; finished stages listed below, not draggable                                                         | `state.stages`, `order`, `owner.ranking`                    |
-| `/f/<factory>/items/<item>` | **Item**: stations strip, history (All / Yours / Failures), summary, the owner's gates                                                | `state.items[i]`, `owner.decisions`, `state.gates`          |
-| `/f/<factory>/gates/<gate>` | **Gate**: the walkthrough (video), the mockup rounds, or a decision's question, context and options                                   | `state.gates[g]`, `owner.comments`, `owner.decisions`       |
+| URL                          | Screen                                                                                                                                        | Data                                                             |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `/`                          | **Home**: heading "Home", a **Factories** list above the interviews                                                                           | `GET /api/browser/overview` → `factories: FactorySummary[]`      |
+| `/f/<factory>`               | **Floor**: List (default) or Board, a switch remembered per viewer (`localStorage`, wrapped in try/catch); on a phone always the list         | `FactoryView`                                                    |
+| `/f/<factory>/stages`        | **Stage order**: drag to reorder; finished stages listed below, not draggable                                                                 | `state.stages`, `order`, `owner.ranking`                         |
+| `/f/<factory>/items/<item>`  | **Item**: stations strip, history (All / Yours / Failures), summary, the owner's gates                                                        | `state.items[i]`, `owner.decisions`, `state.gates`               |
+| `/f/<factory>/gates/<gate>`  | **Gate**: the walkthrough (video), the mockup rounds, or a decision's question, context and options                                           | `state.gates[g]`, `owner.comments`, `owner.decisions`            |
+| `/f/<factory>/sessions/<id>` | **Session**: an agent session's transcript (the snapshot, then live lines while it is open), its approval card and, once stopped, a reply box | `sessions[i]`, the snapshot, `/ws/factories/<id>/sessions/<sid>` |
 
-The Worker serves the app (`index.html`) for every `/f/…` path, and `src/web/main.tsx` hands those to `src/web/factory/FactoryApp.tsx`. The screens are in `src/web/factory/`: `Floor.tsx`, `StageOrder.tsx`, `Item.tsx`, `Gate.tsx` (`VideoGate.tsx`, `MockupGate.tsx`, `DecisionGate.tsx`), the `useFactory(id)` hook, their shared parts (`parts.tsx`), what they work out from a view (`logic.ts`, tested in `tests/factory-ui.test.tsx`) and their styles (`factory.css`); the Factories list is `HomeFactories.tsx`, on `src/web/Home.tsx`. Push notifications (`src/web/public/sw.js`) open the URLs above; on a phone a walkthrough opens at its phone-width recording.
+The Worker serves the app (`index.html`) for every `/f/…` path, and `src/web/main.tsx` hands those to `src/web/factory/FactoryApp.tsx`. The screens are in `src/web/factory/`: `Floor.tsx`, `StageOrder.tsx`, `Item.tsx`, `Gate.tsx` (`VideoGate.tsx`, `MockupGate.tsx`, `DecisionGate.tsx`), `Session.tsx`, the `useFactory(id)` hook, their shared parts (`parts.tsx`), what they work out from a view (`logic.ts`, tested in `tests/factory-ui.test.tsx`) and their styles (`factory.css`); the Factories list is `HomeFactories.tsx`, on `src/web/Home.tsx`. Push notifications (`src/web/public/sw.js`) open the URLs above; on a phone a walkthrough opens at its phone-width recording.
 
 To look at the screens with the example, run a local Worker and put the example on it (it needs `ffmpeg`, for the recordings):
 
@@ -182,6 +183,84 @@ Use the object URL for `<video>` and `<img>`. Frame an HTML mockup with `srcdoc`
 
 Built, in `src/web/public/sw.js`. When a push brings the owner something new (an item newly waiting at a gate or blocked, or the line stopped by the engine, not by the owner), the service worker shows one notification, replacing the last: the item's title (or the project's name when it is sealed), what it waits for ("Walkthrough ready to watch", "3 mockups to choose from · critic's pick is B", a decision's question (or "Needs your decision" when it is sealed), "Blocked: …", or "<project> factory stopped" and the reason), and "· N more wait for you (in <project>)". A tap opens `/f/<id>/gates/<gate>`, `/f/<id>/items/<item>` or `/f/<id>`. Sealed text never appears in a notification.
 
+## Sessions
+
+An engine can run each agent session (a Claude Code process in `stream-json` mode, which Orca drives) through `kim factory relay`, so the owner can see it and answer it from kim. The relay sits between Orca and the agent and passes every line through unchanged; kim only hears a few events, and the full conversation only while the owner has the session open.
+
+```sh
+kim factory relay <factory> --item <item> --role <role> [--title <text>] [--content none] -- claude -p --input-format stream-json --output-format stream-json --verbose ...
+```
+
+- **Pass-through.** Orca's stdin goes to the child and the child's stdout to Orca, line by line and never interleaved; stderr passes straight through. The relay exits with the child's code (or raises its signal) and forwards SIGTERM and SIGINT. Kim being down, slow or unreachable never holds a line: events wait in a queue of 500 (the oldest go first), the socket reconnects with backoff (1 s to 30 s), and a snapshot upload gives up after 20 s.
+- **The session id** comes from `--session-id <id>`, `--resume <id>` or `-r <id>` (with `=` or a space), or else from the first line that carries `session_id`. A resume sends `session.resumed`, not `session.started`.
+- **The spool.** Every line but `stream_event` (token deltas) is kept at `<kim config>/factory-sessions/<factory>/<session>.jsonl`, appended across resumes. Orca's user lines are spooled too, unless the child echoes them (`--replay-user-messages`), when the echo is spooled instead.
+- **`--content none`** sends no words: no title, tool input, last message, snapshot or live lines, only that the session is running, stopped, waiting and for which tool.
+- In an encrypted factory the relay seals the title, a tool's description and input, the last message and the snapshot with the factory's key.
+
+### Session records
+
+`FactoryView.sessions` lists a factory's sessions, newest first, at most 100 (past that the oldest go, with their snapshots). A `FactorySession` (`src/shared/factorySessions.ts`) is `{ id, item, role, title, state, connected, content, startedAt, updatedAt, lastMessage, pendingApproval, lastApproval, snapshot, exit }`. `state` is `live` (a turn running), `stopped` (a turn ended, waiting for the next user message), `ended` (the process exited) or `lost` (the relay's socket closed without `session.ended` and didn't come back within 2 minutes). `pendingApproval` is `{ requestId, tool, description, input, at }`; `lastApproval` is `{ requestId, tool, behavior: allow | deny | expired, by: orca | owner | null, at }`.
+
+A pending approval is also a waiting entry: `FactoryWaiting.approval` is `{ session, role, tool, requestId }` (null for a gate), its reason "Approve <tool>". The floor shows an Approve button that opens the session, the home page counts it as waiting, and a push notification says "<item> <role> needs approval: <tool>" with Approve and Deny actions (where the platform shows them; a tap opens the session). A stopped session sends no notification.
+
+### The relay's socket
+
+The relay holds one hibernatable WebSocket per session: `GET /api/sessions/factories/<f>/sessions/<s>/relay` with the CLI's token (a factory key may use it). A newer relay for the same session replaces the older one (closed with 4409). Messages are JSON.
+
+From the relay:
+
+| Message                                 | When                                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `{ type: "event", event }`              | the events below, one small message each                                       |
+| `{ type: "lines", from, lines: [...] }` | only while watching: spool lines from index `from`, in batches of up to 512 KB |
+
+Events (`relayEventSchema`):
+
+| Type                                  | Payload                                                             | Sent                                                      |
+| ------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------- |
+| `session.started` / `session.resumed` | `{ session, item, role, title, at, content }`                       | when the id is known; a resume expires a pending approval |
+| `session.running`                     | `{ session }`                                                       | once a turn, when a user message goes in                  |
+| `approval.requested`                  | `{ session, requestId, tool, description, input }`                  | a `can_use_tool` control request                          |
+| `approval.settled`                    | `{ session, requestId, behavior, by: "orca" \| "owner" }`           | the first answer, from Orca or from kim                   |
+| `session.stopped`                     | `{ session, subtype, lastMessage, snapshot: { at, bytes, lines } }` | a `result` line, after its snapshot is uploaded           |
+| `session.ended`                       | `{ session, code, signal, snapshot }`                               | the child exited (waits at most 5 s for the last upload)  |
+
+To the relay: `{ type: "watch", on, from }` (start or stop sending live lines; `from` is the snapshot's line count, so it sends what came after), `{ type: "approve", requestId, behavior: "allow" | "deny", message }`, `{ type: "reply", text }` (sealed in an encrypted factory) and `{ type: "replaced", message }`.
+
+### The snapshot
+
+At every `result` line and at exit the relay gzips the spool (strings over 20,000 characters cut), seals it in an encrypted factory, and puts it to `PUT /api/sessions/factories/<f>/sessions/<s>/snapshot` (the CLI's token, the factory's owner only, at most 20 MB). The Worker writes it to the bucket itself (`factories/<f>/sessions/<s>.jsonl.gz` under the workspace), without the hub; its size and line count reach the hub inside the `session.stopped` or `session.ended` event. The session page reads it from `GET /api/browser/factories/<f>/sessions/<s>/snapshot` (an attachment; `x-kim-sealed: 1` when it is sealed: open it with the factory's key, then gunzip).
+
+### The session page
+
+`/f/<f>/sessions/<s>` (`Session.tsx`) loads the snapshot, then, while the session is connected and has content, opens `wss://<host>/ws/factories/<f>/sessions/<s>`. The hub counts these sockets: the first sends the relay `watch on` (from the snapshot's line count), the last to close sends `watch off`, and the hub forwards each `lines` message to them as `{ type: "lines", from, lines }`. The page merges lines by index, so a catch-up after the snapshot never repeats one, and refetches the snapshot when a stop says it holds more than the page has. It shows user messages, the assistant's text as Markdown and tool calls folded with their results; thinking and system lines are hidden. It follows the end unless the owner scrolled up.
+
+The owner answers from the page:
+
+- `POST /api/browser/factories/<f>/sessions/<s>/approval` `{ requestId, behavior: "allow" | "deny", message? }`: 409 when that request is no longer the pending one (Orca answered, or a resume expired it) or the relay isn't connected. The relay writes the `control_response` to the child and a `control_cancel_request` for it to Orca's stdout, so Orca drops its own prompt; an answer Orca sends afterwards is dropped.
+- `POST /api/browser/factories/<f>/sessions/<s>/reply` `{ text }`: only while stopped and connected (409 otherwise). The relay writes it to the child as a user message.
+
+Both work for the owner and linked accounts, as gates do.
+
+### The stream-json shapes
+
+Checked against Claude Code 2.1.336 (`claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio`, haiku):
+
+```jsonc
+// the agent asks (stdout)
+{"type":"control_request","request_id":"<uuid>","request":{"subtype":"can_use_tool","tool_name":"Write","display_name":"Write","input":{...},"description":"hello.txt","permission_suggestions":[...],"tool_use_id":"toolu_..."}}
+// allow (stdin)
+{"type":"control_response","response":{"subtype":"success","request_id":"<uuid>","response":{"behavior":"allow","updatedInput":{...}}}}
+// deny (stdin); the tool_result comes back with is_error: true and the message
+{"type":"control_response","response":{"subtype":"success","request_id":"<uuid>","response":{"behavior":"deny","message":"..."}}}
+// a user message (stdin); echoed with "isReplay": true under --replay-user-messages
+{"type":"user","message":{"role":"user","content":"..."},"parent_tool_use_id":null,"session_id":"<id>"}
+// the relay to Orca when kim answered first (the Agent SDK's SDKControlCancelRequest)
+{"type":"control_cancel_request","request_id":"<uuid>"}
+```
+
+Nothing is printed before the first user message; then `system` `session_state_changed` and `init` lines carry `session_id`. A turn ends with `{"type":"result","subtype":"success","result":"<final text>","session_id":...}`.
+
 ## The engine's side
 
 The engine talks to kim only through the CLI (`kim factory --help`):
@@ -210,4 +289,4 @@ Each event is `{ id, type, at, payload }`, and the CLI opens sealed fields befor
 
 ## Limits
 
-20 factories a workspace; a snapshot of at most 1.9 MB; 5,000 unacknowledged events a factory (past that, the oldest GitHub events go); 200 comments a gate; files of at most 25 MB, 1,000 a factory and 2 GB a workspace. Files the snapshot no longer uses are deleted an hour after upload. See [billing.md](billing.md) for what they cost.
+20 factories a workspace; 100 sessions a factory, a session snapshot of at most 20 MB, a relay message of at most 900 KB, a reply of at most 20,000 characters; a snapshot of at most 1.9 MB; 5,000 unacknowledged events a factory (past that, the oldest GitHub events go); 200 comments a gate; files of at most 25 MB, 1,000 a factory and 2 GB a workspace. Files the snapshot no longer uses are deleted an hour after upload. See [billing.md](billing.md) for what they cost.

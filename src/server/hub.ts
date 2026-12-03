@@ -144,6 +144,33 @@ export interface HubOptions {
   pingInbox?: ((assignee: string, token: string) => void) | undefined;
   /** Where factories' files go: an R2 bucket; without it they can't be uploaded. */
   blobs?: BlobStore | undefined;
+  /** Factory sessions' relays and pages; without them sessions only report over HTTP. */
+  sessionSockets?: SessionSockets | undefined;
+}
+
+/**
+ * A factory's session sockets: each relay's (`kim factory relay`), and the
+ * session pages open on it. Hibernating in production, so an idle relay
+ * costs nothing; tagged by factory and session.
+ */
+export interface SessionSockets {
+  /** Accepts a relay's upgrade; the response completes it. */
+  acceptRelay(factory: string, session: string): Response;
+  relayOpen(factory: string, session: string): boolean;
+  /** Sends to the session's relay; false when none is connected. */
+  sendRelay(factory: string, session: string, data: string): boolean;
+  /** Ends the session's relays (a newer one took over), after `data`. */
+  closeRelays(
+    factory: string,
+    session: string,
+    data: string,
+    code: number,
+  ): void;
+  /** Session pages open now. */
+  viewers(factory: string, session: string): number;
+  sendViewers(factory: string, session: string, data: string): void;
+  /** A deleted factory ends its relays' and pages' sockets. */
+  closeFactory(factory: string): void;
 }
 
 /** Hibernating sockets for `kim inbox wait`; each hears which interview changed. */
@@ -358,7 +385,9 @@ export function createHub(options: HubOptions) {
       ? 404
       : /can't manage keys/i.test(message) || message.startsWith(LIMIT_REACHED)
         ? 403
-        : /stopped|replaced by a newer watcher/i.test(message)
+        : /stopped|replaced by a newer watcher|no longer waiting|not connected/i.test(
+              message,
+            )
           ? 409
           : 400;
     return c.json({ error: message }, status);
@@ -649,6 +678,7 @@ export function createHub(options: HubOptions) {
     sockets,
     agentSockets,
     blobs: options.blobs,
+    sessionSockets: options.sessionSockets,
     notify,
     pingOverview,
     endSocket,
@@ -1393,6 +1423,12 @@ export function createHub(options: HubOptions) {
     /** A factory page's state message, and whether the factory exists. */
     factoryMessage: factoryHub.message,
     hasFactory: factoryHub.has,
+    /** A factory session's relay and pages: what they said, and their comings and goings. */
+    relayMessage: factoryHub.relayMessage,
+    relayClosed: factoryHub.relayClosed,
+    viewerOpened: factoryHub.viewerOpened,
+    viewerClosed: factoryHub.viewerClosed,
+    hasSession: factoryHub.hasSession,
     /** The alarm went off: settle agent sockets whose time has come. */
     wake,
     agentSocketClosed,
@@ -1909,7 +1945,7 @@ const KEY_ALLOWED: Array<[method: string, path: RegExp]> = [
   [
     "GET",
     new RegExp(
-      `^/api/sessions/factories(/${ID}(/(grant|ranking|events|socket))?)?$`,
+      `^/api/sessions/factories(/${ID}(/(grant|ranking|events|socket|sessions/${ID}/relay))?)?$`,
     ),
   ],
   ["POST", /^\/api\/sessions\/factories$/],
