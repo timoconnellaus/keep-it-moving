@@ -478,6 +478,74 @@ describe("home", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("names the linked account a factory is in", async () => {
+    view = example({ account: "tim@example.com" });
+    render(<Home />);
+    const list = await screen.findByRole("region", { name: "Factories" });
+    expect(within(list).getByRole("link")).toHaveTextContent(
+      "In tim@example.com",
+    );
+  });
+});
+
+describe("a factory that isn't here", () => {
+  /** The factory's own routes answer `status` with `body`; the rest as usual. */
+  const refuse = (status: number, body: unknown) => {
+    const usual = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes("/factories/")
+        ? ({
+            ok: false,
+            status,
+            json: async () => body,
+          } as Response)
+        : usual(input, init),
+    );
+  };
+  /** The socket is refused: it closes without opening, and the probe says why. */
+  const refused = async () => {
+    await act(async () => {
+      for (const socket of sockets) socket.onclose?.();
+    });
+  };
+
+  it("says there is none at this address, not that it was deleted", async () => {
+    refuse(404, { error: "Factory not found" });
+    render(<Floor factory="fac" />);
+    await refused();
+    expect(
+      await screen.findByText("There is no factory at this address."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("This factory was deleted.")).toBeNull();
+  });
+
+  it("says which account it's in, as the server words it", async () => {
+    const message =
+      "This factory is in another account (t•••@example.com). You're signed in as work@example.com.";
+    refuse(403, { error: message, code: "other-account" });
+    render(<Floor factory="fac" />);
+    await refused();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText("This factory isn't yours to see.")).toBeNull();
+  });
+
+  it("keeps 'deleted' for a factory deleted while its page is open", async () => {
+    render(<Floor factory="fac" />);
+    await screen.findByRole("region", { name: "Waiting for you" });
+    await act(async () => {
+      for (const socket of sockets) socket.onopen?.();
+    });
+    await act(async () => {
+      for (const socket of sockets)
+        (socket.onclose as ((event: { code: number }) => void) | null)?.({
+          code: 4404,
+        });
+    });
+    expect(
+      await screen.findByText("This factory was deleted."),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("the floor", () => {

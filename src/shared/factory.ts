@@ -447,6 +447,11 @@ export interface FactorySummary {
   waiting: FactoryWaiting[];
   pushedAt: string | null;
   lastActivity: string;
+  /**
+   * The linked account whose workspace it is in, on the home page of
+   * another of the person's accounts; absent for the signed-in one's own.
+   */
+  account?: string;
 }
 
 /** A factory whole: what its pages show. */

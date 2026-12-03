@@ -160,3 +160,35 @@ export function maskEmail(email: string): string {
   const [name = "", domain = ""] = email.split("@");
   return `${name.charAt(0)}•••@${domain}`;
 }
+
+/**
+ * Whose workspace each factory is in, by id, as `ownerOf` is for
+ * interviews: an account linked to its owner's opens it there, and anyone
+ * else is told it's in another account. Written when the engine makes
+ * one; older factories get theirs the first time one of the person's
+ * accounts opens them.
+ */
+const factoryOwnerKey = (id: string) => `factory-owner:${id}`;
+const factoryOwners = ttlCache<string | null>(30_000);
+
+/** A factory's id in its page, socket or browser API path. */
+const FACTORY_PATH =
+  /^\/(?:f|ws\/factories|api\/browser\/factories)\/([0-9A-Za-z-]{36})(?:\/|$)/;
+
+export const factoryIdIn = (path: string) =>
+  FACTORY_PATH.exec(path)?.[1] ?? null;
+
+export const factoryOwnerOf = (env: Env, id: string) =>
+  factoryOwners.get(id, () => env.OAUTH_KV.get(factoryOwnerKey(id)));
+
+export async function recordFactoryOwner(env: Env, id: string, owner: string) {
+  if ((await factoryOwnerOf(env, id)) === owner.toLowerCase()) return;
+  factoryOwners.set(id, owner.toLowerCase());
+  await env.OAUTH_KV.put(factoryOwnerKey(id), owner.toLowerCase());
+}
+
+/** A deleted factory leaves nothing behind. */
+export async function forgetFactoryOwner(env: Env, id: string) {
+  factoryOwners.set(id, null);
+  await env.OAUTH_KV.delete(factoryOwnerKey(id));
+}

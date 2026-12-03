@@ -45,6 +45,7 @@ export function FactoryRows({ factories }: { factories: FactorySummary[] }) {
                     {factory.current.total} steps built
                   </span>
                 )}
+                {factory.account && <span>In {factory.account}</span>}
                 <span>{relativeTime(factory.lastActivity)}</span>
               </span>
               {factory.waiting.length > 0 && (
