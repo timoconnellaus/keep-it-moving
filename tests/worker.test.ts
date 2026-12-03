@@ -2190,6 +2190,10 @@ describe("factories through the Worker", () => {
       await s.call("/api/sessions/factories", json({ title: "App" }))
     ).json()) as { id: string; url: string };
     expect(new URL(factory.url).pathname).toBe(`/f/${factory.id}`);
+    // Its page is the app, signed in.
+    expect(await (await s.call(`/f/${factory.id}`, { cookie })).text()).toBe(
+      "asset /index.html",
+    );
     const hook = (await (
       await s.call(`/api/sessions/factories/${factory.id}/webhook`, json({}))
     ).json()) as { hookId: string; secret: string; url: string };
@@ -2243,9 +2247,149 @@ describe("factories through the Worker", () => {
       headers: { authorization: `Bearer ${token}` },
     });
     expect(s.kv.data.has(`factory-hook:${next.hookId}`)).toBe(false);
-    // Its page is the app, signed in.
-    expect(await (await s.call(`/f/${factory.id}`, { cookie })).text()).toBe(
-      "asset /index.html",
+    // Reloaded, its page says there's none here.
+    const gone = await s.call(`/f/${factory.id}`, { cookie });
+    expect(gone.status).toBe(404);
+    expect(await gone.text()).toContain("There is no factory at this address");
+  });
+});
+
+describe("a factory opened from another account", () => {
+  let people = 0;
+  const person = (name: string) => `${name}.${++people}@example.com`;
+  const sameOrigin = { "sec-fetch-site": "same-origin" };
+
+  /** Tim's factory, made by his CLI; his browser is signed in as "work". */
+  async function made() {
+    const s = setup();
+    const timEmail = person("tim");
+    const workEmail = person("work");
+    const tim = await s.signIn(timEmail);
+    const work = await s.signIn(workEmail);
+    const stranger = await s.signIn(person("stranger"));
+    const { headers } = s.bearer(await s.cliToken(tim));
+    const engine = (path: string, init: RequestInit = {}) =>
+      s.call(path, {
+        ...init,
+        headers: { ...headers, "content-type": "application/json" },
+      });
+    const factory = (await (
+      await engine("/api/sessions/factories", {
+        method: "POST",
+        body: JSON.stringify({ title: "App" }),
+      })
+    ).json()) as { id: string };
+    expect(s.kv.data.get(`factory-owner:${factory.id}`)).toBe(timEmail);
+    return { ...s, timEmail, workEmail, tim, work, stranger, engine, factory };
+  }
+
+  it("opens a linked account's factory in its owner's workspace, writes and all", async () => {
+    const { call, env, engine, factory, timEmail, workEmail, tim, work } =
+      await made();
+    await link(env, timEmail, workEmail);
+    expect(
+      await (await call(`/f/${factory.id}/gates/g1`, { cookie: work })).text(),
+    ).toBe("asset /index.html");
+    const viewed = await call(`/api/browser/factories/${factory.id}`, {
+      cookie: work,
+    });
+    expect(viewed.status).toBe(200);
+    expect(await viewed.json()).toMatchObject({ id: factory.id, title: "App" });
+    expect(
+      (
+        await call(`/api/browser/factories/${factory.id}/grant`, {
+          cookie: work,
+        })
+      ).status,
+    ).toBe(200);
+    // Stopping the line from the linked account reaches the engine.
+    const stopped = await call(`/api/browser/factories/${factory.id}/line`, {
+      method: "POST",
+      cookie: work,
+      headers: { ...sameOrigin, "content-type": "application/json" },
+      body: JSON.stringify({ state: "stopped", reason: "Lunch" }),
+    });
+    expect(stopped.status).toBe(200);
+    const { events } = (await (
+      await engine(`/api/sessions/factories/${factory.id}/events`)
+    ).json()) as { events: Array<{ payload: unknown }> };
+    expect(JSON.stringify(events)).toContain("Lunch");
+    // Home lists it in the linked account, naming whose workspace it's in;
+    // its owner's own home lists it as theirs.
+    const home = (await (
+      await call("/api/browser/overview", { cookie: work })
+    ).json()) as { factories: Array<{ id: string; account?: string }> };
+    expect(home.factories).toEqual([
+      expect.objectContaining({ id: factory.id, account: timEmail }),
+    ]);
+    const own = (await (
+      await call("/api/browser/overview", { cookie: tim })
+    ).json()) as { factories: Array<{ id: string; account?: string }> };
+    expect(own.factories).toHaveLength(1);
+    expect(own.factories[0]).not.toHaveProperty("account");
+  });
+
+  it("says it's in another account to anyone not linked", async () => {
+    const { call, factory, stranger, timEmail } = await made();
+    const page = await call(`/f/${factory.id}`, { cookie: stranger });
+    expect(page.status).toBe(403);
+    const text = await page.text();
+    expect(text).toContain(
+      "This factory is in another account (t•••@example.com).",
     );
+    expect(text).toContain("Switch account");
+    expect(text).not.toContain(timEmail);
+    for (const path of [
+      `/api/browser/factories/${factory.id}`,
+      `/api/browser/factories/${factory.id}/line`,
+      `/ws/factories/${factory.id}`,
+    ]) {
+      const api = await call(path, { cookie: stranger });
+      expect(api.status).toBe(403);
+      expect(await api.json()).toMatchObject({ code: "other-account" });
+    }
+    // Its home lists none of it.
+    const home = (await (
+      await call("/api/browser/overview", { cookie: stranger })
+    ).json()) as { factories: unknown[] };
+    expect(home.factories).toEqual([]);
+  });
+
+  it("finds a factory from before the index in a linked account, and indexes it", async () => {
+    const { call, env, kv, factory, timEmail, workEmail, work, stranger } =
+      await made();
+    await link(env, timEmail, workEmail);
+    kv.data.delete(`factory-owner:${factory.id}`);
+    // Past the 30-second cache of what the index said.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    // Not linked, nothing says whose: there's none here.
+    const none = await call(`/f/${factory.id}`, { cookie: stranger });
+    expect(none.status).toBe(404);
+    expect(await none.text()).toContain(
+      "There is no factory at this address in stranger.",
+    );
+    expect(
+      (await call(`/api/browser/factories/${factory.id}`, { cookie: stranger }))
+        .status,
+    ).toBe(404);
+    // The linked account's first load finds it, and remembers.
+    const viewed = await call(`/api/browser/factories/${factory.id}`, {
+      cookie: work,
+    });
+    expect(viewed.status).toBe(200);
+    expect(kv.data.get(`factory-owner:${factory.id}`)).toBe(timEmail);
+    vi.restoreAllMocks();
+  });
+
+  it("forgets whose it was when the engine deletes it", async () => {
+    const { call, engine, kv, factory, tim } = await made();
+    await engine(`/api/sessions/factories/${factory.id}`, { method: "DELETE" });
+    expect(kv.data.has(`factory-owner:${factory.id}`)).toBe(false);
+    // Its owner's page now finds none; a live page's socket closes as deleted.
+    const probe = await call(`/api/browser/factories/${factory.id}`, {
+      cookie: tim,
+    });
+    expect(probe.status).toBe(404);
+    expect(await probe.json()).not.toHaveProperty("code");
   });
 });

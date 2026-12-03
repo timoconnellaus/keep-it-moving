@@ -49,12 +49,16 @@ import {
   unlinkAccount,
 } from "./links.js";
 import {
+  factoryIdIn,
+  factoryOwnerOf,
+  forgetFactoryOwner,
   forgetShare,
   interviewToken,
   maskEmail,
   ownerOf,
   profileName,
   recordAssignment,
+  recordFactoryOwner,
   recordOwner,
   shareFor,
   sharedWith,
@@ -186,6 +190,19 @@ const agentApi: ExportedHandler<Env> = {
       (FACTORY_WEBHOOK.test(path) || FACTORY.test(path))
     )
       await trackHook(env, email, request.method, response);
+    // Remember whose a factory is, for its page opened from a linked account.
+    if (
+      response.ok &&
+      request.method === "POST" &&
+      path === "/api/sessions/factories"
+    ) {
+      const { id } = (await response.clone().json()) as { id?: string };
+      if (id) await recordFactoryOwner(env, id, email);
+    }
+    if (response.ok && request.method === "DELETE" && FACTORY.test(path)) {
+      const { id } = (await response.clone().json()) as { id?: string };
+      if (id) await forgetFactoryOwner(env, id);
+    }
     if (request.method === "DELETE" && AGENT_DELETE.test(path) && response.ok) {
       const { token, assignee } = (await response.clone().json()) as {
         token?: string;
@@ -383,6 +400,13 @@ const site: ExportedHandler<Env> = {
       if (where instanceof Response) return where;
       if (where) workspace = where;
     }
+    // A factory, likewise: the owner's workspace when it's a linked account's.
+    const factory = factoryIdIn(url.pathname);
+    if (factory) {
+      const where = await factoryNotHere(request, env, user, factory);
+      if (where instanceof Response) return where;
+      if (where) workspace = where;
+    }
     if (request.method === "POST" && BROWSER_ASSIGN.test(url.pathname))
       return assign(
         env,
@@ -396,6 +420,12 @@ const site: ExportedHandler<Env> = {
     ) {
       const response = await toHub(env, workspace, forwardable(request));
       await trackAccountKey(request, env, user.email, response);
+      if (
+        url.pathname === "/api/browser/overview" &&
+        request.method === "GET" &&
+        response.ok
+      )
+        return withLinkedFactories(request, env, user.email, response);
       return response;
     }
     // The interview list, each interview and each factory are the same app.
@@ -529,7 +559,93 @@ async function notHere(
 }
 
 /**
- * Why this account can't open an interview, in plain text: a page, with
+ * A factory opened by someone other than its owner, as `notHere` is for an
+ * interview: a linked account's is opened in its owner's workspace (the
+ * engine there hears what this account does on it), anyone else's says
+ * whose it is. Null when it is the user's own.
+ */
+async function factoryNotHere(
+  request: Request,
+  env: Env,
+  user: User,
+  id: string,
+): Promise<Response | string | null> {
+  const url = new URL(request.url);
+  const me = user.email.toLowerCase();
+  const owner = await factoryOwnerOf(env, id);
+  if (owner === me) return null;
+  if (owner && (await samePerson(env, me, owner))) return owner;
+  if (owner)
+    return elsewhereResponse(
+      url,
+      403,
+      "other-account",
+      `This factory is in another account (${maskEmail(owner)}). You're signed in as ${user.email}.`,
+    );
+  // Not indexed: from before the index, or deleted. The page, and the
+  // factory's first load, look in the user's own workspace, then any
+  // linked account's, and remember where they found it; other calls go to
+  // the user's own, which answers for itself.
+  const isPage = url.pathname.startsWith("/f/");
+  if (
+    !isPage &&
+    !(
+      request.method === "GET" &&
+      url.pathname === `/api/browser/factories/${id}`
+    )
+  )
+    return null;
+  for (const email of await linkedEmails(env, me)) {
+    const found = await hubFor(env, email).fetch(
+      new Request(new URL(`/api/browser/factories/${id}/grant`, url)),
+    );
+    if (!found.ok) continue;
+    await recordFactoryOwner(env, id, email);
+    return email === me ? null : email;
+  }
+  if (!isPage) return null;
+  return elsewhereResponse(
+    url,
+    404,
+    "not-here",
+    `There is no factory at this address in ${user.email}. It may be in another Google account you use, or it was deleted.`,
+  );
+}
+
+/**
+ * The home page's overview, with the factories in the workspaces of the
+ * accounts linked to this one: one person's factories, wherever the engine
+ * made them. Each names the account it is in.
+ */
+async function withLinkedFactories(
+  request: Request,
+  env: Env,
+  email: string,
+  response: Response,
+): Promise<Response> {
+  const linked = (await linkedEmails(env, email)).slice(1);
+  if (!linked.length) return response;
+  const overview = (await response.json()) as { factories?: unknown[] };
+  const theirs = await Promise.all(
+    linked.map(async (account) => {
+      const listed = await hubFor(env, account)
+        .fetch(new Request(new URL("/api/browser/factories", request.url)))
+        .catch(() => null);
+      if (!listed?.ok) return [];
+      const { factories = [] } = (await listed.json()) as {
+        factories?: Array<Record<string, unknown>>;
+      };
+      return factories.map((factory) => ({ ...factory, account }));
+    }),
+  );
+  return Response.json({
+    ...overview,
+    factories: [...(overview.factories ?? []), ...theirs.flat()],
+  });
+}
+
+/**
+ * Why this account can't open an interview or a factory, in plain text: a page, with
  * Switch account and any other way in (HTML), or for the app's API calls
  * JSON with a code.
  */
@@ -540,7 +656,7 @@ function elsewhereResponse(
   message: string,
   action = "",
 ) {
-  if (!url.pathname.startsWith("/s/"))
+  if (!/^\/[sf]\//.test(url.pathname))
     return Response.json({ error: message, code }, { status });
   return page(
     status,

@@ -22,6 +22,9 @@ export function useOverviewAll(version: number | null): Overview | null {
     const response = await fetch("/api/browser/overview").catch(() => null);
     if (!response?.ok) return;
     const body = (await response.json()) as Partial<Overview>;
+    // A linked account's factory has its grants in that account's workspace.
+    for (const factory of body.factories ?? [])
+      encryption.noteFactory(factory.id);
     const opened = await encryption.unseal({
       sessions: body.sessions ?? [],
       factories: body.factories ?? [],

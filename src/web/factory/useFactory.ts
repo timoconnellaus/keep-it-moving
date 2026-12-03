@@ -13,6 +13,9 @@ export interface FactoryPage {
   gone: boolean;
 }
 
+/** No factory here for this account (it may be another account's). */
+export const NOT_HERE = "There is no factory at this address.";
+
 const STOPS: Record<LiveStop, string> = {
   deleted: "This factory was deleted.",
   unshared: "This factory isn't yours to see.",
@@ -41,6 +44,9 @@ export function useFactory(id: string): FactoryPage {
 
   useEffect(() => {
     let live = true;
+    // Live once: a socket closed as deleted after this was a deletion.
+    let opened = false;
+    encryption.noteFactory(id);
     const path = `/api/browser/factories/${encodeURIComponent(id)}`;
     void fetch(path)
       .then(async (response) => {
@@ -49,8 +55,12 @@ export function useFactory(id: string): FactoryPage {
           // The socket may have brought a newer one already.
           if (!sealed.current)
             await land((await response.json()) as FactoryView);
-        } else if (response.status === 404) {
-          setProblem("There is no factory at this address.");
+        } else if (response.status === 404 || response.status === 403) {
+          // Another account's says so; the server's words name it.
+          const { error } = (await response.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          setProblem(response.status === 403 && error ? error : NOT_HERE);
           setGone(true);
         } else
           setProblem("The factory couldn't be loaded. Reload to try again.");
@@ -62,7 +72,10 @@ export function useFactory(id: string): FactoryPage {
     const close = liveSocket({
       url: `${protocol}//${location.host}/ws/factories/${encodeURIComponent(id)}`,
       probe: probeStatus(path),
-      onOpen: () => setProblem(""),
+      onOpen: () => {
+        opened = true;
+        setProblem("");
+      },
       onMessage: (data) => {
         try {
           const message = JSON.parse(data) as {
@@ -76,7 +89,11 @@ export function useFactory(id: string): FactoryPage {
         }
       },
       onStop: (reason) => {
-        setProblem(STOPS[reason]);
+        // Refused before it ever opened: it was never here for this account,
+        // and the first load says why.
+        if (!opened && reason !== "signed-out")
+          setProblem((said) => said || NOT_HERE);
+        else setProblem(STOPS[reason]);
         setGone(true);
       },
     });
