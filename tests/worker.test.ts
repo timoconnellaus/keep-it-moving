@@ -14,6 +14,7 @@ import type { Env } from "../src/worker/env.js";
 import worker from "../src/worker/index.js";
 import { link } from "../src/worker/links.js";
 import { plans, updatePlan } from "../src/worker/plans.js";
+import { pushLinked } from "../src/worker/push.js";
 import { STRIPE_API } from "../src/worker/stripe.js";
 import { ACCEPTED_SOCKET, hubHarness } from "./helpers/harness.js";
 
@@ -117,6 +118,8 @@ function setup() {
     toString: () => name,
   });
   const kv = memoryKv();
+  /** Every Web Push sent, by the hub that sent it. */
+  const pushed: Array<{ hub: string; endpoint: string }> = [];
   const env = {
     PUBLIC_URL: ORIGIN,
     OWNER_EMAIL: OWNER,
@@ -133,7 +136,17 @@ function setup() {
       get: ({ name }: { name: string }) => {
         let hub = hubs.get(name);
         if (!hub) {
-          hub = hubHarness();
+          const workspace = name === "interviews" ? OWNER : name.slice(5);
+          hub = hubHarness({
+            push: {
+              publicKey: "public",
+              send: async (endpoint) => {
+                pushed.push({ hub: workspace, endpoint });
+                return 201;
+              },
+            },
+            pushLinked: (skip) => pushLinked(env, workspace, skip),
+          });
           hubs.set(name, hub);
           closers.push(() => {
             // Open agent sockets would be reviewed after the database closes.
@@ -253,6 +266,7 @@ function setup() {
     env,
     kv,
     hubs,
+    pushed,
     call,
     startAndReturn,
     signIn,
@@ -2391,5 +2405,143 @@ describe("a factory opened from another account", () => {
     });
     expect(probe.status).toBe(404);
     expect(await probe.json()).not.toHaveProperty("code");
+  });
+});
+
+describe("pushes to linked accounts' devices", () => {
+  /** Addresses no other test uses: this isolate caches link groups by email. */
+  let people = 0;
+  const person = (name: string) => `${name}.push${++people}@example.com`;
+  const sameOrigin = { "sec-fetch-site": "same-origin" };
+  const device = (name: string) =>
+    `https://fcm.googleapis.com/fcm/send/${name}`;
+
+  /** Tim's CLI is "tim"; his phone and laptop are signed in as "work". */
+  async function linkedPerson() {
+    const s = setup();
+    const timEmail = person("tim");
+    const workEmail = person("work");
+    const tim = await s.signIn(timEmail);
+    const work = await s.signIn(workEmail);
+    const { headers } = s.bearer(await s.cliToken(tim));
+    const agent = (path: string, init: RequestInit = {}) =>
+      s.call(path, {
+        ...init,
+        headers: { ...headers, "content-type": "application/json" },
+      });
+    const subscribe = (cookie: string, endpoint: string) =>
+      s.call("/api/browser/push/subscribe", {
+        method: "POST",
+        cookie,
+        headers: { ...sameOrigin, "content-type": "application/json" },
+        body: JSON.stringify({ endpoint }),
+      });
+    /** An interview from Tim's agent that starts waiting on him. */
+    const ask = async (title: string) => {
+      const session = (await (
+        await agent("/api/sessions", {
+          method: "POST",
+          body: JSON.stringify({ title }),
+        })
+      ).json()) as { id: string; token: string };
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      await agent(`/api/sessions/${session.id}/questions`, {
+        method: "POST",
+        body: JSON.stringify([{ prompt: "Which?" }]),
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      vi.useRealTimers();
+      return session;
+    };
+    return { ...s, timEmail, workEmail, tim, work, subscribe, ask };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("reaches a linked account's devices once each, and their overview says what waits", async () => {
+    const s = await linkedPerson();
+    const thirdEmail = person("third");
+    const third = await s.signIn(thirdEmail);
+    await link(s.env, s.timEmail, s.workEmail);
+    await link(s.env, s.workEmail, thirdEmail);
+    await s.subscribe(s.tim, device("laptop"));
+    await s.subscribe(s.work, device("phone"));
+    // Registered in two workspaces, pushed once.
+    await s.subscribe(s.work, device("laptop"));
+    await s.subscribe(third, device("phone"));
+    await s.subscribe(third, device("tablet"));
+    const session = await s.ask("Venue");
+    await vi.waitFor(() => expect(s.pushed).toHaveLength(3));
+    expect(s.pushed.map((push) => push.endpoint).sort()).toEqual(
+      [device("laptop"), device("phone"), device("tablet")].sort(),
+    );
+    expect(s.pushed).toContainEqual({
+      hub: s.timEmail,
+      endpoint: device("laptop"),
+    });
+
+    // The phone's service worker asks as "work": Tim's interview is there,
+    // counted with the rest, and its page opens from "work".
+    const overview = (await (
+      await s.call("/api/browser/overview", { cookie: s.work })
+    ).json()) as {
+      sessions: unknown[];
+      linkedSessions: Array<{ token: string; open: number; account: string }>;
+    };
+    expect(overview.sessions).toEqual([]);
+    expect(overview.linkedSessions).toEqual([
+      expect.objectContaining({
+        token: session.token,
+        open: 1,
+        account: s.timEmail,
+      }),
+    ]);
+    const page = await s.call(`/s/${session.token}`, { cookie: s.work });
+    expect(await page.text()).toBe("asset /index.html");
+    const state = await s.call(`/api/browser/${session.token}/session`, {
+      cookie: s.work,
+    });
+    expect(state.status).toBe(200);
+  });
+
+  it("goes both ways, and stops when the accounts are unlinked", async () => {
+    const s = await linkedPerson();
+    await link(s.env, s.timEmail, s.workEmail);
+    await s.subscribe(s.work, device("phone"));
+    await s.ask("First");
+    await vi.waitFor(() =>
+      expect(s.pushed).toEqual([
+        { hub: s.workEmail, endpoint: device("phone") },
+      ]),
+    );
+    // The Account menu's Unlink, from the phone.
+    const unlinked = await s.call("/api/browser/links/unlink", {
+      method: "POST",
+      cookie: s.work,
+      headers: { ...sameOrigin, "content-type": "application/json" },
+      body: JSON.stringify({ email: s.timEmail }),
+    });
+    expect(unlinked.status).toBe(200);
+    await s.ask("Second");
+    // Tim's own hub has no devices: nothing more is sent.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(s.pushed).toHaveLength(1);
+    const overview = (await (
+      await s.call("/api/browser/overview", { cookie: s.work })
+    ).json()) as { linkedSessions?: unknown[] };
+    expect(overview.linkedSessions).toBeUndefined();
+  });
+
+  it("keeps a device's test to its own workspace", async () => {
+    const s = await linkedPerson();
+    await link(s.env, s.timEmail, s.workEmail);
+    await s.subscribe(s.work, device("phone"));
+    const test = await s.call("/api/browser/push/test", {
+      method: "POST",
+      cookie: s.tim,
+      headers: sameOrigin,
+    });
+    expect(await test.json()).toEqual({ ok: true, devices: 0 });
+    expect(s.pushed).toEqual([]);
   });
 });

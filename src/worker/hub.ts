@@ -10,9 +10,9 @@ import { factoryPageTag, type BlobStore } from "../server/factoryRoutes.js";
 import { durableObjectSql } from "../server/sql.js";
 import { InterviewStore } from "../server/store.js";
 import type { Env } from "./env.js";
-import { hubFor } from "./hubs.js";
+import { hubFor, WORKSPACE_HEADER } from "./hubs.js";
 import { linkedEmails } from "./links.js";
-import { webPush } from "./push.js";
+import { pushLinked, webPush } from "./push.js";
 
 /**
  * One user's workspace, in one SQLite-backed Durable Object: their
@@ -25,6 +25,8 @@ import { webPush } from "./push.js";
  */
 export class InterviewHub extends DurableObject<Env> {
   private readonly hub: ReturnType<typeof createHub>;
+  /** Whose workspace this is, as the Worker's requests say; kept for pushes. */
+  private workspace: string | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -56,6 +58,11 @@ export class InterviewHub extends DurableObject<Env> {
               /* closing */
             }
         },
+      },
+      // One person's linked accounts hear each other's news.
+      pushLinked: async (skip) => {
+        const workspace = await this.workspaceEmail();
+        if (workspace) await pushLinked(env, workspace, skip);
       },
       // The assignee's agent may be signed in as any account linked to theirs.
       pingInbox: (assignee, token) =>
@@ -159,7 +166,18 @@ export class InterviewHub extends DurableObject<Env> {
     });
   }
 
+  /** This workspace's email, remembered from the Worker's requests. */
+  private async workspaceEmail(): Promise<string | undefined> {
+    this.workspace ??= await this.ctx.storage.get<string>(WORKSPACE_KEY);
+    return this.workspace;
+  }
+
   override async fetch(request: Request): Promise<Response> {
+    const workspace = request.headers.get(WORKSPACE_HEADER);
+    if (workspace && workspace !== this.workspace) {
+      this.workspace = workspace;
+      await this.ctx.storage.put(WORKSPACE_KEY, workspace);
+    }
     const factory = new URL(request.url).pathname.match(
       /^\/ws\/factories\/([^/]+)$/,
     );
@@ -259,6 +277,7 @@ export class InterviewHub extends DurableObject<Env> {
 const SOCKETS_PER_PAGE = 50;
 const SOCKETS_PER_HUB = 1_000;
 
+const WORKSPACE_KEY = "workspace";
 const respondentTag = (sessionId: string) => `respondent:${sessionId}`;
 const INBOX = "inbox";
 const AGENT = "agent:";

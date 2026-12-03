@@ -92,6 +92,40 @@ describe("push notifications", () => {
     sql.close();
   });
 
+  it("hands what it pushed to its linked accounts, which skip those devices", async () => {
+    vi.useFakeTimers();
+    const skips: string[][] = [];
+    const { store, sql } = hubHarness({
+      push: { publicKey: "public", send: async () => 201 },
+      pushLinked: async (skip) => void skips.push(skip),
+    });
+    store.addPushSubscription("https://fcm.googleapis.com/fcm/send/laptop");
+    const session = store.createSession("", {});
+    store.addQuestions(session.id, [{ prompt: "One?" }]);
+    await settle();
+    expect(skips).toEqual([["https://fcm.googleapis.com/fcm/send/laptop"]]);
+    sql.close();
+
+    // A linked hub's side: its own devices, but those already pushed.
+    const linked = harness();
+    linked.store.addPushSubscription(
+      "https://fcm.googleapis.com/fcm/send/laptop",
+    );
+    linked.store.addPushSubscription(
+      "https://fcm.googleapis.com/fcm/send/phone",
+    );
+    const response = await linked.app.inject({
+      method: "POST",
+      url: "/internal/push",
+      payload: { skip: ["https://fcm.googleapis.com/fcm/send/laptop"] },
+    });
+    expect(response.json()).toEqual({
+      pushed: ["https://fcm.googleapis.com/fcm/send/phone"],
+    });
+    expect(linked.sent).toEqual(["https://fcm.googleapis.com/fcm/send/phone"]);
+    linked.sql.close();
+  });
+
   it("keeps the newest devices, and refuses an oversized endpoint", async () => {
     const { app, store, sql } = harness();
     const subscribe = (endpoint: string) =>
