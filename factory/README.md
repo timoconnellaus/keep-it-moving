@@ -253,7 +253,7 @@ proved on small fixes: `factory screens proved` lets them in.
 | Station     | Who                                                                                                                                                                                                                      | Ends with                                                                                                |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | intake      | the coordinator (Opus), with the owner                                                                                                                                                                                   | 5 to 15 examples the owner agrees, plus a mockup for screens; then an issue or a stage                   |
-| contract    | `roles/contract.md`: writes the hidden scenarios                                                                                                                                                                         | `contract-ok`, or `contract-drift`, which holds the item for the owner                                   |
+| contract    | `roles/contract.md`: writes the hidden scenarios and `interface.md`, the interface they assume                                                                                                                           | `contract-ok`, or `contract-drift`, which holds the item for the owner                                   |
 | mockup      | screens without a mockup agreed at intake: the designer (`roles/designer.md`) writes a brief from the job, draws 2 or 3 real options, has a critic on another model score them against the project's rubric, and revises | `mockup-ready`, which holds the item for the owner: `mockup-approve`, or `mockup-change` (design rework) |
 | build       | the builder (`roles/builder.md`)                                                                                                                                                                                         | `built --pr N --sha S`                                                                                   |
 | verify      | the scenario runner (a script) plus the verifier (the other model; `roles/verifier.md`)                                                                                                                                  | `verify-pass --sha S` (needs a passing scenario run at S), `verify-fail`, or `scenarios-wrong`           |
@@ -321,6 +321,14 @@ scenario files (adopted before). The runner checks out the commit in a fresh wor
 sets it up (`scenarios.setup`), copies the scenarios in and runs the commands: a pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
+
+**The interface the examples assume.** Beside the manifest the contract writes `interface.md`: the
+operations, routes, components or commands the scenarios call, with their inputs and outputs (so
+the builder doesn't guess a name the scenarios use, as Composable OS s89-5's `party.add` and
+`party.list`). `contract-ok` is refused while it is missing or empty, naming the file and what it
+holds. Its text goes into the builder's and the verifier's prompts under "The interface the
+examples assume"; the scenarios themselves stay hidden. The project's role briefs say how each
+role uses it.
 
 A failing run prints the step that failed (the setup, a command or the walkthrough) and its whole
 output, less Node's own stack frames, so the verifier sees every failing test's name and message

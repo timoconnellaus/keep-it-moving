@@ -74,6 +74,29 @@ export function targetProblem(manifest, id) {
   return `every scenario's file name carries the item's id as factory-${id} (as tests/factory-${id}.test.ts), so a scenario never overwrites a file of the builder's: rename ${bad.map((f) => f.to).join(", ")} in the manifest`;
 }
 
+// The interface the examples assume (i63; Composable OS s89-5, whose scenarios called party.add and
+// party.list, names the builder never saw). The contract writes it beside the manifest, as
+// <home>/scenarios/<item>/interface.md: the operations, routes, components or commands the examples
+// call, with their inputs and outputs. contract-ok is refused without it, and its text (never the
+// scenarios themselves) goes into the builder's and the verifier's prompts.
+export const interfaceFile = (id) => join(paths.scenarios(id), "interface.md");
+
+// The interface's text, trimmed; null when the file is missing or holds only whitespace.
+export function interfaceText(id) {
+  const file = interfaceFile(id);
+  if (!existsSync(file)) return null;
+  const text = readFileSync(file, "utf8").trim();
+  return text || null;
+}
+
+// Why contract-ok can't go yet for want of the interface, as a sentence for the contract; null when
+// it is written.
+export function interfaceProblem(id) {
+  if (interfaceText(id)) return null;
+  const file = interfaceFile(id);
+  return `${file} ${existsSync(file) ? "is empty" : "is missing"}. Write interface.md beside the manifest: the interface the examples assume, which the builder and the verifier see (the scenarios stay hidden). Name each operation, route, component or command the examples call, with its inputs and outputs, in the project's own terms`;
+}
+
 // The files an earlier adoption committed (its commit's message is the factory's), so a second run
 // or adoption may replace them.
 function adoptedAt(id, sha, cwd) {

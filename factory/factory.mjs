@@ -89,6 +89,8 @@ import { measures, reworkLinks } from "./measures.mjs";
 import { effectiveRanking, looksLikeScreens, pulls } from "./plan.mjs";
 import {
   failureReport,
+  interfaceProblem,
+  interfaceText,
   overwriteRefusal,
   overwrites,
   readManifest,
@@ -962,6 +964,17 @@ function rolePrompt(item, r) {
             `The mockup the owner agreed: option ${item.mockup.label} (${item.mockup.title}), round ${item.mockup.round}: ${item.mockup.file}`,
           ]
         : [];
+  // The interface the examples assume (the contract's interface.md): its text, never the
+  // scenarios, for the builder to build to and the verifier to check against.
+  const iface = ["builder", "verifier"].includes(r) && interfaceText(item.id);
+  const assumed = iface
+    ? [
+        "",
+        "The interface the examples assume (the contract wrote it from the agreed examples; the hidden scenarios call these, so build to these names, inputs and outputs, or say why they can't be):",
+        "",
+        iface,
+      ]
+    : [];
   return [
     `You are the ${r} for factory item ${item.id}: ${item.title}. ${src}`,
     `Read ${readmes()} and your role below before anything else. When you`,
@@ -973,6 +986,7 @@ function rolePrompt(item, r) {
       : []),
     ...request,
     ...design,
+    ...assumed,
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
@@ -1629,6 +1643,9 @@ const commands = {
         );
         if (problem) throw new TransitionError(`not yet: ${problem}`);
       }
+      // The interface the examples assume goes to the builder and the verifier (i63).
+      const missing = interfaceProblem(id);
+      if (missing) throw new TransitionError(`not yet: ${missing}`);
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
