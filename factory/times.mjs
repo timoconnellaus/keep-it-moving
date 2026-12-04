@@ -9,7 +9,14 @@
 // their records (sessions.mjs, `endedAt` set by the relay). The owner's time comes from the
 // item's history: its open `product` holds. `stationTimes` is pure.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { FINISHED } from "./machine.mjs";
 
@@ -78,6 +85,41 @@ export function recordAtStation(stateDir, id, kind, from, to, extra = {}) {
   } catch {
     return null;
   }
+}
+
+// The item that would start next while the line or the machine has no room (line.mjs, noRoom)
+// waits for a slot too. `times/no-room.json` says which item and since when; when there is room
+// again (or another item is next, or none), its wait is recorded as a `slot` span at `queued`.
+// `next` is that item's id, or null when there is room or nothing would start.
+export const noRoomFile = (stateDir) => join(stateDir, "times", "no-room.json");
+
+export function noteNoRoom(stateDir, next, { now = Date.now(), reason } = {}) {
+  const file = noRoomFile(stateDir);
+  let open = null;
+  try {
+    open = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    open = null;
+  }
+  if (open?.item && open.item === next) return open;
+  const at = iso(ms(now) ?? Date.now());
+  if (open?.item && ms(open.since) !== null && ms(open.since) < ms(at))
+    recordTime(stateDir, open.item, {
+      kind: "slot",
+      station: "queued",
+      from: open.since,
+      to: at,
+      why: "no room",
+      ...(open.reason ? { reason: open.reason } : {}),
+    });
+  if (!next) {
+    rmSync(file, { force: true });
+    return null;
+  }
+  const mark = { item: next, since: at, ...(reason ? { reason } : {}) };
+  mkdirSync(join(stateDir, "times"), { recursive: true });
+  writeFileSync(file, JSON.stringify(mark));
+  return mark;
 }
 
 const zero = () => ({ working: 0, owner: 0, slot: 0, idle: 0 });

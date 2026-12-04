@@ -8,6 +8,7 @@ import { mock, test } from "node:test";
 import { apply, holdsOf, newItem } from "./machine.mjs";
 import { measures } from "./measures.mjs";
 import {
+  noteNoRoom,
   readTimes,
   recordAtStation,
   recordTime,
@@ -238,4 +239,22 @@ test("measures' time: by item and by station, summed", () => {
     idle: 21 * MIN,
   });
   assert.equal(m.time.byStation.build.idle, 30 * MIN);
+});
+
+test("the next item's wait for room is a slot span at queued, closed when there is room or another item is next", () => {
+  const dir = mkdtempSync(join(tmpdir(), "times-"));
+  noteNoRoom(dir, "a", { now: T0, reason: "At capacity (1/1): b" });
+  noteNoRoom(dir, "a", { now: T0 + 5 * MIN });
+  assert.deepEqual(readTimes(dir, "a"), []);
+  noteNoRoom(dir, "c", { now: T0 + 8 * MIN }); // another item is next now
+  noteNoRoom(dir, null, { now: T0 + 9 * MIN }); // room: c starts
+  const [a] = readTimes(dir, "a");
+  assert.deepEqual(
+    [a.kind, a.station, a.from, a.to],
+    ["slot", "queued", t(0), t(8)],
+  );
+  const [c] = readTimes(dir, "c");
+  assert.deepEqual([c.from, c.to], [t(8), t(9)]);
+  noteNoRoom(dir, null, { now: T0 + 20 * MIN });
+  assert.equal(readTimes(dir, "c").length, 1);
 });

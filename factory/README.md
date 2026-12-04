@@ -640,7 +640,9 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   - **waiting for the owner:** while a `product` hold (a gate included) is open there, as last
     reclassed, to the next entry that isn't a `reclass`;
   - **waiting for a slot:** the item's `slot` spans there: a scenario run or `factory run` waiting
-    in a slot pool;
+    in a slot pool, and the item that would start next (`queued`) while the line or the machine
+    has no room (`noRoom`; `feed`, `next` and the heartbeat keep `times/no-room.json`, which
+    item and since when, and record the wait when there is room again or another item is next);
   - **working:** its `working` spans there (a scenario run, `factory run`, from when it had its
     slot) and its sessions of that station, from `startedAt` to the earliest of `endedAt` (set by
     the relay when its Claude exits), the item leaving the station, and now;

@@ -7,6 +7,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -15,8 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
-import { recordTime, readTimes } from "./times.mjs";
-import { writeRecord } from "./sessions.mjs";
+import { recordTime, readTimes, stationTimes } from "./times.mjs";
+import { readRecords, writeRecord } from "./sessions.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const ID = "i7";
@@ -29,7 +30,7 @@ const gitIn =
 
 // A project with one item, its workspace a git repository with a bare origin, `gh` a stand-in
 // that answers every list with nothing.
-function project(item = {}) {
+function project(item = {}, { config = "", state: more = {} } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-i134-")));
   const root = join(dir, "repo");
   const work = join(dir, "work");
@@ -44,6 +45,7 @@ function project(item = {}) {
   name: "times",
   repo: "me/times",
   paths: { state: ${JSON.stringify(state)}, home: ${JSON.stringify(hidden)} },
+  ${config}
 };
 `,
   );
@@ -102,7 +104,7 @@ function project(item = {}) {
   mkdirSync(state, { recursive: true });
   writeFileSync(
     join(state, "state.json"),
-    JSON.stringify({ items: { [ID]: it } }),
+    JSON.stringify({ ...more, items: { [ID]: it, ...(more.items ?? {}) } }),
   );
 
   const bin = join(dir, "bin");
@@ -134,7 +136,7 @@ function project(item = {}) {
       stdout: r.stdout,
     };
   };
-  return { dir, root, state, engine, head, env, factory };
+  return { dir, root, work, state, engine, head, env, factory };
 }
 
 test("a scenario run that waits for a full browser pool records a slot span, then a working span, at the item's station", async () => {
@@ -254,4 +256,156 @@ test("factory measures shows each station's time split, from the history, the sp
     text.output,
     /contract\s+working 3m · waiting for the owner 0m · waiting for a slot 5m · idle 2m/,
   );
+});
+
+// Holds every slot of `pool` with this test's own process, freed `after` ms once `child` says it
+// waits. Resolves with the child's exit status and output.
+function waitThenFree(child, pool, after = 1200) {
+  mkdirSync(pool, { recursive: true });
+  const held = [0, 1].map((n) => join(pool, `slot-${n}`));
+  for (const f of held)
+    writeFileSync(f, JSON.stringify({ pid: process.pid, label: "other" }));
+  let output = "";
+  let freed = false;
+  const onData = (d) => {
+    output += d;
+    if (!freed && /waiting for a \w+ slot/.test(output)) {
+      freed = true;
+      setTimeout(() => {
+        for (const f of held) rmSync(f, { force: true });
+      }, after);
+    }
+  };
+  child.stdout.on("data", onData);
+  child.stderr.on("data", onData);
+  return new Promise((done) =>
+    child.on("close", (status) => done({ status, output })),
+  );
+}
+
+test("factory run with a slotted command, against a full pool, records one slot span and then one working span at the item's station", async () => {
+  const p = project(
+    { station: "build" },
+    {
+      config: `run: { e2e: { run: ["sh", "-c", "sleep 0.3"], slot: "browser" } },`,
+    },
+  );
+  const child = spawn(process.execPath, [FACTORY, "run", "e2e"], {
+    cwd: p.work,
+    env: p.env,
+  });
+  const r = await waitThenFree(child, join(p.engine, "browser-slots"));
+  assert.match(r.output, /waiting for a browser slot/);
+  const spans = readTimes(p.state, ID);
+  assert.deepEqual(
+    spans.map((s) => [s.kind, s.station]),
+    [
+      ["slot", "build"],
+      ["working", "build"],
+    ],
+    r.output,
+  );
+  const [slot, working] = spans;
+  assert.ok(
+    Date.parse(slot.to) - Date.parse(slot.from) >= 1000,
+    JSON.stringify(slot),
+  );
+  assert.ok(
+    Date.parse(working.from) >= Date.parse(slot.to),
+    JSON.stringify(spans),
+  );
+  assert.ok(
+    Date.parse(working.to) > Date.parse(working.from),
+    JSON.stringify(working),
+  );
+});
+
+test("the relay sets endedAt on the session's record when its Claude exits", () => {
+  const p = project({ station: "build" });
+  const fake = join(p.dir, "fake-claude");
+  writeFileSync(fake, "#!/bin/sh\nsleep 0.2\nexit 0\n");
+  chmodSync(fake, 0o755);
+  mkdirSync(p.engine, { recursive: true });
+  writeFileSync(
+    join(p.engine, "projects.json"),
+    JSON.stringify({ projects: { times: { name: "times", state: p.state } } }),
+  );
+  const r = spawnSync(
+    process.execPath,
+    [
+      join(import.meta.dirname, "relay.mjs"),
+      fake,
+      "--input-format",
+      "stream-json",
+    ],
+    {
+      cwd: p.work,
+      encoding: "utf8",
+      env: { ...p.env, HOME: p.dir, CLAUDE_CONFIG_DIR: join(p.dir, ".claude") },
+    },
+  );
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  const [record] = readRecords(p.state, ID);
+  assert.ok(record, `no record:\n${r.stdout}${r.stderr}`);
+  assert.ok(record.endedAt, JSON.stringify(record));
+  assert.ok(Date.parse(record.endedAt) >= Date.parse(record.startedAt));
+  assert.equal(record.station, "build");
+});
+
+test("a queued item that waits for a full line, then starts, has that wait as waiting for a slot, not idle", () => {
+  const now = Date.now();
+  const t = (m) => new Date(now - m * MIN).toISOString();
+  // i7 is queued (20 minutes ago); i8 takes the line's only place.
+  const p = project(
+    {
+      station: "queued",
+      history: [{ at: t(20), event: "queued", station: "queued" }],
+    },
+    {
+      state: {
+        parallel: 1,
+        line: "running",
+        items: {
+          i8: {
+            ...newItem({
+              id: "i8",
+              kind: "factory",
+              title: "Busy",
+              source: { issue: 8 },
+            }),
+            station: "build",
+          },
+        },
+      },
+    },
+  );
+  const full = p.factory(p.root, "next");
+  assert.equal(full.status, 0, full.output);
+  assert.match(full.output, /At capacity/);
+  // It has waited ten minutes since the line was first found full.
+  const mark = join(p.state, "times", "no-room.json");
+  const m = JSON.parse(readFileSync(mark, "utf8"));
+  assert.equal(m.item, ID);
+  writeFileSync(mark, JSON.stringify({ ...m, since: t(10) }));
+  // Still full: the same wait goes on, nothing recorded yet.
+  p.factory(p.root, "next");
+  assert.deepEqual(readTimes(p.state, ID), []);
+
+  // i8 finishes: the line has room, and feeding starts i7.
+  const s = JSON.parse(readFileSync(join(p.state, "state.json"), "utf8"));
+  s.items.i8.station = "done";
+  writeFileSync(join(p.state, "state.json"), JSON.stringify(s));
+  const fed = p.factory(p.root, "feed", "--no-gh", "--dry-run");
+  assert.equal(fed.status, 0, fed.output);
+  assert.match(fed.output, /would start i7/);
+
+  const spans = readTimes(p.state, ID);
+  assert.equal(spans.length, 1, JSON.stringify(spans));
+  assert.equal(spans[0].kind, "slot");
+  assert.equal(spans[0].station, "queued");
+  const item = JSON.parse(readFileSync(join(p.state, "state.json"), "utf8"))
+    .items[ID];
+  const q = stationTimes(item, spans, { now: Date.parse(spans[0].to) }).queued;
+  assert.ok(Math.abs(q.slot - 10 * MIN) < MIN, JSON.stringify(q));
+  assert.ok(Math.abs(q.idle - 10 * MIN) < MIN, JSON.stringify(q));
 });

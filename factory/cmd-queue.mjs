@@ -3,7 +3,7 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { commands, gh, P } from "./context.mjs";
-import { noRoom, open, print } from "./line.mjs";
+import { noRoom, open, print, waitForRoom } from "./line.mjs";
 import { newItem, order } from "./machine.mjs";
 import {
   looksLikeScreens,
@@ -163,7 +163,8 @@ export const queueCommands = {
     if (s.line !== "running")
       return console.log(`The line is stopped (${s.line}). factory line run`);
     const full = noRoom(s);
-    if (full) return console.log(full);
+    // The next item's wait for room is its time waiting for a slot (times.mjs).
+    if (full) return (waitForRoom(s, full), console.log(full));
     refreshNeeds(s);
     const plan = stagePlan(s);
     const queued = open(s).filter((i) => i.station === "queued");
@@ -188,8 +189,14 @@ export const queueCommands = {
   feed(f) {
     const s = load();
     if (s.line !== "running")
-      return console.log(`The line is stopped (${s.line}).`);
+      return (
+        waitForRoom(s, null),
+        console.log(`The line is stopped (${s.line}).`)
+      );
     const full = noRoom(s);
+    // The next item's wait for room is its time waiting for a slot (times.mjs); with room, the
+    // wait (if any) ends now, as it starts.
+    waitForRoom(s, full);
     if (full) return console.log(full);
     // Open factory issues (bugs, the retros' factory fixes) go before stage steps. One that needs
     // a step not yet built waits (issue #48), queued or not, until the step is built.

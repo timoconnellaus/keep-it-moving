@@ -8,7 +8,7 @@ import { gh, P, ROOT, sh } from "./context.mjs";
 import { deploy } from "./deploy.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
-import { launchMoved, noRoom, open, print } from "./line.mjs";
+import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
 import { apply } from "./machine.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, save, shared } from "./store.mjs";
@@ -156,7 +156,12 @@ export const heartbeatCommands = {
         for (let room = 0; room < 100; room++) {
           const s = load();
           const busy = open(s).filter((i) => i.station !== "queued").length;
-          if (s.line !== "running" || noRoom(s)) break;
+          const full = s.line === "running" ? noRoom(s) : null;
+          if (s.line !== "running" || full) {
+            // The next item's wait for room is its time waiting for a slot (times.mjs).
+            waitForRoom(s, full);
+            break;
+          }
           const before = Object.keys(s.items).length;
           step("feed");
           const after = load();
