@@ -89,7 +89,7 @@ Subscriptions were already limited to real push services (so no SSRF), but neith
 - Agent keys: each one writes a KV owner record, and revoked keys keep their rows. Now 50 live keys and 500 ever made per workspace.
 - Browser sockets: one DO could accept any number of sockets, and every event fans out to them. Now 50 per page and viewer (each interview, and the list), 1,000 per workspace, answered with 429 beyond that. The page's socket client already backs off. This one runs in the DO class, which the Node test harness can't load, so it's checked by typecheck only.
 
-**11. The older CLIs' HTTP waits keep a Durable Object awake.** Not fixed: removing them would break old CLIs.
+**11. The older CLIs' HTTP waits keep a Durable Object awake.** Fixed (#69): the three routes answer 410 telling the CLI to run `kim update`, and `cli-version.json` names the oldest CLI served (0.2.0).
 `GET /api/sessions/:id/wait` (up to an hour), `/attach` (a stream with a heartbeat every 25 s and no end) and `/events/next` hold the DO in memory, so it's billed for duration. The current CLI only uses the hibernating socket (`/socket`), so these exist only for older CLIs. One workspace with an open `attach` is awake all month: 128 MB × 2.6 M s is about 324,000 GB-s, roughly $4. **Recommendation:** after a notice period (`kim` already tells users when a newer CLI is out), return 410 from those three routes. Meanwhile they're under `API_LIMITER` like everything else.
 
 **12. State broadcasts carry every Markdown and SVG artifact in full.** Not fixed.

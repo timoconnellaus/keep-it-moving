@@ -50,12 +50,7 @@ async function review() {
       })
     ).json();
   const wait = async () =>
-    (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?idle=0&timeout=1500`,
-      })
-    ).json();
+    (await app.wait(session.id, "idle=0&timeout=1500")).json();
   return {
     app,
     store,

@@ -68,8 +68,7 @@ export function assignRefusal(baseUrl: string): PlanRefusal {
 }
 
 /** The routes an agent waits on an interview through. */
-export const WATCH_ROUTE =
-  /^\/api\/sessions\/([^/]+)\/(socket|wait|attach|events\/next)$/;
+export const WATCH_ROUTE = /^\/api\/sessions\/([^/]+)\/socket$/;
 
 /** The route an agent's hook takes answers from, without waiting (POST). */
 export const TAKE_ROUTE = /^\/api\/sessions\/([^/]+)\/take$/;

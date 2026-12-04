@@ -98,10 +98,12 @@ import {
 import {
   acquireUpdateLock,
   autoUpdateBlocked,
+  belowMinimum,
   checkForUpdate,
   decideUpdate,
   readBuild,
   readUpdateState,
+  TOO_OLD_HINT,
   UPDATE_HINT,
   updateDue,
   updateLocked,
@@ -3540,7 +3542,10 @@ function housekeeping(group: string | undefined) {
         state: readUpdateState(stateFile),
         locked: updateLocked(configFile("update.lock")),
       });
-      if (decision === "hint") process.stderr.write(`${UPDATE_HINT}\n`);
+      if (decision === "hint")
+        process.stderr.write(
+          `${belowMinimum(current, latest) ? TOO_OLD_HINT : UPDATE_HINT}\n`,
+        );
       if (decision === "auto" && latest)
         process.stderr.write(
           `kim: updating in the background (log: ${startBackgroundUpdate(["--build", latest.build])})\n`,

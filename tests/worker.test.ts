@@ -16,7 +16,11 @@ import { link } from "../src/worker/links.js";
 import { plans, updatePlan } from "../src/worker/plans.js";
 import { pushLinked } from "../src/worker/push.js";
 import { STRIPE_API } from "../src/worker/stripe.js";
-import { ACCEPTED_SOCKET, hubHarness } from "./helpers/harness.js";
+import {
+  ACCEPTED_SOCKET,
+  hubHarness,
+  socketResult,
+} from "./helpers/harness.js";
 
 const ORIGIN = "https://kim.test";
 const OWNER = "owner@example.com";
@@ -67,9 +71,33 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 const closers: Array<() => void> = [];
+// Every hub the tests made, to find the agent socket the Worker accepted.
+const madeHubs: Array<ReturnType<typeof hubHarness>> = [];
 afterEach(() => {
   while (closers.length) closers.pop()?.();
+  madeHubs.length = 0;
 });
+
+// An agent waits through the Worker over its socket, as the CLI does: the batch.
+async function socketWait(
+  agent: (path: string, init?: RequestInit) => Promise<Response>,
+  sessionId: string,
+  query: string,
+) {
+  const response = await agent(
+    `/api/sessions/${sessionId}/socket?mode=wait&${query}`,
+    { headers: { upgrade: "websocket" } },
+  );
+  const accepted = response.headers.get(ACCEPTED_SOCKET);
+  const socket = madeHubs
+    .flatMap((hub) => hub.agents.all)
+    .find(
+      (each) =>
+        String(each.id) === accepted && each.watch.sessionId === sessionId,
+    );
+  if (!socket) throw new Error(`No socket opened: ${response.status}`);
+  return (await socketResult(socket)).json();
+}
 
 /** KV in memory, enough for sessions, key owners and the OAuth provider. */
 function memoryKv() {
@@ -148,6 +176,7 @@ function setup() {
             pushLinked: (skip) => pushLinked(env, workspace, skip),
           });
           hubs.set(name, hub);
+          madeHubs.push(hub);
           closers.push(() => {
             // Open agent sockets would be reviewed after the database closes.
             for (const socket of hub!.agents.list()) socket.disconnect();
@@ -621,6 +650,7 @@ describe("assigning an interview to someone else", () => {
       s.call(path, {
         ...init,
         headers: {
+          ...(init.headers as Record<string, string>),
           authorization: `Bearer ${annToken}`,
           "content-type": "application/json",
         },
@@ -700,9 +730,7 @@ describe("assigning an interview to someone else", () => {
       `/api/browser/${session.token}/questions/${questions[0]!.id}/answer`,
       { method: "POST", body: JSON.stringify({ answer: "The big one" }) },
     );
-    const batch = await (
-      await agent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(agent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({
         answer: "The big one",
@@ -829,6 +857,7 @@ describe("interviews sent to you, through your agent", () => {
         s.call(path, {
           ...init,
           headers: {
+            ...(init.headers as Record<string, string>),
             authorization: `Bearer ${token}`,
             "content-type": "application/json",
           },
@@ -919,9 +948,7 @@ describe("interviews sent to you, through your agent", () => {
       method: "POST",
       body: JSON.stringify({ answer: "Friday" }),
     });
-    const batch = await (
-      await annAgent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(annAgent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({ answer: "Friday", answeredBy: bobEmail }),
     ]);
@@ -986,9 +1013,7 @@ describe("interviews sent to you, through your agent", () => {
       body: JSON.stringify({ answer: "Friday" }),
     });
     // Nothing for Ann's agent yet, and nothing on her page.
-    const early = await (
-      await annAgent(`/api/sessions/${session.id}/wait?idle=0&timeout=300`)
-    ).json();
+    const early = await socketWait(annAgent, session.id, "idle=0&timeout=300");
     expect(early.answers).toEqual([]);
     const bobView = await (
       await call(`/api/browser/${session.token}/session`, { cookie: bob })
@@ -1001,9 +1026,7 @@ describe("interviews sent to you, through your agent", () => {
       body: JSON.stringify({ questionIds: questions.map((q) => q.id) }),
     });
     expect(await sentNow.json()).toEqual({ sent: 2 });
-    const batch = await (
-      await annAgent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(annAgent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({ answer: "Big", answeredBy: bobEmail }),
       expect.objectContaining({ answer: "Friday", answeredBy: bobEmail }),
@@ -1045,6 +1068,7 @@ describe("screenshots", () => {
         s.call(path, {
           ...init,
           headers: {
+            ...(init.headers as Record<string, string>),
             authorization: `Bearer ${token}`,
             "content-type": "application/json",
           },
@@ -1142,6 +1166,7 @@ describe("linked accounts", () => {
         s.call(path, {
           ...init,
           headers: {
+            ...(init.headers as Record<string, string>),
             authorization: `Bearer ${token}`,
             "content-type": "application/json",
           },
@@ -1308,9 +1333,7 @@ describe("linked accounts", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ answer: "The big one" }),
     });
-    const batch = await (
-      await agent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(agent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({ answer: "The big one", answeredBy: personal }),
     ]);
