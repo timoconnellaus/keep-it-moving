@@ -7,7 +7,12 @@ import {
   type ToRelay,
 } from "../shared/factorySessions.js";
 import { blobKey, type FactoryStore } from "./factories.js";
-import { githubEvent, GITHUB_EVENTS, verifySignature } from "./github.js";
+import {
+  githubEvent,
+  GITHUB_EVENTS,
+  GITHUB_SETTLE_MS,
+  verifySignature,
+} from "./github.js";
 import type {
   AgentSocket,
   AgentSockets,
@@ -539,8 +544,12 @@ export function factoryRoutes(deps: Deps) {
     }
     const event = githubEvent(name, parsed);
     if (!event) return c.json({ ok: true, ignored: name });
-    factories.queue(found.id, event.type, event.payload, { delivery });
-    // CI sends bursts: the engine hears each, the pages its next push.
+    // CI sends bursts: each waits for the burst's first to settle, so a
+    // waiting engine wakes once for all of them (the alarm hands it over).
+    factories.queue(found.id, event.type, event.payload, {
+      delivery,
+      availableAt: factories.githubAvailableAt(found.id, GITHUB_SETTLE_MS),
+    });
     deps.wake();
     return c.json({ ok: true, queued: event.type });
   });

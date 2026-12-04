@@ -47,6 +47,7 @@ import {
   putSnapshot,
 } from "./snapshots.js";
 import { HOOK_MAX_BYTES } from "../server/factoryRoutes.js";
+import { githubEvent } from "../server/github.js";
 import { DESIGN_VIEWER_PATH } from "../server/designPage.js";
 import {
   linkedEmails,
@@ -282,6 +283,19 @@ async function githubHook(request: Request, env: Env, hookId: string) {
     env.OAUTH_KV.get(hookOwner(hookId)),
   );
   if (!owner) return Response.json({ error: "Not found" }, { status: 404 });
+  const body = await request.arrayBuffer();
+  // Only what the engine acts on goes on to the hub (githubEvent is the
+  // allowlist): a check run starting, a PR opened or a push to another
+  // branch ends here. A body that isn't JSON goes on, for the hub to refuse.
+  const name = request.headers.get("x-github-event") ?? "";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed !== undefined && !githubEvent(name, parsed))
+    return Response.json({ ok: true, ignored: name });
   const headers = new Headers();
   for (const name of [
     "content-type",
@@ -296,7 +310,7 @@ async function githubHook(request: Request, env: Env, hookId: string) {
     new Request(`https://hub/internal/factories/hooks/${hookId}`, {
       method: "POST",
       headers,
-      body: await request.arrayBuffer(),
+      body,
     }),
   );
 }

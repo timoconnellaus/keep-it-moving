@@ -2215,22 +2215,28 @@ describe("factories through the Worker", () => {
     expect(s.kv.data.get(`factory-hook:${hook.hookId}`)).toBe(
       "ann@example.com",
     );
-    const deliver = (path: string, secret: string) => {
-      const body = JSON.stringify({
+    const deliver = (
+      path: string,
+      secret: string,
+      event = "workflow_run",
+      payload: unknown = {
         action: "completed",
-        check_suite: {
+        workflow_run: {
+          id: 7,
+          name: "CI",
           head_sha: "abc1234",
           head_branch: "main",
           conclusion: "success",
           pull_requests: [],
-          app: { slug: "github-actions" },
         },
-      });
+      },
+    ) => {
+      const body = JSON.stringify(payload);
       return s.call(path, {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "x-github-event": "check_suite",
+          "x-github-event": event,
           "x-github-delivery": crypto.randomUUID(),
           "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
         },
@@ -2241,8 +2247,45 @@ describe("factories through the Worker", () => {
     expect((await deliver(path, "not the secret")).status).toBe(401);
     const delivered = await deliver(path, hook.secret);
     expect(await delivered.json()).toMatchObject({
-      queued: "github.check_suite",
+      queued: "github.workflow_run",
     });
+    // What the engine doesn't act on ends in the Worker: the hub never sees it.
+    const hub = s.hubs.get("user:ann@example.com")!;
+    const reached = vi.spyOn(hub.app, "fetch");
+    for (const [event, payload] of [
+      ["check_run", { action: "created", check_run: { head_sha: "abc1234" } }],
+      ["check_suite", { action: "completed", check_suite: {} }],
+      ["workflow_run", { action: "requested", workflow_run: {} }],
+      ["pull_request", { action: "opened", pull_request: { number: 3 } }],
+      [
+        "push",
+        {
+          ref: "refs/heads/feature",
+          after: "a1",
+          before: "b2",
+          repository: { default_branch: "main" },
+        },
+      ],
+      ["ping", { zen: "Keep it logically awesome." }],
+    ] as const) {
+      const dropped = await deliver(path, hook.secret, event, payload);
+      expect(dropped.status).toBe(200);
+      expect(await dropped.json()).toEqual({ ok: true, ignored: event });
+    }
+    expect(reached).not.toHaveBeenCalled();
+    // A push to the main branch goes on.
+    expect(
+      await (
+        await deliver(path, hook.secret, "push", {
+          ref: "refs/heads/main",
+          after: "a1",
+          before: "b2",
+          repository: { default_branch: "main" },
+        })
+      ).json(),
+    ).toMatchObject({ queued: "github.push" });
+    expect(reached).toHaveBeenCalledTimes(1);
+    reached.mockRestore();
     expect(
       (await deliver("/hooks/github/AAAAAAAAAAAAAAAAAAAAAAAA", hook.secret))
         .status,
