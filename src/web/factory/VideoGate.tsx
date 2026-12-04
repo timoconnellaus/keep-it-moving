@@ -22,7 +22,7 @@ const WIDTH_WORD: Record<Width, string> = {
   desktop: "Desktop",
   phone: "Phone",
 };
-const SPEEDS = [1, 2, 4];
+const SPEEDS = [1, 0.5, 0.25, 2, 4];
 
 /**
  * The walkthrough gate: the recording, part by part at desktop and phone
