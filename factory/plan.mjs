@@ -197,6 +197,80 @@ export function parseNeeds(body) {
   return [...out.values()];
 }
 
+// A screens issue's `## Data` section (issue #136): one list item per piece of data its page
+// shows, each ending in where main has it (`on main: <repo path>`, bare or in backticks) or the
+// issue that will record it (`Needs: #<n>`). The section runs from its heading to the next `## `
+// (or `# `) heading. Returns null when there is no section, else its list items as
+// { text, onMain? , needs? }. A list item's `Needs: #<n>` ends the line, so it is never read as a
+// stage `Needs:` line (parseNeeds reads only lines that start with it).
+const DATA_HEADING = /^\s{0,3}##\s+data\s*#*\s*$/i;
+const SECTION_END = /^\s{0,3}#{1,2}\s/;
+const DATA_ITEM = /^\s*[-*]\s+(.*\S)\s*$/;
+const ON_MAIN = /\bon main:\s*(`?)(?:\.\/)?([^\s`]+?)\1\s*[.,;]?\s*$/i;
+const DATA_NEEDS = /\bneeds:\s*#(\d+)\s*[.,;]?\s*$/i;
+export function parseData(body) {
+  const lines = String(body ?? "").split(/\r?\n/);
+  const at = lines.findIndex((l) => DATA_HEADING.test(l));
+  if (at < 0) return null;
+  const out = [];
+  for (const line of lines.slice(at + 1)) {
+    if (SECTION_END.test(line)) break;
+    const li = DATA_ITEM.exec(line);
+    if (!li) continue;
+    const text = li[1];
+    const main = ON_MAIN.exec(text);
+    const needs = DATA_NEEDS.exec(text);
+    out.push({
+      text,
+      ...(main
+        ? { onMain: main[2] }
+        : needs
+          ? { needs: Number(needs[1]) }
+          : {}),
+    });
+  }
+  return out;
+}
+
+// Why a screens issue can't be added or started for its `## Data` section, or null when every line
+// says where its data is. `onMain(path)` says whether the path is a file on origin/<main> (it
+// throws when main can't be read); `issueExists(n)` whether issue n exists. Proves each piece of
+// data was accounted for and the named file exists, not that the file records the value.
+export function dataProblem(
+  issue,
+  body,
+  { onMain, issueExists, mainBranch = "main" },
+) {
+  const lines = parseData(body);
+  if (!lines?.length)
+    return `issue ${issue} is a screens issue with ${lines ? "an empty" : "no"} ## Data section: add a ## Data section to the issue, one list item per piece of data its page shows, each ending "on main: <repo path>" (check main has it first) or "Needs: #<n>" (the issue that will record it)`;
+  const problems = [];
+  for (const l of lines) {
+    if (l.onMain !== undefined) {
+      let has;
+      try {
+        has = onMain(l.onMain);
+      } catch (err) {
+        return `issue ${issue}'s ## Data section can't be checked yet: origin/${mainBranch} wasn't read (${err.message}). Try again once it can be read`;
+      }
+      if (!has)
+        problems.push(
+          `"${l.text}": ${l.onMain} is not a file on origin/${mainBranch}`,
+        );
+    } else if (l.needs !== undefined) {
+      if (l.needs === Number(issue))
+        problems.push(`"${l.text}": #${l.needs} is this issue itself`);
+      else if (!issueExists(l.needs))
+        problems.push(`"${l.text}": #${l.needs} is not an issue`);
+    } else
+      problems.push(
+        `"${l.text}": it ends in neither "on main: <path>" nor "Needs: #<n>"`,
+      );
+  }
+  if (!problems.length) return null;
+  return `issue ${issue}'s ## Data section doesn't say where each piece of data its page shows is:\n${problems.map((p) => `  - ${p}`).join("\n")}\nFile the work that records the data as its own item first, then end the line "Needs: #<n>" with its issue (or "on main: <path>" once main has it).`;
+}
+
 // Which of an issue's needs aren't built yet (`waits`), which name a step or stage no spec has
 // (`unknown`), and which are lines that can't be read (`unreadable`), against the stages as
 // `stages.read` reports them on the main branch. A whole stage waits while any step of it is
