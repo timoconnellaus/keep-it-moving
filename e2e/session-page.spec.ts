@@ -603,14 +603,20 @@ test(
               .getByRole("textbox")
               .evaluate((el) => getComputedStyle(el).backgroundColor),
           ).not.toBe("rgb(255, 255, 255)");
-          // The dock wears the page's ground, so at rest it can't be told from it.
-          const [dockBg, groundBg] = await page.evaluate(() => [
-            getComputedStyle(document.querySelector(".session-dock")!)
-              .backgroundColor,
-            getComputedStyle(document.querySelector(".home-page")!)
-              .backgroundColor,
-          ]);
-          expect(dockBg).toBe(groundBg);
+          // The dock wears the surface it sits on (its nearest ancestor with a
+          // background), so at rest it can't be told from it.
+          const [dockBg, underBg] = await page.evaluate(() => {
+            const dock = document.querySelector(".session-dock")!;
+            let under = dock.parentElement;
+            const clear = (el: Element) =>
+              getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)";
+            while (under && clear(under)) under = under.parentElement;
+            return [
+              getComputedStyle(dock).backgroundColor,
+              under ? getComputedStyle(under).backgroundColor : "",
+            ];
+          });
+          expect(dockBg).toBe(underBg);
           // Said once, not three ways.
           await expect(reply).not.toContainText("waits for its next message");
           // The reply box is in the page under the last message, not docked over it.

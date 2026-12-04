@@ -2774,8 +2774,8 @@ a.session-link:hover {
   padding: 8px 4px 12px;
   /* Opaque, with a short fade above it, so the transcript never reads through. */
   /* The surface it sits on: opaque over the transcript, invisible at rest. */
-  background: var(--ground);
-  box-shadow: 0 -12px 12px -4px var(--ground);
+  background: var(--panel);
+  box-shadow: 0 -12px 12px -4px var(--panel);
 }
 .session-dock:empty {
   display: none;
