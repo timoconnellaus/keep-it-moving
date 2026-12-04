@@ -291,6 +291,16 @@ and start, so an edited line counts. Feed and queue keep the open issues' needs 
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
 --no-gh` asks GitHub nothing.
 
+`factory add issue` also refuses an engine item (`--kind factory`, or the `factory-fix` label
+with no `--kind`) whose title shares a word with the title of an unfinished item that came from an
+issue (`queued` through `merge`; not `deployable`, `done` or `dropped`), unless its body names that
+item's issue as `#N`: work another item is already doing. Words of four letters or more count,
+lower-cased and split on anything not a letter, a plural matching its singular, leaving out
+factory, item, session, issue, when, only, with, that, from and into. It says, on one line:
+`overlaps i49 (#49, at verify): shares "slot". Check each example against that item and
+origin/main, drop what it covers, then name #49 in the body.` It catches only overlaps that show
+in titles.
+
 ## Stations
 
 `machine.mjs` is the state machine. A script owns the state, not a model.
