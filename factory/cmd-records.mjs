@@ -112,6 +112,19 @@ export const recordCommands = {
   },
 
   measures(f) {
+    // Every session's tokens, at the plan's rates, and by model.
+    const tokensLine = (t) => {
+      const n = (k) => `${(k / 1e6).toFixed(1)}M`;
+      const usd = (c) => `$${c.toFixed(2)}`;
+      const all = (x) => x.input + x.cacheWrite + x.cacheRead + x.output;
+      return `tokens ${n(all(t.total))}, ${usd(t.total.cost)} at plan rates (rework ${usd(t.byRework.rework.cost)})${Object.entries(
+        t.byModel,
+      )
+        .map(
+          ([model, x]) => `\n  ${model.padEnd(12)} ${n(all(x))} ${usd(x.cost)}`,
+        )
+        .join("")}`;
+    };
     const m = gatherMeasures(load());
     if (f.json) return console.log(JSON.stringify(m, null, 2));
     console.log(`Last ${m.window} merged items
@@ -132,7 +145,7 @@ holds ${m.holds.total} (${HOLD_CLASSES.map((c) => `${m.holds.byClass[c] ?? 0} ${
       .join("")}
 returns ${m.returns.total}${Object.entries(m.returns.byStation)
       .map(([st, n]) => `\n  ${st.padEnd(12)} ${n}`)
-      .join("")}`);
+      .join("")}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}`);
   },
 
   status(f) {

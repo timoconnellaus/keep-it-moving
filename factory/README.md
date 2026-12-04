@@ -163,6 +163,7 @@ export default {
 | `sessions.codeMode`                            | Claude Code's experimental code mode for factory sessions: each tool its REPL calls reaches the guard and the permissions as that tool, so the guard holds (measured 2026-12-04)                                                                                                                                                                                                                                                                                                                                                           | false                                                                                          |
 | `ci.fixRounds`                                 | how many CI fix rounds an item gets without CI passing before it is held for the coordinator as a factory problem ("Stations")                                                                                                                                                                                                                                                                                                                                                                                                             | 2                                                                                              |
 | `budget.item`                                  | what one item's sessions may cost, in list dollars, before the item is held for the coordinator ("Budget")                                                                                                                                                                                                                                                                                                                                                                                                                                 | 30                                                                                             |
+| `plan.factor`                                  | what the account pays per list dollar on its plan: the measures' token costs are list dollars × this ("Measures")                                                                                                                                                                                                                                                                                                                                                                                                                          | 0.045                                                                                          |
 
 ### Stages
 
@@ -418,7 +419,8 @@ Each item has a budget: what its sessions may cost, in list dollars (`budget.ite
 about three times the median merged item on 2026-12-04: $7.56 for kim, $9.64 for Composable OS).
 The cost is read from the transcripts of every session in the item's workspace, subagents included
 (`tokens.mjs`, `workspaceCost`), priced at the published API rates in `PRICES`, cache reads
-included; it is what the work would cost at list price, not what the account pays.
+included; it is what the work would cost at list price, not what the account pays. The
+measures ("Measures") price the same tokens at plan rates instead: list dollars × `plan.factor`.
 
 - **Checked on every station change** to a station with a session (`budget.mjs`; `event`, and
   `launchMoved` after the heartbeat's events and reconcile), before the session is launched.
@@ -679,6 +681,16 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **Holds and returns:** every item's holds, per station and class, and its returns, per station
   (over every item in the state, since a held item isn't merged), so changes to the factory can be
   judged by them.
+- **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, over every item in the
+  state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
+  kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
+  `haiku`; an advisor's turns on its own model), role, and rework or first-time work
+  (`measures.mjs`, `isRework`: a builder after a verify or design failure, a walkthrough comment
+  or the owner's send-back; every CI fix round; a contract after a drift stop). Each is costed at
+  plan rates (`tokens.mjs`, `planCost`): the list rates in `PRICES` × `plan.factor` (default
+  0.045, `PLAN_FACTOR`: what a subscription pays per list dollar), not the budget's list dollars.
+  In `factory measures --json` as `tokens` (`total`, `byItem`, `byModel`, `byRole`, `byRework`,
+  each `{ input, cacheWrite, cacheRead, output, cost }`); the plain print has a tokens line.
 
 ## Commands
 

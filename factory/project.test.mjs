@@ -546,3 +546,24 @@ test("each role's effort and the sessions' skills and code mode come from the co
     /models\.effort\.builder[\s\S]*sessions\.skills[\s\S]*sessions\.codeMode/,
   );
 });
+
+test("plan.factor defaults to the engine's, takes a number above 0, and refuses anything else", async () => {
+  const { PLAN_FACTOR, validate: v } = await import("./project.mjs");
+  const base = { name: "b", repo: "me/b" };
+  assert.equal(PLAN_FACTOR, 0.045);
+  assert.equal(v(base, { root: "/r" }).plan.factor, 0.045);
+  assert.equal(v({ ...base, plan: {} }, { root: "/r" }).plan.factor, 0.045);
+  assert.equal(
+    v({ ...base, plan: { factor: 0.1 } }, { root: "/r" }).plan.factor,
+    0.1,
+  );
+  for (const factor of [-1, 0, "0.1", NaN, Infinity])
+    assert.throws(
+      () => v({ ...base, plan: { factor } }, { root: "/r" }),
+      /plan\.factor must be a number above 0/,
+    );
+  assert.throws(
+    () => v({ ...base, plan: { rate: 1 } }, { root: "/r" }),
+    /plan\.rate is not a setting/,
+  );
+});
