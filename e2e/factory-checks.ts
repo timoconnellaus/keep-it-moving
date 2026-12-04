@@ -30,6 +30,8 @@ export function watchConsole(page: Page) {
 type Layout = {
   sidewaysScroll: number;
   clipped: string[];
+  overlaps: [string, string][];
+  spills: string[];
   smallTargets: { name: string; part: string; w: number; h: number }[];
 };
 
@@ -83,6 +85,158 @@ function probeLayout(): Layout {
     )
       clipped.push(name(el));
   }
+  // Text drawn over other text, or out of its box. Layers drawn over content on purpose (sticky or
+  // fixed docks and headers, open dialogs, menus and list popups, the caption) are left out, and
+  // so is text hidden or scrolled out of view of its scroll container or the page.
+  const LAYER =
+    "dialog[open], [role=dialog], [role=menu], [role=listbox], #factory-caption";
+  const layered = new Map<Element, boolean>();
+  const inLayer = (el: Element): boolean => {
+    const known = layered.get(el);
+    if (known !== undefined) return known;
+    const pos = getComputedStyle(el).position;
+    const yes =
+      pos === "sticky" ||
+      pos === "fixed" ||
+      el.matches(LAYER) ||
+      (!!el.parentElement && inLayer(el.parentElement));
+    layered.set(el, yes);
+    return yes;
+  };
+  type Box = { left: number; top: number; right: number; bottom: number };
+  const cut = (a: Box, b: Box): Box => ({
+    left: Math.max(a.left, b.left),
+    top: Math.max(a.top, b.top),
+    right: Math.min(a.right, b.right),
+    bottom: Math.min(a.bottom, b.bottom),
+  });
+  const empty = (r: Box) => r.right - r.left <= 0 || r.bottom - r.top <= 0;
+  // The part of the page an element's content shows in: the viewport, cut by every ancestor
+  // that clips or scrolls its overflow.
+  const viewport: Box = {
+    left: 0,
+    top: 0,
+    right: window.innerWidth,
+    bottom: window.innerHeight,
+  };
+  const windows = new Map<Element, Box>();
+  const shownIn = (el: Element): Box => {
+    const known = windows.get(el);
+    if (known) return known;
+    let box = el.parentElement ? shownIn(el.parentElement) : viewport;
+    const s = getComputedStyle(el);
+    if (
+      el !== document.documentElement &&
+      el !== document.body &&
+      (s.overflowX !== "visible" || s.overflowY !== "visible")
+    ) {
+      const r = el.getBoundingClientRect();
+      const left = r.left + el.clientLeft;
+      const top = r.top + el.clientTop;
+      box = cut(box, {
+        left,
+        top,
+        right: left + el.clientWidth,
+        bottom: top + el.clientHeight,
+      });
+    }
+    windows.set(el, box);
+    return box;
+  };
+  const seen = new Map<Element, boolean>();
+  const shown = (el: Element) => {
+    let yes = seen.get(el);
+    if (yes === undefined) {
+      yes =
+        !el.closest("script, style, noscript, template") &&
+        el.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+        }) &&
+        visible(el);
+      seen.set(el, yes);
+    }
+    return yes;
+  };
+  type Piece = { el: Element; rects: Box[] };
+  const pieces: Piece[] = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const el = n.parentElement;
+    if (!el || !n.textContent?.trim() || !shown(el)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const rects = [...range.getClientRects()].filter(
+      (r) => r.width > 0 && r.height > 0,
+    );
+    if (rects.length) pieces.push({ el, rects });
+  }
+  const FEW = 3;
+  const overlaps: Layout["overlaps"] = [];
+  const paired = new Set<string>();
+  const ids = new Map<Element, number>();
+  const id = (el: Element) => {
+    if (!ids.has(el)) ids.set(el, ids.size);
+    return ids.get(el)!;
+  };
+  const flat = pieces
+    .filter((p) => !inLayer(p.el))
+    .flatMap((p) =>
+      p.rects
+        .map((r) => cut(r, shownIn(p.el)))
+        .filter((r) => !empty(r))
+        .map((r) => ({ el: p.el, r })),
+    )
+    .sort((a, b) => a.r.top - b.r.top);
+  for (const [i, a] of flat.entries()) {
+    for (const b of flat.slice(i + 1)) {
+      if (b.r.top >= a.r.bottom - FEW) break;
+      if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const o = cut(a.r, b.r);
+      // More than a sliver: a tight line-height lets neighbouring lines touch by a few px.
+      const down = Math.max(
+        FEW,
+        Math.min(a.r.bottom - a.r.top, b.r.bottom - b.r.top) / 4,
+      );
+      if (o.right - o.left <= FEW || o.bottom - o.top <= down) continue;
+      const key = [id(a.el), id(b.el)].sort((x, y) => x - y).join(" ");
+      if (paired.has(key)) continue;
+      paired.add(key);
+      overlaps.push([name(a.el), name(b.el)]);
+    }
+  }
+  // A box that doesn't scroll and is shorter than its text: words below its bottom edge.
+  const spilling: Element[] = [];
+  for (const box of document.querySelectorAll<HTMLElement>("body *")) {
+    if (
+      box.clientHeight === 0 ||
+      box.scrollHeight <= box.clientHeight + FEW ||
+      getComputedStyle(box).overflowY !== "visible" ||
+      !shown(box) ||
+      inLayer(box)
+    )
+      continue;
+    const bottom =
+      box.getBoundingClientRect().top + box.clientTop + box.clientHeight;
+    const out = pieces.some(
+      (p) =>
+        box.contains(p.el) &&
+        !inLayer(p.el) &&
+        p.rects.some((r) => {
+          const c = cut(r, shownIn(p.el));
+          // A line mostly below the box, not glyphs poking out of a tight line-height.
+          return (
+            !empty(c) &&
+            c.bottom - bottom > Math.max(FEW, (r.bottom - r.top) / 2)
+          );
+        }),
+    );
+    if (out) spilling.push(box);
+  }
+  // Name the box the text spills from, not every box around it.
+  const spills = spilling
+    .filter((b) => !spilling.some((c) => c !== b && b.contains(c)))
+    .map(name);
   const smallTargets: Layout["smallTargets"] = [];
   const targets = [
     ...document.querySelectorAll(
@@ -132,6 +286,8 @@ function probeLayout(): Layout {
   return {
     sidewaysScroll: Math.max(0, doc.scrollWidth - window.innerWidth),
     clipped,
+    overlaps,
+    spills,
     smallTargets,
   };
 }
@@ -275,6 +431,10 @@ export async function checkScene(page: Page, example: string, n: number) {
       ? [`layout: the page scrolls sideways by ${layout.sidewaysScroll}px`]
       : []),
     ...layout.clipped.map((c) => `layout: text is cut off: "${c}"`),
+    ...layout.overlaps.map(
+      ([a, b]) => `layout: text overlaps other text: "${a}" and "${b}"`,
+    ),
+    ...layout.spills.map((s) => `layout: text spills out of its box: "${s}"`),
     ...layout.smallTargets.map(
       (t) =>
         `layout: too small to tap (${t.w}×${t.h}px, under 24px): ${t.part} "${t.name}"`,
