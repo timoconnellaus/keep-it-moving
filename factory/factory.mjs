@@ -84,9 +84,12 @@ import { measures, reworkLinks } from "./measures.mjs";
 import { effectiveRanking, looksLikeScreens, pulls } from "./plan.mjs";
 import {
   failureReport,
+  overwriteRefusal,
+  overwrites,
   readManifest,
   registerScriptTests,
   runScenarios,
+  targetProblem,
   unregisterScriptTests,
   walkthroughProblem,
 } from "./scenarios.mjs";
@@ -896,6 +899,17 @@ function adoptScenarios(item) {
     );
   if (git("status", "--porcelain"))
     throw new Error(`${item.worktree} has uncommitted changes`);
+  // A scenario never overwrites a file of the builder's (s39-8): refused before anything changes.
+  const head = git("rev-parse", "HEAD");
+  const over = overwrites({
+    manifest: m,
+    id: item.id,
+    sha: head,
+    cwd: item.worktree,
+    own: item.scenarioFiles ?? [],
+  });
+  if (over.length)
+    throw new TransitionError(overwriteRefusal(item.id, head, over));
   for (const f of m.files) {
     mkdirSync(dirname(join(item.worktree, f.to)), { recursive: true });
     copyFileSync(
@@ -1445,9 +1459,20 @@ const commands = {
     // would keep the call in the sandbox.
     if (["built", "verify-pass", "fixed"].includes(type) && !f.sha && caller)
       f.sha = sh("git", ["rev-parse", "HEAD"], { cwd: process.cwd() }).trim();
-    if (type === "contract-ok" && item.screens) {
-      const problem = walkthroughProblem(readManifest(id), P.screens.widths);
-      if (problem) throw new TransitionError(`not yet: ${problem}`);
+    // Every scenario's file is the item's own (factory-<id>), so it never lands on the builder's.
+    if (type === "contract-ok") {
+      const m = existsSync(join(paths.scenarios(id), "manifest.json"))
+        ? readManifest(id)
+        : null;
+      const named = m && targetProblem(m, id);
+      if (named) throw new TransitionError(`not yet: ${named}`);
+      if (item.screens) {
+        const problem = walkthroughProblem(
+          m ?? readManifest(id),
+          P.screens.widths,
+        );
+        if (problem) throw new TransitionError(`not yet: ${problem}`);
+      }
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
@@ -1568,6 +1593,7 @@ const commands = {
       setup: P.scenarios.setup,
       ports: P.ports,
       browsers: browsers(s),
+      own: item.scenarioFiles ?? [],
     });
     const fresh = load();
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
