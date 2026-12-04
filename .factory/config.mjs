@@ -30,11 +30,16 @@ export default {
       verifier: "opus",
     },
     // Model by the work (owner, 2026-12-04; the engine's README, "Models"): the contract tags each
-    // item at contract-ok. Routine work builds on Sonnet with Opus advice; large work on Opus.
+    // item at contract-ok. Builders are Opus except docs and small routine work, which build on
+    // Sonnet (small routine with Opus advice) (owner, 2026-12-04, after trying Sonnet for all
+    // routine work).
     byWork: {
       screens: { designer: "fable", design: "fable", builder: "opus" },
       risky: { builder: "opus" },
-      routine: { builder: "sonnet", advisor: "opus" },
+      routine: {
+        builder: "opus",
+        small: { builder: "sonnet", advisor: "opus" },
+      },
       docs: { builder: "sonnet" },
     },
     bySize: { large: { builder: "opus" } },

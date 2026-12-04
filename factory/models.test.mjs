@@ -163,3 +163,40 @@ test("ci.fixRounds: 2 unless the config says otherwise, a whole number", () => {
     /ci\.fixRounds must be a whole number/,
   );
 });
+
+test("a kind's row per size: only small routine work builds on Sonnet (owner, 2026-12-04)", () => {
+  const m = config({
+    roles: { builder: "opus", verifier: "opus" },
+    byWork: {
+      routine: {
+        builder: "opus",
+        small: { builder: "sonnet", advisor: "opus" },
+      },
+      docs: { builder: "sonnet" },
+    },
+    bySize: { large: { builder: "opus" } },
+  }).models;
+  assert.deepEqual(builderFor(m, { kind: "routine", size: "small" }), {
+    builder: "sonnet",
+    advisor: "opus",
+  });
+  assert.deepEqual(builderFor(m, { kind: "routine", size: "normal" }), {
+    builder: "opus",
+    advisor: null,
+  });
+  assert.deepEqual(builderFor(m, { kind: "docs", size: "normal" }), {
+    builder: "sonnet",
+    advisor: null,
+  });
+  assert.deepEqual(builderFor(m, { kind: "docs", size: "large" }), {
+    builder: "opus",
+    advisor: null,
+  });
+});
+
+test("a size row inside a kind is checked like any row", () => {
+  assert.throws(
+    () => config({ byWork: { routine: { small: { contract: "sonnet" } } } }),
+    /models\.byWork\.routine\.small\.contract is not a station/,
+  );
+});
