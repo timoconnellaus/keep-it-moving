@@ -6,8 +6,9 @@ model from the builder. Don't trust its PR description: check.
 1. **Get the commit:** `gh pr view <N> --json headRefOid`. That SHA is what you're verifying.
    Make sure this workspace is clean and at that commit.
 2. **Run the scenarios:** `factory scenarios <id>`. This runs the owner's examples as tests, from
-   a clean checkout, by script. You don't see them; you get pass or fail and the failing output. A
-   fail is a bounce.
+   a clean checkout, by script. You don't see them; you get pass or fail and, on a fail, the
+   failing step's whole output: every failing test's name and message. A fail is a bounce, and
+   your findings name every failing example, not just the last.
 3. **Read the diff against the item** (`gh pr diff <N>`):
    - Every agreed example is met, and nothing outside the item was changed.
    - It follows the code around it: routes through the hub's router and store, shared schemas in
