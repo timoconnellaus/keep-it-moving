@@ -1,0 +1,73 @@
+// Keep it moving's factory: what the engine (this repository's factory/ folder) needs to know
+// about kim itself. The engine's README (factory/README.md) says what each setting does;
+// .factory/README.md has this project's own rules.
+
+export default {
+  name: "keep-it-moving",
+  repo: "timoconnellaus/keep-it-moving",
+
+  paths: {
+    state: "~/.local/share/keep-it-moving-factory",
+    home: "~/.keep-it-moving-factory",
+  },
+  launchd: {
+    label: "dev.factory.keep-it-moving",
+    log: "~/Library/Logs/keep-it-moving-factory/watch.log",
+  },
+  // kim: { factory: "<id>" } is added once `factory kim --init` has made this project's factory
+  // in kim and printed its id. Until then the engine has no factory in kim to push to.
+
+  docs: { readme: ".factory/README.md", roles: ".factory/roles" },
+  models: {
+    roles: {
+      contract: "opus",
+      designer: "fable",
+      builder: "opus",
+      design: "fable",
+      "ci-fixer": "sonnet",
+      retro: "opus",
+    },
+  },
+
+  commands: {
+    install: "npm ci",
+    test: "npm test",
+    lint: "npm run lint",
+    typecheck: "npm run typecheck",
+    "format-check": "npm run format:check",
+    build: "npm run build",
+    e2e: "factory browser e2e <spec> --project=desktop --project=phone",
+    format: "npx prettier --write",
+  },
+
+  // No stages: items are GitHub issues labelled `factory`, and private briefs. A scenario run's
+  // clean checkout is set up with `npm ci` (commands.install); vitest finds tests/**/*.test.ts
+  // and `npm run test:factory` finds factory/*.test.mjs by glob, so nothing needs listing.
+
+  // What `factory browser` runs for a session, under the factory's sandbox. The e2e server
+  // (e2e/server.mjs) builds first, then runs the Worker under `wrangler dev --local`.
+  browser: {
+    e2e: { run: ["npx", "playwright", "test"] },
+  },
+  // playwright.config.ts reads E2E_PORT. Browser slots are the machine's, shared by every
+  // project, so a slot's index is never held twice at once; but each project's scenario runs pick
+  // a port at random in base + 0..599. Composable OS uses 5200 + slot and 5300-5899, so kim's
+  // ranges start above both: 5900 + slot, and 6000-6599.
+  ports: { env: "E2E_PORT", browser: 5900, scenarios: 6000 },
+
+  screens: {
+    // playwright.config.ts: its desktop (1280x900) and phone (390x844) projects. With
+    // FACTORY_VIDEO=1 both run every test and record it.
+    widths: { desktop: 1280, phone: 390 },
+    // No screen checks yet: kim's e2e has no scene helper or machinery-text, accessibility and
+    // layout checks (Composable OS's factory-checks.ts). A walkthrough is the videos only.
+    checks: null,
+  },
+
+  // Which files are tests, which the CI fixer may not edit: the vitest suite (tests/), the
+  // Playwright journeys (e2e/), the engine's node:test files and any other *.test.* or *.spec.*.
+  guard: {
+    tests: /(^|\/)(tests|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$/,
+  },
+  ci: { workflow: "ci.yml" },
+};
