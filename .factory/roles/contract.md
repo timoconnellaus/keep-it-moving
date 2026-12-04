@@ -57,6 +57,12 @@ at length to fill a gap only the coordinator or the owner can fill.
    machine's browser slots for as long as it runs. To try a journey in this workspace, use
    `factory browser e2e <spec>`: the guard refuses `npx playwright test` run directly.
 
+   An example saying something does not happen asserts two things: that the forbidden effect is
+   absent (the action's own words, or the state: no item added, none started), and the positive
+   sign of why (the reason shown, such as "waits on 89.5"). Never assert that a name, id or
+   ordinary word is absent from the whole output: a correct build may mention it. A check for
+   leaked text looks only for a made-up marker.
+
 5. **Check they fail now.** Run `factory scenarios <id> --sha main`. On today's `main` they should
    fail for the right reason (the feature is missing), not crash. A scenario that passes before
    the build tests nothing: rewrite it.

@@ -83,7 +83,60 @@ export const PLAIN_KEYS = new Set([
 type Text = (max: number) => z.ZodType<string>;
 const plainText: Text = (max) => z.string().max(max);
 
+// The kinds of change in the engine's change log (`factory changes`).
+export const CHANGE_KINDS = [
+  "engine",
+  "parallel",
+  "sessions",
+  "slots",
+  "models",
+] as const;
+
 function schemas(text: Text) {
+  // A machine word from a fixed set (a change's kind, an action's): checked
+  // as the set when plain; sealed like any other text when the factory is
+  // (its key, `kind`, is text elsewhere: an item's kind).
+  const sealedMode = text !== plainText;
+  const word = <T extends readonly [string, ...string[]]>(values: T) =>
+    sealedMode ? text(30) : z.enum(values);
+  const literal = <T extends string>(value: T) =>
+    sealedMode ? text(30) : z.literal(value);
+  // A retro's fix the owner can apply from kim: more slots for a pool, or the
+  // factory-fix issue the retro filed (its button links to it).
+  const action = z.union([
+    z.strictObject({
+      kind: literal("slots"),
+      pool: text(30),
+      to: z.number().int().min(1).max(1_000),
+    }),
+    z.strictObject({
+      kind: literal("issue"),
+      number: z.number().int().positive(),
+    }),
+  ]);
+  // The quick retro's verdict on an item, once it has one.
+  const retro = z.object({
+    cause: text(200),
+    issue: z.number().int().positive().nullable().default(null),
+    fix: text(1_000).nullable().default(null),
+    action: action.nullable().default(null),
+    // When the owner's apply ran, and the change it logged.
+    applied: z
+      .object({
+        at: IsoSchema,
+        change: z.number().int().positive().nullable().default(null),
+      })
+      .nullable()
+      .default(null),
+  });
+  // One change in the machine's change log, with the coordinator's verdict.
+  const change = z.object({
+    n: z.number().int().positive(),
+    at: IsoSchema,
+    kind: word(CHANGE_KINDS),
+    text: text(300),
+    verdict: text(1_000).nullable().default(null),
+  });
   const session = z.object({
     title: text(200),
     agent: text(100).nullable().default(null),
@@ -129,6 +182,8 @@ function schemas(text: Text) {
     finishedAt: IsoSchema.nullable().default(null),
     /** The tokens its agent sessions have used, in all. */
     tokens: z.number().int().min(0).nullable().default(null),
+    // Its quick retro's verdict and fix; null when it has had none.
+    retro: retro.nullable().default(null),
     waiting: z
       .object({
         reason: text(1_000),
@@ -394,6 +449,9 @@ function schemas(text: Text) {
           .default([]),
       })
       .default({ window: null, list: [] }),
+    // The machine's log of factory changes (engine installs, settings, the
+    // models table) and this project's, oldest first, with their verdicts.
+    changes: z.array(change).max(500).default([]),
     items: z.array(item).max(500).default([]),
     stages: z.array(stage).max(200).default([]),
     gates: z.array(gate).max(200).default([]),
@@ -432,6 +490,8 @@ export type FactorySnapshot = z.output<typeof FactorySnapshotSchema>;
 export type FactoryItem = FactorySnapshot["items"][number];
 export type FactoryStage = FactorySnapshot["stages"][number];
 export type FactoryGate = FactorySnapshot["gates"][number];
+export type FactoryChange = FactorySnapshot["changes"][number];
+export type FactoryRetro = NonNullable<FactoryItem["retro"]>;
 export const FactoryGateSchema = plain.gate;
 
 /** The schemas the service checks a factory's writes with. */
@@ -475,6 +535,9 @@ export async function mapText<T>(
 export const RankingInputSchema = z.object({
   stages: z.array(FactoryIdSchema).max(200),
 });
+
+// The owner applies an item's retro fix (its slots action) from kim.
+export const FixInputSchema = z.object({ item: FactoryIdSchema });
 
 export const lineInputSchema = (encrypted: boolean) =>
   z.object({

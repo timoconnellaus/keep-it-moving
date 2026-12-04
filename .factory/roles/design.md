@@ -19,7 +19,8 @@ text, accessibility, layout and console errors. You check the rest.
    that contradicts its neighbour, a number where a name belongs, the same field shown twice, or
    something the person needs that isn't there.
 4. **Check it works at both widths:** nothing scrolls sideways, no text is cut off, targets are
-   big enough to touch on a phone, and nothing is hidden behind something else.
+   big enough to touch on a phone, and nothing is hidden behind something else (the screen checks catch text over other text
+   and text spilling out of its box, but not a picture or control drawn over text).
 5. **Compare with the agreed mockup** (your prompt names its file): the same structure, hierarchy,
    content and states. A difference must be an improvement you can name, or it is a finding.
 6. **Compare with kim's look:** `docs/design/reference.html` and `src/web/styles.css` (type,

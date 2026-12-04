@@ -26,8 +26,11 @@ troubles.
    GitHub outage, say), the cause is that and there is no fix.
 4. **Open it as an issue** for the factory to build: `gh issue create --label factory --label factory-fix --title "<the fix, plainly>" --body "<the trouble, the root cause with evidence, the fix and how it would have caught it>"`. The factory takes factory fixes before other items.
    Don't change any code yourself.
-5. **Record it:** `factory retro <id> --cause <class> --issue <n>`, or `--cause <class>` alone
-   when there is no fix. Then stop.
+5. **Record it:** `factory retro <id> --cause <class> --issue <n> --fix "<the fix, as the owner
+reads it>" --action '<json>'`, or `--cause <class>` alone when there is no fix. The action is
+   what kim's button does: `{"kind":"slots","pool":"browser","to":3}` when more slots for a pool
+   would have helped (the owner applies it from kim, and the factory logs the change), else
+   `{"kind":"issue","number":<n>}` naming the factory-fix issue you filed. Then stop.
 
 ## The fuller retro
 

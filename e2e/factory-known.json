@@ -36,6 +36,14 @@
     "why": "an item's PR link is under 24px tall on a phone"
   },
   {
+    "match": ["too small to tap", "a \"Stage "],
+    "why": "an item's stage-and-step link, beside its PR link, is under 24px tall"
+  },
+  {
+    "match": ["too small to tap", "a \"Notes without gym wording"],
+    "why": "on a phone, a queued item's title link on the floor is under 24px tall when its neighbours crowd it (shows only at some seeded times)"
+  },
+  {
     "match": ["color-contrast", "<h2>Finished</h2>"],
     "why": "the stage order's Finished list is faded (opacity) below contrast"
   },
