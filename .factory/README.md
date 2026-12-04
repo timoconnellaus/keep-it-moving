@@ -37,8 +37,16 @@ private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hi
   differs. Run it with `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`; Chromium can't start in a session's sandbox. Each run gets its own `E2E_PORT`.
 - **Walkthroughs** are the e2e journeys run with `FACTORY_VIDEO=1`: every test at 1280 and 390
   wide, slowed, recorded to `test-results/<test>-<project>/video.webm`. A screen item's
-  walkthrough command runs both `--project=desktop` and `--project=phone`. kim has no screen
-  checks yet, so a walkthrough is its videos only.
+  walkthrough command runs both `--project=desktop` and `--project=phone`.
+- **Screen checks** (`screens.checks` in the config): a journey's agreed examples are scenes
+  (`scene(page, example, act)` from `e2e/factory-scene.ts`). A walkthrough, or
+  `factory browser e2e <spec> --project=desktop --project=phone --checks` (`FACTORY_CHECKS=1`),
+  pictures and checks each scene at both widths (`e2e/factory-checks.ts`: machine text from
+  `e2e/machinery-text.ts`, accessibility, layout, console errors), leaving
+  `test-results/<test>-<project>/scene-<n>-<width>.png`, `.txt` and `.json`, and fails on a
+  finding. So a walkthrough has its videos, scenes, pictures and findings. Problems already on
+  `main` are in `e2e/factory-known.json`. These files change only in a factory item: if a finding
+  is wrong, stop and say so.
 - **Keep the docs true** in the same PR: the README for what a user or contributor does,
   `docs/factory.md` for the factory's screens and data, `factory/README.md` for the engine.
 

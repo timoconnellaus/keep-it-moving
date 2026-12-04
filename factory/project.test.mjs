@@ -169,6 +169,45 @@ test("a bad config is refused with every problem named, by its setting", () => {
   );
 });
 
+test("checks.built: a list of { run, fix }, none by default, each problem named by its setting", () => {
+  const base = { name: "a", repo: "me/a", paths: { state: "/s", home: "/h" } };
+  assert.deepEqual(validate(base).checks, { built: [] });
+  assert.deepEqual(
+    validate({
+      ...base,
+      checks: {
+        built: [
+          { run: "vitest run api.test.ts", fix: "npm run api" },
+          { run: "npm run lint" },
+        ],
+      },
+    }).checks.built,
+    [
+      { run: "vitest run api.test.ts", fix: "npm run api" },
+      { run: "npm run lint", fix: null },
+    ],
+  );
+  const err = (checks) => {
+    try {
+      validate({ ...base, checks });
+    } catch (e) {
+      assert.ok(e instanceof ConfigError);
+      return e.message;
+    }
+    assert.fail("expected a ConfigError");
+  };
+  assert.match(err("npm test"), /checks must be an object/);
+  assert.match(err({ after: [] }), /checks\.after is not a setting/);
+  assert.match(err({ built: "npm test" }), /checks\.built must be a list/);
+  assert.match(err({ built: ["npm test"] }), /checks\.built\[0\] must be/);
+  const many = err({
+    built: [{ run: "" }, { run: "ok", fix: 3, when: "x" }],
+  });
+  assert.match(many, /checks\.built\[0\]\.run must be a shell command/);
+  assert.match(many, /checks\.built\[1\]\.fix must be a shell command/);
+  assert.match(many, /checks\.built\[1\]\.when is not a setting/);
+});
+
 test("loading: no config, a config that fails, and one with no default export each say so", async () => {
   const dir = tmp("no-config");
   await assert.rejects(

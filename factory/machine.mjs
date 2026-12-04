@@ -156,6 +156,12 @@ export function apply(item, e) {
 
     case "contract-ok":
       expect(item, "contract");
+      // Back from a scenarios-wrong: the build stands, so the fixed scenarios go straight to verify.
+      if (item.contractReturn)
+        return move(item, item.contractReturn, "contract-ok", {
+          contractReturn: null,
+          detail: e.detail,
+        });
       return move(
         item,
         item.screens && !item.mockupAgreed ? "mockup" : "build",
@@ -164,6 +170,21 @@ export function apply(item, e) {
           detail: e.detail,
         },
       );
+
+    // The verifier or the CI fixer found the hidden scenarios themselves wrong (they assert what
+    // the examples never agreed, or don't typecheck): back to the contract with the finding. The
+    // build is kept (its PR and branch), the verdict and the scenario run are not, and it doesn't
+    // use up the verifier's returns; contract-ok then sends it straight back to verify.
+    case "scenarios-wrong":
+      expect(item, "verify", "ci-fix");
+      return move(item, "contract", "scenarios-wrong", {
+        contractReturn: "verify",
+        scenariosWrong: (item.scenariosWrong ?? 0) + 1,
+        verdict: null,
+        scenarioRun: null,
+        repeats: 0,
+        detail: e.detail,
+      });
 
     case "mockup-ready":
       // The designer has options, a critique and a pick. For now the owner agrees every mockup.
@@ -451,6 +472,9 @@ export function troubles(item) {
       : "",
     item.ownerSendBacks
       ? `the owner sent it back ${item.ownerSendBacks} time(s)`
+      : "",
+    item.scenariosWrong
+      ? `the hidden scenarios were wrong ${item.scenariosWrong} time(s)`
       : "",
     seen("blocked") ? `a session was blocked ${seen("blocked")} time(s)` : "",
     seen("contract-drift") ? "the contract drifted from the spec" : "",

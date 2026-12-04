@@ -12,13 +12,18 @@ and send `fixed`. Otherwise:
 2. **Decide what it is:**
    - **A real failure:** fix the code. A formatting failure is fixed with `npx prettier --write <files>`. Re-run a failing e2e journey with `factory browser e2e <spec>` (Chromium can't
      start in your sandbox). The guard stops you editing tests (`tests/`, `e2e/`, any `*.test.*`
-     or `*.spec.*`) or scenarios. If a test is wrong, send `factory event <id> blocked --summary "<one plain sentence for the owner>" --detail "<which test, and why>"`: the item goes to the
+     or `*.spec.*`) or scenarios. If one of this item's own
+     scenarios (the regression tests the factory added after the verdict) is wrong, send
+     `factory event <id> scenarios-wrong --detail "<which test, and why>"`: the contract fixes it.
+     If another test is wrong, send `factory event <id> blocked --summary "<one plain sentence for the owner>" --detail "<which test, and why>"`: the item goes to the
      owner. If the factory itself stops you (a tool, the sandbox, not the item), add `--factory`.
    - **A flaky or unrelated failure** (it fails on `main` too, or passes on a re-run): say so, and
      re-run with `gh run rerun <run> --failed`. Don't change code for it. Name the test, so the
      retro can fix the flake.
    - **Never loosen an assertion, raise a timeout to hide a hang, or skip a test.**
-3. **Push, then:** `factory event <id> fixed`. The item goes back to the verifier, because a fix is
+3. **Push, then:** `factory event <id> fixed`. Like `built`, it runs the project's checks
+   (`checks.built`) first and refuses the event if one fails: run the fix it names, commit, push,
+   and send it again. The item goes back to the verifier, because a fix is
    a commit nobody has verified. After a re-run with no new commit, send `fixed` all the same:
    HEAD is still the verified commit, so the verdict stands and the item goes straight back to
    wait on CI.

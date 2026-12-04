@@ -45,6 +45,7 @@ const EVENTS = {
   built: ["Built", "agent", "ok"],
   "verify-pass": ["Verified", "agent", "ok"],
   "verify-fail": ["Verify failed", "agent", "fail"],
+  "scenarios-wrong": ["Scenarios found wrong", "agent", "fail"],
   "design-pass": ["Design check passed", "agent", "ok"],
   "design-fail": ["Design check failed", "agent", "fail"],
   "walkthrough-ready": ["Walkthrough recorded", "engine"],
@@ -90,6 +91,8 @@ function history(item, gates, repo) {
   const all = (item.history ?? []).map((h) => {
     let [title, actor, outcome] = EVENTS[h.event] ?? [cap(h.event), "engine"];
     if (h.event === "blocked" && h.factory) title = "Factory problem";
+    // The coordinator let it through without the project's checks (--skip-checks).
+    if (h.skipChecks) title = `${title}, checks skipped`;
     let tag = null;
     if (h.event in sent) tag = `Sent back ${++sent[h.event]}`;
     if (h.event === "ci-failed") tag = `CI fix ${++ciFixes}`;

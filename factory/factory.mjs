@@ -7,7 +7,9 @@
 //   next                  the item to start next (respects the stopped line and parallelism)
 //   start <id>            create the item's Orca workspace and launch its contract session
 //   launch <id>           launch the session for the item's current station
-//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types)
+//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
+//                         built and fixed run the project's checks first ([--skip-checks], not
+//                         from an item's workspace)
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
 //   reconcile             check every open item against GitHub
 //   watch [--merge] [--feed] [--poll [--every <s>]]   the heartbeat: waits on kim's events (the
@@ -58,6 +60,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { flags } from "./args.mjs";
 import { browserCommand } from "./browser.mjs";
+import { checkRefusal, runChecks } from "./checks.mjs";
 import {
   closeGate,
   decisionGate,
@@ -85,9 +88,11 @@ import {
 import { measures, reworkLinks } from "./measures.mjs";
 import { effectiveRanking, looksLikeScreens, pulls } from "./plan.mjs";
 import {
+  failureReport,
   readManifest,
   registerScriptTests,
   runScenarios,
+  unregisterScriptTests,
   walkthroughProblem,
 } from "./scenarios.mjs";
 import {
@@ -943,6 +948,13 @@ function rolePrompt(item, r) {
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
+    ...(r === "contract" && last?.event === "scenarios-wrong"
+      ? [
+          "",
+          `The item is already built${item.pr ? ` (PR #${item.pr})` : ""}, and ${last.by === "ci-fixer" ? "the CI fixer" : "the verifier"} found your hidden scenarios wrong, not the build${last.detail ? "" : " (its finding is in the item's history: factory status)"}.`,
+          "Fix the scenarios and their manifest where the finding is right, keeping to the agreed examples, and don't change the build: they should pass on the PR's commit wherever the build meets the examples. Then send contract-ok, which sends the item straight back to verify. If the finding is wrong, or fixing it needs examples the owner never agreed, send contract-drift instead.",
+        ]
+      : []),
     "",
     brief,
   ].join("\n");
@@ -952,9 +964,9 @@ const ROLE_EVENTS = {
   contract: ["contract-ok", "contract-drift", "blocked"],
   designer: ["mockup-ready", "blocked"],
   builder: ["built", "blocked"],
-  verifier: ["verify-pass", "verify-fail", "blocked"],
+  verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
   design: ["design-pass", "design-fail", "blocked"],
-  "ci-fixer": ["fixed", "blocked"],
+  "ci-fixer": ["fixed", "scenarios-wrong", "blocked"],
 };
 
 // A role's model: the project's (its config's `models.roles`), but the builder's is the item's
@@ -994,6 +1006,10 @@ function launch(item, { dryRun } = {}) {
 
 // After the verdict, the verified scenarios join the PR as regression tests. That commit adds only
 // the scenario files, exactly as run, so the verdict moves to it; anything else means verifying again.
+// A second adoption (the contract fixed the scenarios after they joined the PR, on scenarios-wrong)
+// changes only what the contract changed, and takes out of the PR any file it adopted before that
+// the manifest no longer names, so a removed or renamed scenario doesn't stay behind as a stale test.
+// The commit is checked before it is made, so a wrong one is never pushed.
 function adoptScenarios(item) {
   const m = readManifest(item.id);
   const git = (...a) => sh("git", a, { cwd: item.worktree }).trim();
@@ -1014,16 +1030,21 @@ function adoptScenarios(item) {
     );
   }
   const targets = m.files.map((f) => f.to);
+  const stale = (item.scenarioFiles ?? []).filter(
+    (f) => !targets.includes(f) && existsSync(join(item.worktree, f)),
+  );
+  for (const f of stale) git("rm", "-q", "--", f);
   // A script test runs in CI only if the project's script names it (its `scenarios.listTests`).
   const pkgFile = join(item.worktree, "package.json");
-  const pkg =
-    P.scenarios.listTests && existsSync(pkgFile)
-      ? registerScriptTests(
-          readFileSync(pkgFile, "utf8"),
-          targets,
-          P.scenarios.listTests,
-        )
-      : null;
+  let pkg = null;
+  if (P.scenarios.listTests && existsSync(pkgFile)) {
+    const text = readFileSync(pkgFile, "utf8");
+    const dropped =
+      unregisterScriptTests(text, stale, P.scenarios.listTests) ?? text;
+    pkg =
+      registerScriptTests(dropped, targets, P.scenarios.listTests) ??
+      (dropped === text ? null : dropped);
+  }
   if (pkg) writeFileSync(pkgFile, pkg);
   // Formatted as the repo formats (its `commands.format`), so the copy matches what the builder
   // formatted.
@@ -1036,9 +1057,24 @@ function adoptScenarios(item) {
       // A file the formatter doesn't format stays as it is.
     }
   git("add", ...targets, ...(pkg ? ["package.json"] : []));
+  const adopted = { ...item, scenarioFiles: targets };
   // Already there, as on a second verify after a CI fix: the verdict stands as it is.
   if (!git("status", "--porcelain"))
-    return { ...item, verdict: { ...item.verdict, scenariosAdded: true } };
+    return {
+      ...adopted,
+      verdict: { ...item.verdict, scenariosAdded: true },
+    };
+  const allowed = new Set([
+    ...targets,
+    ...stale,
+    ...(pkg ? ["package.json"] : []),
+  ]);
+  const changed = git("diff", "--cached", "--name-only")
+    .split("\n")
+    .filter(Boolean);
+  const other = changed.filter((f) => !allowed.has(f));
+  if (other.length)
+    throw new Error(`the scenario commit would change ${other.join(", ")}`);
   git(
     "commit",
     "-m",
@@ -1048,14 +1084,10 @@ function adoptScenarios(item) {
   );
   git("push", "origin", "HEAD");
   const sha = git("rev-parse", "HEAD");
-  const changed = git("diff", "--name-only", `${item.verdict.sha}..${sha}`)
-    .split("\n")
-    .filter(Boolean)
-    .sort();
-  const expected = [...targets, ...(pkg ? ["package.json"] : [])].sort();
-  if (JSON.stringify(changed) !== JSON.stringify(expected))
-    throw new Error(`the scenario commit changed ${changed.join(", ")}`);
-  return { ...item, verdict: { ...item.verdict, sha, scenariosAdded: true } };
+  return {
+    ...adopted,
+    verdict: { ...item.verdict, sha, scenariosAdded: true },
+  };
 }
 
 // GitHub's ci_finished event follows one PR, so each item waiting on CI gets a one-off automation
@@ -1573,7 +1605,31 @@ const commands = {
       repeat: f.repeat === true,
       deploy: !!P.deploy,
     });
-    next = noteLast(next, { summary: summary?.slice(0, 500) });
+    // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
+    // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
+    // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,
+    // and the skip is kept in the item's history.
+    const checked = ["built", "fixed"].includes(type);
+    if (f["skip-checks"] === true && !checked)
+      throw new TransitionError("--skip-checks is only for built and fixed");
+    const skipChecks = checked && f["skip-checks"] === true;
+    if (skipChecks && caller)
+      throw new TransitionError(
+        `--skip-checks may be sent only from outside an item's workspace (by the coordinator); run the project's checks and fix what they report`,
+      );
+    if (checked && !skipChecks && P.checks.built.length) {
+      const failed = runChecks(P.checks.built, {
+        cwd: item.worktree,
+        home: home(),
+      });
+      if (failed) throw new TransitionError(checkRefusal(type, failed));
+    }
+    next = noteLast(next, {
+      skipChecks: skipChecks || null,
+      summary: summary?.slice(0, 500),
+      // Who found the scenarios wrong, for the contract's prompt.
+      by: type === "scenarios-wrong" && caller ? role(caller) : null,
+    });
     // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item:
     // a factory-fix issue, which goes first in the queue, and the owner told it is the factory's.
     if (type === "blocked" && f.factory === true) {
@@ -1631,7 +1687,7 @@ const commands = {
     console.log(
       `running ${item.id}'s scenarios at ${sha} from a clean checkout (installs first; takes a while)`,
     );
-    const result = runScenarios({
+    const { failure, ...result } = runScenarios({
       id: item.id,
       sha,
       repoRoot: ROOT,
@@ -1643,12 +1699,13 @@ const commands = {
     const fresh = load();
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
     save(fresh);
-    // The log may quote the scenarios; print only its tail, as CI would show a failing test.
-    const tail = readFileSync(result.log, "utf8")
-      .split("\n")
-      .slice(-40)
-      .join("\n");
-    console.log(result.passed ? `PASS at ${sha}` : `FAIL at ${sha}\n${tail}`);
+    // A fail prints the failing step's whole output, as CI shows a failing job: every failing
+    // test's name and message, not just the last ones. The run's whole log stays in the home.
+    console.log(
+      result.passed
+        ? `PASS at ${sha}`
+        : `FAIL at ${sha}\n${failureReport(failure)}`,
+    );
     if (result.videos) console.log(`walkthrough videos saved for the owner`);
     if (!result.passed) process.exitCode = 1;
   },

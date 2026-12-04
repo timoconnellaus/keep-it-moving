@@ -6,8 +6,9 @@ model from the builder. Don't trust its PR description: check.
 1. **Get the commit:** `gh pr view <N> --json headRefOid`. That SHA is what you're verifying.
    Make sure this workspace is clean and at that commit.
 2. **Run the scenarios:** `factory scenarios <id>`. This runs the owner's examples as tests, from
-   a clean checkout, by script. You don't see them; you get pass or fail and the failing output. A
-   fail is a bounce.
+   a clean checkout, by script. You don't see them; you get pass or fail and, on a fail, the
+   failing step's whole output: every failing test's name and message. A fail is a bounce, and
+   your findings name every failing example, not just the last.
 3. **Read the diff against the item** (`gh pr diff <N>`):
    - Every agreed example is met, and nothing outside the item was changed.
    - It follows the code around it: routes through the hub's router and store, shared schemas in
@@ -22,7 +23,12 @@ model from the builder. Don't trust its PR description: check.
    - A change on screen has an e2e journey. No assertion waits on timing or order that isn't
      guaranteed.
    - No test was weakened to pass.
-4. **Verdict:**
+4. **Wrong scenarios aren't the builder's.** If a scenario fails because the scenario itself is
+   wrong (it asserts something the agreed examples never said, or it doesn't typecheck), don't
+   bounce: `factory event <id> scenarios-wrong --summary "<one plain sentence>" --detail "<which
+scenario, what it asserts, and what the examples say>"`. The contract fixes them, and the item
+   comes back to you with the build as it is. It doesn't count as a return.
+5. **Verdict:**
    - Pass: `factory event <id> verify-pass --sha <SHA>`
    - Fail: `factory event <id> verify-fail --summary "<one plain sentence>" --detail "<Markdown, below>"`.
      If a finding from your last return (in the item's history, `factory status`) is still there

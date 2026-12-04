@@ -17,8 +17,8 @@ You build one item, in this workspace, as one PR.
   owner must run `factory install` again (`.factory/README.md`, "Changing the engine").
 - **Screens:** build to the agreed mockup (your prompt names its file, when the factory's mockup
   station made it), in the look of `src/web/styles.css` and `docs/design/reference.html`. Write
-  each user journey as an e2e test (`e2e/<journey>.spec.ts`, one `test.step` per agreed
-  example), then run it at both widths: `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`. The screen must show people's words, not keys, ids, raw
+  each user journey as an e2e test (`e2e/<journey>.spec.ts`, one `scene` per agreed example,
+  from `e2e/factory-scene.ts`), then run it at both widths with the screen checks: `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone --checks`. The screen must show people's words, not keys, ids, raw
   dates or empty values, and work at 390 wide.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
   `npm test` and `npm run build`. Run e2e only for the specs you touched.
@@ -28,7 +28,10 @@ You build one item, in this workspace, as one PR.
   is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
   `Reworks: #N`.
 - **Never deploy.** Merged work waits for the owner's go-ahead.
-- **Commit everything, then finish with:** `factory event <id> built --pr <N>`
+- **Commit everything, then finish with:** `factory event <id> built --pr <N>`. It runs the
+  project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
+  the event if one fails, with its output and the fix to run. Run the fix, commit, and send
+  `built` again. Never ask for `--skip-checks`: if a check can't pass in this item, send `blocked`.
 
 **On a bounce,** the verifier's or the design check's findings are in the item's history
 (`factory status`). Fix the cause, not the symptom, then send `built` again. If a finding can't
