@@ -98,10 +98,12 @@ import {
 import {
   acquireUpdateLock,
   autoUpdateBlocked,
+  belowMinimum,
   checkForUpdate,
   decideUpdate,
   readBuild,
   readUpdateState,
+  TOO_OLD_HINT,
   UPDATE_HINT,
   updateDue,
   updateLocked,
@@ -1035,10 +1037,13 @@ async function factoryCommand(action: string | undefined, args: string[]) {
   if (action === "upload") {
     const files = named.slice(1);
     if (!files.length) throw new Error("Name the files to upload");
-    const uploaded = [];
-    for (const file of files)
-      uploaded.push({ file, ...(await uploadFactoryFile(id, resolve(file))) });
-    return output({ files: uploaded });
+    const uploaded = await uploadFactoryFiles(
+      id,
+      files.map((file) => ({ file: resolve(file) })),
+    );
+    return output({
+      files: files.map((file, n) => ({ file, ...uploaded[n]! })),
+    });
   }
   if (action === "ranking") return output(await api(`${path}/ranking`));
   if (action === "wait") return output(await factoryWait(id, path, args));
@@ -1163,75 +1168,194 @@ async function readJsonFile(file: string): Promise<unknown> {
 /**
  * Uploads every `file` a state or gate names (a walkthrough part's video,
  * a mockup option), relative to its JSON, and puts the blob in its place.
+ * One `missing` request asks which of them the factory lacks.
  */
 async function withUploads(
   id: string,
   value: unknown,
   base: string,
 ): Promise<unknown> {
-  if (Array.isArray(value))
-    return Promise.all(value.map((item) => withUploads(id, item, base)));
-  if (!value || typeof value !== "object") return value;
-  const entries = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(entries))
-    if (key !== "file") out[key] = await withUploads(id, item, base);
-  if (typeof entries.file !== "string") return out;
-  const uploaded = await uploadFactoryFile(
-    id,
-    resolve(base, entries.file),
-    typeof entries.contentType === "string" ? entries.contentType : undefined,
-  );
-  return { ...out, blob: uploaded.blob, contentType: uploaded.contentType };
+  const named: Array<{ file: string; type?: string | undefined }> = [];
+  const visit = (item: unknown) => {
+    if (Array.isArray(item)) return item.forEach(visit);
+    if (!item || typeof item !== "object") return;
+    const entries = item as Record<string, unknown>;
+    for (const [key, child] of Object.entries(entries))
+      if (key !== "file") visit(child);
+    if (typeof entries.file === "string")
+      named.push({
+        file: resolve(base, entries.file),
+        type:
+          typeof entries.contentType === "string"
+            ? entries.contentType
+            : undefined,
+      });
+  };
+  visit(value);
+  const uploaded = await uploadFactoryFiles(id, named);
+  let next = 0;
+  const replace = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(replace);
+    if (!item || typeof item !== "object") return item;
+    const entries = item as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(entries))
+      if (key !== "file") out[key] = replace(child);
+    if (typeof entries.file !== "string") return out;
+    const { blob, contentType } = uploaded[next++]!;
+    return { ...out, blob, contentType };
+  };
+  return replace(value);
+}
+
+/** A file's blob id, by its path, as last hashed: kept while its size and time stay. */
+interface HashCache {
+  [file: string]: {
+    size: number;
+    mtimeMs: number;
+    kid: string | null;
+    blob: string;
+  };
+}
+const HASH_CACHE_ENTRIES = 5_000;
+const hashCacheFile = () =>
+  join(envPaths("keep-it-moving").config, "factory-file-hashes.json");
+function readHashCache(): HashCache {
+  try {
+    return JSON.parse(readFileSync(hashCacheFile(), "utf8")) as HashCache;
+  } catch {
+    return {};
+  }
+}
+function writeHashCache(cache: HashCache) {
+  const names = Object.keys(cache);
+  const kept: HashCache = {};
+  for (const name of names.slice(-HASH_CACHE_ENTRIES))
+    kept[name] = cache[name]!;
+  try {
+    const file = hashCacheFile();
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, JSON.stringify(kept), { mode: 0o600 });
+  } catch {
+    /* only a cache */
+  }
 }
 
 /**
- * One file into the factory's storage, sealed with its key when it has
- * one. Its id is a hash of the file, so a file already there isn't sent.
+ * Files into the factory's storage, sealed with its key when it has one.
+ * Their ids are hashes of the files (cached by size and time), so one
+ * `missing` request finds those already there, and those aren't sent.
  */
-async function uploadFactoryFile(
+async function uploadFactoryFiles(
   id: string,
-  file: string,
-  type?: string,
-): Promise<{
-  blob: string;
-  contentType: string;
-  size: number;
-  uploaded: boolean;
-}> {
-  const contentType =
-    type ?? MEDIA_BY_EXTENSION[file.slice(file.lastIndexOf(".")).toLowerCase()];
-  if (!contentType || !(BLOB_TYPES as readonly string[]).includes(contentType))
-    throw new Error(
-      `${file}: a factory takes ${Object.keys(MEDIA_BY_EXTENSION).join(", ")} files`,
-    );
-  const bytes = new Uint8Array(readFileSync(file));
-  if (bytes.length > FACTORY_FILE_MAX)
-    throw new Error(
-      `${file} is ${(bytes.length / 1024 / 1024).toFixed(1)} MB; a factory takes files up to 25 MB`,
-    );
+  named: Array<{ file: string; type?: string | undefined }>,
+): Promise<
+  Array<{ blob: string; contentType: string; size: number; uploaded: boolean }>
+> {
+  if (!named.length) return [];
   const key = await encryption.factoryKey(id);
-  const blob = await blobId(bytes, key);
-  const path = `/api/sessions/factories/${encodeURIComponent(id)}/blobs`;
-  const { missing } = (await rawApi(`${path}/missing`, {
-    method: "POST",
-    body: JSON.stringify({ ids: [blob] }),
-  })) as { missing: string[] };
-  if (missing.includes(blob)) {
-    const body = key ? await sealBytes(key, bytes) : bytes;
-    const response = await authorizedFetch(`${path}/${blob}`, {
-      method: "PUT",
-      body,
-      headers: { "content-type": contentType },
-    });
-    if (!response.ok) throw await apiError(response);
+  const kid = key?.kid ?? null;
+  const cache = readHashCache();
+  let cacheChanged = false;
+  const files = [];
+  for (const { file, type } of named) {
+    const contentType =
+      type ??
+      MEDIA_BY_EXTENSION[file.slice(file.lastIndexOf(".")).toLowerCase()];
+    if (
+      !contentType ||
+      !(BLOB_TYPES as readonly string[]).includes(contentType)
+    )
+      throw new Error(
+        `${file}: a factory takes ${Object.keys(MEDIA_BY_EXTENSION).join(", ")} files`,
+      );
+    const { size, mtimeMs } = statSync(file);
+    if (size > FACTORY_FILE_MAX)
+      throw new Error(
+        `${file} is ${(size / 1024 / 1024).toFixed(1)} MB; a factory takes files up to 25 MB`,
+      );
+    const cached = cache[file];
+    let blob: string;
+    if (
+      cached &&
+      cached.size === size &&
+      cached.mtimeMs === mtimeMs &&
+      cached.kid === kid
+    )
+      blob = cached.blob;
+    else {
+      blob = await blobId(new Uint8Array(readFileSync(file)), key);
+      delete cache[file];
+      cache[file] = { size, mtimeMs, kid, blob };
+      cacheChanged = true;
+    }
+    files.push({ file, contentType, size, blob });
   }
-  return {
+  if (cacheChanged) writeHashCache(cache);
+
+  const path = `/api/sessions/factories/${encodeURIComponent(id)}/blobs`;
+  const ids = [...new Set(files.map((file) => file.blob))];
+  const missing = new Set<string>();
+  for (let start = 0; start < ids.length; start += 1_000) {
+    const answer = (await rawApi(`${path}/missing`, {
+      method: "POST",
+      body: JSON.stringify({ ids: ids.slice(start, start + 1_000) }),
+    })) as { missing: string[] };
+    for (const blob of answer.missing) missing.add(blob);
+  }
+  const sent = new Set<string>();
+  for (const { file, contentType, blob } of files) {
+    if (!missing.has(blob) || sent.has(blob)) continue;
+    const bytes = new Uint8Array(readFileSync(file));
+    // Changed since it was hashed: its id would no longer be its hash.
+    if ((await blobId(bytes, key)) !== blob) {
+      delete cache[file];
+      writeHashCache(cache);
+      throw new Error(`${file} changed while it was being uploaded; try again`);
+    }
+    await uploadFactoryFile(
+      `${path}/${blob}`,
+      key ? await sealBytes(key, bytes) : bytes,
+      contentType,
+    );
+    sent.add(blob);
+  }
+  return files.map(({ blob, contentType, size }) => ({
     blob,
     contentType,
-    size: bytes.length + (key ? SEALED_BLOB_OVERHEAD : 0),
-    uploaded: missing.includes(blob),
-  };
+    size: size + (key ? SEALED_BLOB_OVERHEAD : 0),
+    uploaded: missing.has(blob),
+  }));
+}
+
+/** Refusals another try wouldn't change. */
+const FINAL_UPLOAD_STATUS = new Set([401, 402, 403, 404, 411, 413, 415]);
+
+/** One file's bytes; an upload cut off (or failed on the way) is sent once more. */
+async function uploadFactoryFile(
+  path: string,
+  body: Uint8Array,
+  contentType: string,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    let response: Response;
+    try {
+      response = await authorizedFetch(path, {
+        method: "PUT",
+        body: body as Uint8Array<ArrayBuffer>,
+        headers: { "content-type": contentType },
+      });
+    } catch (error) {
+      if (attempt < 2) continue;
+      throw error;
+    }
+    if (response.ok) return;
+    if (attempt < 2 && !FINAL_UPLOAD_STATUS.has(response.status)) {
+      await response.body?.cancel().catch(() => undefined);
+      continue;
+    }
+    throw await apiError(response);
+  }
 }
 
 /**
@@ -3540,7 +3664,10 @@ function housekeeping(group: string | undefined) {
         state: readUpdateState(stateFile),
         locked: updateLocked(configFile("update.lock")),
       });
-      if (decision === "hint") process.stderr.write(`${UPDATE_HINT}\n`);
+      if (decision === "hint")
+        process.stderr.write(
+          `${belowMinimum(current, latest) ? TOO_OLD_HINT : UPDATE_HINT}\n`,
+        );
       if (decision === "auto" && latest)
         process.stderr.write(
           `kim: updating in the background (log: ${startBackgroundUpdate(["--build", latest.build])})\n`,
@@ -4056,7 +4183,7 @@ out in the project's repo. docs/factory.md has the state's JSON schema and the e
   factory upload [<factory>] <file>…   upload files (up to 25 MB each); prints each one's blob id
   factory ranking [<factory>]   the stages in the order to work them: the owner's ranking, then yours
   factory wait [<factory>] [--ack <cursor>] [--timeout MS]   blocks until there are events: gate.decided,
-    ranking.changed, line.stopped, line.running and github.*; prints {cursor, events}. Events come
+    ranking.changed, line.stopped, line.running, deploy.requested and github.*; prints {cursor, events}. Events come
     again until acknowledged: pass the cursor as --ack on the next wait, or \`factory ack\`
   factory ack [<factory>] <cursor>   acknowledge every event up to the cursor
   factory stop [<factory>] --reason <text> | run [<factory>]   stop or restart the line, as the owner

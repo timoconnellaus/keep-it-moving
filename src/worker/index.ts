@@ -47,6 +47,7 @@ import {
   putSnapshot,
 } from "./snapshots.js";
 import { HOOK_MAX_BYTES } from "../server/factoryRoutes.js";
+import { getBlob, isBlobRead, isBlobUpload, putBlob } from "./factoryBlobs.js";
 import { DESIGN_VIEWER_PATH } from "../server/designPage.js";
 import {
   linkedEmails,
@@ -178,6 +179,8 @@ const agentApi: ExportedHandler<Env> = {
     if (keys) return keys;
     // A session's transcript goes to the bucket, not through the hub.
     if (isSnapshotUpload(path)) return putSnapshot(request, env, email);
+    // So does a factory's file: the hub only checks and records it.
+    if (isBlobUpload(request.method, path)) return putBlob(request, env, email);
     // Interviews sent to this user live in their senders' hubs.
     if (isInbox(path))
       return inbox(forwardable(request), env, email, props.via);
@@ -417,6 +420,8 @@ const site: ExportedHandler<Env> = {
     }
     if (isSnapshotRead(url.pathname))
       return getSnapshot(request, env, workspace);
+    if (isBlobRead(request.method, url.pathname))
+      return getBlob(request, env, workspace);
     if (request.method === "POST" && BROWSER_ASSIGN.test(url.pathname))
       return assign(
         env,

@@ -7,7 +7,8 @@
  *
  * It stamps the package with a build id, a hash of its contents, in
  * build.json, and writes the same to cli-version.json beside the tarball,
- * which the site serves so `kim` can tell when it's out of date.
+ * which the site serves so `kim` can tell when it's out of date, with the
+ * oldest version it still serves (`minimum`).
  *
  *   node scripts/pack-cli.mjs [--out <file>]
  */
@@ -29,6 +30,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// The oldest CLI the service still serves: 0.2.0 is the first that waits
+// only over sockets, after the HTTP long-polls were retired (#69).
+const MINIMUM_CLI_VERSION = "0.2.0";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outFlag = process.argv.indexOf("--out");
 const out = resolve(
@@ -111,7 +115,12 @@ try {
   );
   mkdirSync(dirname(out), { recursive: true });
   copyFileSync(join(stage, packed.filename), out);
-  writeFileSync(join(dirname(out), "cli-version.json"), stamp);
+  // The site's copy also names the oldest CLI it still serves: older ones
+  // are told to run `kim update`.
+  writeFileSync(
+    join(dirname(out), "cli-version.json"),
+    `${JSON.stringify({ ...JSON.parse(stamp), minimum: MINIMUM_CLI_VERSION })}\n`,
+  );
   process.stdout.write(
     `${out}: ${packed.entryCount} files, ${packed.size} bytes; dependencies ${JSON.stringify(dependencies)}; ${stamp}`,
   );

@@ -64,6 +64,12 @@ function project(station, extra = {}) {
     pr: 31,
     ...extra,
   };
+  // The contract's interface.md, which contract-ok needs (i63).
+  mkdirSync(join(dir, "hidden", "scenarios", "i30"), { recursive: true });
+  writeFileSync(
+    join(dir, "hidden", "scenarios", "i30", "interface.md"),
+    "# Interface\n\n- `app.run(input)` returns the result.\n",
+  );
   mkdirSync(join(dir, "state"), { recursive: true });
   writeFileSync(
     join(dir, "state", "state.json"),
