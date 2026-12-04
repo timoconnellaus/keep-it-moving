@@ -2229,9 +2229,15 @@ main: ${m.mainGreen} of the last finished CI runs green`);
         const plist = join(dir, `${P.launchd.label}.plist`);
         mkdirSync(dir, { recursive: true });
         mkdirSync(dirname(P.launchd.log), { recursive: true });
-        writeFileSync(plist, launchAgent(P, { command }));
+        // macOS shows "App Background Activity" each time a changed agent is loaded, so an
+        // unchanged agent is left alone and restarted in place (kickstart doesn't re-register it).
+        const agent = launchAgent(P, { command });
+        const same = existsSync(plist) && readFileSync(plist, "utf8") === agent;
+        if (!same) writeFileSync(plist, agent);
         console.log(
-          `its heartbeat's launchd agent is ${plist} (logging to ${P.launchd.log}). Load it (again) with:\n  launchctl bootout gui/$(id -u)/${P.launchd.label}; launchctl bootstrap gui/$(id -u) ${JSON.stringify(plist)}`,
+          same
+            ? `its heartbeat's launchd agent ${plist} is unchanged. Restart it on the new engine with:\n  launchctl kickstart -k gui/$(id -u)/${P.launchd.label}`
+            : `its heartbeat's launchd agent is ${plist} (logging to ${P.launchd.log}). Load it (again) with:\n  launchctl bootout gui/$(id -u)/${P.launchd.label}; launchctl bootstrap gui/$(id -u) ${JSON.stringify(plist)}`,
         );
       }
     }
