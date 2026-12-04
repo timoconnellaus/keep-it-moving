@@ -286,6 +286,7 @@ function toItem(
     startedAt: item.history?.[0]?.at ?? null,
     finishedAt: finishedAt(item),
     tokens: tokens(item.worktree),
+    retro: toRetro(item.retro),
     waiting: item.waiting
       ? {
           reason: cut(cap(item.waiting.reason), 1000),
@@ -683,6 +684,7 @@ export function toSnapshot(
     mainBranch = "main",
     root = null,
     machine = machineNow(state),
+    changes = [],
   },
 ) {
   const gates = state.gates ?? {};
@@ -709,6 +711,7 @@ export function toSnapshot(
     line: toLine(state),
     machine: toMachine(machine),
     measures: toMeasures(measures),
+    changes: toChanges(changes),
     items: kept.map((i) =>
       toItem(i, {
         gates,
@@ -732,6 +735,49 @@ export function toSnapshot(
       .sort((a, b) => a.openedAt.localeCompare(b.openedAt))
       .slice(-200),
     deploy: toDeploy(state, kept),
+  };
+}
+
+// The machine's change log and this project's (changes.mjs), oldest first, as kim keeps it.
+function toChanges(changes) {
+  return (changes ?? [])
+    .filter((c) => Number.isInteger(c.n) && c.n >= 1)
+    .sort((a, b) => a.n - b.n)
+    .slice(-500)
+    .map((c) => ({
+      n: c.n,
+      at: c.at,
+      kind: c.kind,
+      text: cut(c.text, 300),
+      verdict: c.verdict ? cut(c.verdict, 1000) : null,
+    }));
+}
+
+// An item's quick retro, once it has a verdict: its cause, the issue it filed, its fix in words,
+// the action the owner can apply from kim, and when it was applied. Null before (or without) one.
+export function toRetro(retro) {
+  if (!retro?.cause) return null;
+  const a = retro.action;
+  const action =
+    a?.kind === "slots" && Number.isInteger(a.to) && a.to >= 1 && a.pool
+      ? { kind: "slots", pool: String(a.pool), to: a.to }
+      : a?.kind === "issue" && Number.isInteger(a.number) && a.number > 0
+        ? { kind: "issue", number: a.number }
+        : null;
+  return {
+    cause: cut(String(retro.cause), 200),
+    issue:
+      Number.isInteger(retro.issue) && retro.issue > 0 ? retro.issue : null,
+    fix: retro.fix ? cut(String(retro.fix), 1000) : null,
+    action,
+    applied: retro.applied?.at
+      ? {
+          at: retro.applied.at,
+          change: Number.isInteger(retro.applied.change)
+            ? retro.applied.change
+            : null,
+        }
+      : null,
   };
 }
 
