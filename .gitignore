@@ -8,3 +8,8 @@ coverage/
 *.sqlite*
 .wrangler/
 .dev.vars
+# End-to-end tests (playwright.config.ts): their local Worker's state, results and report.
+/e2e/.state/
+/test-results/
+/playwright-report/
+/blob-report/

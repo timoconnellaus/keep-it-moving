@@ -12,6 +12,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // The e2e journeys (e2e/*.spec.ts) are Playwright's: `npm run test:e2e`.
+    include: ["tests/**/*.test.{ts,tsx}"],
     // GitHub's runners are slower than a laptop: the CLI tests spawn processes and wait on
     // sockets, which can pass 5 s there.
     testTimeout: process.env.CI ? 30_000 : 5_000,

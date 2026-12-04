@@ -593,9 +593,26 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm run test:e2e
 ```
 
 The suite runs the hub and store on in-memory `node:sqlite`, and the CLI against them over real HTTP.
+
+### End-to-end tests
+
+```sh
+npx playwright install chromium   # once
+npm run test:e2e
+```
+
+`npm run test:e2e` runs the journeys in `e2e/` with Playwright against the real Worker and web app. It builds, then starts `wrangler dev --local` itself (`e2e/server.mjs`) with fresh state in `e2e/.state/` and an empty env file in place of your `.dev.vars`, so a run never touches keep-it-moving.zerobsai.com, Cloudflare or any real account. `npm test` (vitest) leaves `e2e/` alone. CI runs both.
+
+- **Sign-in.** The browser is signed in by `DEV_EMAIL` (`e2e@example.test`): on a loopback hostname the Worker treats every request as that address (`currentUser` in `src/worker/auth.ts`). It has no effect on any other hostname, so it can't sign anyone in on a deployment. The specs act as the agent with the real `kim` CLI (`e2e/helpers.ts`), signed in to the local Worker by `e2e/global-setup.ts` under a HOME of its own, so your own login is left alone. The setup also pushes the example factory (`docs/factory/example-state.json`).
+- **`E2E_PORT`** (default 5199) is the port the Worker listens on. A run refuses to start if something already listens there, rather than write into another checkout's Worker; pick another port, or set `E2E_REUSE_SERVER=1` to use a server you started yourself with `PORT=<port> node e2e/server.mjs`.
+- **`FACTORY_VIDEO=1`** records a video of every test at the viewport's size (1280×900 and 390×844), slowed so a person can follow it, and runs every test at both widths. The videos land in `test-results/<test>-<project>/video.webm`; a factory's walkthrough uploads them.
+- **Projects.** `desktop` (1280×900) runs every spec; `phone` (390×844, touch) runs only tests tagged `@phone`. Tag a test when its layout really differs on a phone (a sheet from the bottom, a list in place of a board), not by default.
+
+To write a journey, add one `e2e/<journey>.spec.ts` per thing a person does from start to end (answering an interview, working the factory floor), not one per screen. Make what it needs as the agent would, with `interview(title, questions)` or `kim(...args)` from `e2e/helpers.ts`, so each test starts from its own data; open the page by its path (`page.goto(path)`, or `factoryPath(...)` for the example factory); find things by role and accessible name; and check what the person sees, then that it was kept (reload, or ask the CLI). Run one with `npx playwright test e2e/<journey>.spec.ts`, and add `--project desktop` to skip the phone.
 
 ## Current limitations
 

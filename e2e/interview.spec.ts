@@ -1,0 +1,46 @@
+import { expect, test } from "@playwright/test";
+import { interview, kim } from "./helpers.js";
+
+// Answering an interview: the agent asks (kim question add), the person answers in the browser,
+// and the answers are kept: on the page after a reload, and for the agent.
+test("answering an interview", { tag: "@phone" }, async ({ page }) => {
+  const asked = interview("Plan the launch", [
+    {
+      type: "single-choice",
+      prompt: "Which day do we launch?",
+      options: ["Monday", "Wednesday", "Friday"],
+      default: "Wednesday",
+      recommendation: "Midweek leaves time to fix what breaks.",
+    },
+    { type: "text", prompt: "Who should hear first?" },
+  ]);
+  await page.goto(asked.path);
+
+  const day = page.locator("article.question", {
+    has: page.getByRole("heading", { name: "Which day do we launch?" }),
+  });
+  await expect(
+    day.getByText("Midweek leaves time to fix what breaks."),
+  ).toBeVisible();
+  await day.getByRole("button", { name: "Monday" }).click();
+  await day.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(day.getByLabel("Saved")).toBeVisible();
+
+  const who = page.locator("article.question", {
+    has: page.getByRole("heading", { name: "Who should hear first?" }),
+  });
+  await who.getByLabel("Your answer").fill("The beta testers");
+  await who.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(who.getByLabel("Saved")).toBeVisible();
+  await expect(page.getByText("2 of 2 answered")).toBeVisible();
+
+  await page.reload();
+  await expect(day.getByLabel("Saved")).toBeVisible();
+  await expect(day.getByText("Monday")).toBeVisible();
+  await expect(who.getByText("The beta testers")).toBeVisible();
+
+  // The agent sees the same answers.
+  const shown = JSON.stringify(kim("session", "show", asked.id));
+  expect(shown).toContain("Monday");
+  expect(shown).toContain("The beta testers");
+});
