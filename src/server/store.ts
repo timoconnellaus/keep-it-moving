@@ -162,11 +162,16 @@ export const LIMIT_REACHED = "Limit reached";
 
 /** 192 random bits, URL-safe: the secret part of a session's browser URL. */
 function sessionToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(24));
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  // Never starting with "-", so a command line can't read it as a flag: a
+  // draw that would is drawn again.
+  for (;;) {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const token = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    if (!token.startsWith("-")) return token;
+  }
 }
 
 /** What the assignee's agent hasn't been given yet; see inboxChanges. */

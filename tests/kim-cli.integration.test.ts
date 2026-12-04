@@ -597,6 +597,27 @@ describe("the inbox, as the assignee's agent", () => {
     ).rejects.toMatchObject({ stderr: expect.stringContaining("error") });
   });
 
+  for (const token of [
+    "--gjzhWbrxd1Fx_kJTd-2G9TSENiqXz3",
+    "-gjzhWbrxd1Fx_kJTd-2G9TSENiqXz3A",
+  ]) {
+    it(`reads an issued token starting with "${token.match(/^-+/)![0]}" as the interview, not a flag`, async () => {
+      const { run, sql, session, questions } = await inboxHarness();
+      sql.all("UPDATE sessions SET token = ? WHERE id = ?", token, session.id);
+      expect(await run("inbox", "show", token)).toMatchObject({ id: token });
+      expect(await run("draft", token, "1", "--note", "x")).toMatchObject({
+        question: { id: questions[0]!.id, number: 1 },
+        url: expect.stringContaining(token),
+      });
+      expect(await run("draft", token, "1", "--clear")).toMatchObject({
+        cleared: true,
+      });
+      expect(await run("draft", token, "2", "Welcome", "--send")).toMatchObject(
+        { sent: true, answer: { text: "Welcome" } },
+      );
+    });
+  }
+
   it("saves an artifact as served, with answers applied", async () => {
     const { run, store, session, mockup, questions } = await inboxHarness();
     store.answerQuestion(session.id, questions[1]!.id, { answer: "Welcome" });
