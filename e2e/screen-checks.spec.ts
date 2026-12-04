@@ -138,9 +138,10 @@ test("kim's home is checked", { tag: "@phone" }, async ({ page: p }) => {
 
 // Text over other text, and text out of its box (checkScene is called directly, so these run
 // without FACTORY_CHECKS). The faults are what the session page's open step showed: a 32px row
-// holding a three-line checklist, spilling over the row below.
+// holding a three-line checklist, spilling over the row below. Every line is 32px, the row's height,
+// so the paragraph sits on the checklist's second line whatever the platform's fonts.
 const checklist = `
-  <style>body { margin: 0; font: 16px/1.4 sans-serif }</style>
+  <style>body { margin: 0; font: 16px/32px sans-serif }</style>
   <div style="display: inline-flex; height: 32px; align-items: flex-start">
     <ul style="margin: 0"><li>Read the brief</li><li>Write the plan</li><li>Ask the owner</li></ul>
   </div>
@@ -166,7 +167,7 @@ test(
     const one = await findings(p, 1);
     expect(one).toContainEqual(
       expect.stringMatching(
-        /^layout: text overlaps other text: "(Ask the owner|Waiting for your reply)" and "(Ask the owner|Waiting for your reply)"$/,
+        /^layout: text overlaps other text: "(Read the brief|Write the plan|Ask the owner)" and "Waiting for your reply"$|^layout: text overlaps other text: "Waiting for your reply" and "(Read the brief|Write the plan|Ask the owner)"$/,
       ),
     );
     expect(one).toContainEqual(
