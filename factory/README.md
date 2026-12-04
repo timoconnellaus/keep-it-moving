@@ -187,9 +187,17 @@ A project with stages (agreed specs, built one step at a time) gives the engine 
         needs: [{ stage: 89, step: "2", raw: "89.2" }],
       },
     ],
+    summary: "…", // optional: what the stage is for, in Markdown
   },
 ];
 ```
+
+kim's page for a stage (`/f/<factory>/stages/<stage>`) shows its summary, its steps and its spec.
+The summary is `summary` when `stages.read` gives one; otherwise it is the text under the spec's
+first `## Goal` heading, up to the next `## ` heading; with neither there is none. Over 2,000
+characters it is cut at the last paragraph break before that, with "…". The spec itself (the
+`file`, read from the same worktree) goes to kim as a file when it is 1 MB or less, and the page
+links to it on GitHub (`https://github.com/<repo>/blob/<mainBranch>/<file>`).
 
 The engine reads them from the main branch as GitHub has it, never from the installed checkout's
 working tree, which may be on any branch or behind (`stages.mjs`, issue #73). Each command that
@@ -731,7 +739,8 @@ truth:
 - **After every change** it pushes its whole state to the project's factory in kim
   (`kim factory push`, from `kim.mjs`): the stations, the line, the measures, every item with its
   history, every unfinished stage with its steps (built, building, pulled forward or not built)
-  in the working order, and the gates. A push that fails never stops the line; it is logged.
+  in the working order, then the finished stages (200 stages at most), each step with its item,
+  and the gates. A push that fails never stops the line; it is logged.
 - **Each item's time and tokens** go with it: when it started (its first event), when it reached
   done or dropped, and the tokens its sessions used (`tokens.mjs`: the transcripts of every
   session run in its workspace, each counted once; input, cache writes and output, not cache

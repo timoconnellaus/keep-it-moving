@@ -14,7 +14,7 @@ import { save, shared } from "./store.mjs";
 // are none, so no stage step starts on a stale read; the next command tries again.
 let mainStages = null;
 
-const MAIN_CHECKOUT = () => join(shared(), "main");
+export const MAIN_CHECKOUT = () => join(shared(), "main");
 
 export function stagesFromMain() {
   if (!P.stages) return { stages: [], sha: null, error: null };

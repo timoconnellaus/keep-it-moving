@@ -792,48 +792,61 @@
       "title": "Stage 91: Trades setup",
       "state": "in-progress",
       "finishedAt": null,
+      "summary": "A trades business is ready to quote on the day it installs: its **trades**, its rates and its first quote template are set up from what it tells us.\n\nIt never starts from an empty screen.",
+      "spec": {
+        "blob": "ExampleSpecStage91ExampleSpec91x",
+        "contentType": "text/markdown"
+      },
+      "url": "https://github.com/example/app/blob/main/docs/stages/91-trades-setup.md",
       "steps": [
         {
           "id": "1",
           "title": "Step 1",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "2",
           "title": "Step 2",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": "F-108"
         },
         {
           "id": "3",
           "title": "Step 3",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": "F-107"
         },
         {
           "id": "4",
           "title": "Step 4",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": "F-114"
         },
         {
           "id": "5",
           "title": "Quote templates: list and editor",
           "state": "building",
-          "note": null
+          "note": null,
+          "item": "F-112"
         },
         {
           "id": "6",
           "title": "Invoice from a finished job",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": "F-117"
         },
         {
           "id": "7",
           "title": "Step 7",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         }
       ],
       "notes": [
@@ -854,60 +867,72 @@
       "title": "Stage 89: The trades product",
       "state": "in-progress",
       "finishedAt": null,
+      "summary": "The trades product: what a plumber or an electrician buys, in their own words.",
+      "spec": null,
+      "url": "https://github.com/example/app/blob/main/docs/stages/89-the-trades-product.md",
       "steps": [
         {
           "id": "1",
           "title": "Step 1",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "2",
           "title": "Step 2",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": "F-113"
         },
         {
           "id": "3",
           "title": "Job card: record page",
           "state": "pulled",
-          "note": null
+          "note": null,
+          "item": "F-115"
         },
         {
           "id": "4",
           "title": "Step 4",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "5",
           "title": "Step 5",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "6",
           "title": "Step 6",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "7",
           "title": "Step 7",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "8",
           "title": "Step 8",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "9",
           "title": "Step 9",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         }
       ],
       "notes": [
@@ -923,54 +948,65 @@
       "title": "Stage 78: General packs",
       "state": "in-progress",
       "finishedAt": null,
+      "summary": null,
+      "spec": null,
+      "url": null,
       "steps": [
         {
           "id": "1",
           "title": "Step 1",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "2",
           "title": "Step 2",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "3",
           "title": "Step 3",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "4",
           "title": "Step 4",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "5",
           "title": "Step 5",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "6",
           "title": "Notes without gym wording",
           "state": "pulled",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "7",
           "title": "Step 7",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "8",
           "title": "Step 8",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         }
       ],
       "notes": [
@@ -986,36 +1022,44 @@
       "title": "Stage 86: Screen patterns",
       "state": "not-started",
       "finishedAt": null,
+      "summary": null,
+      "spec": null,
+      "url": null,
       "steps": [
         {
           "id": "1",
           "title": "Step 1",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "2",
           "title": "Step 2",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "3",
           "title": "Step 3",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "4",
           "title": "Step 4",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "5",
           "title": "Step 5",
           "state": "not-built",
-          "note": null
+          "note": null,
+          "item": null
         }
       ],
       "notes": []
@@ -1025,42 +1069,51 @@
       "title": "Stage 88: Jobs and visits",
       "state": "finished",
       "finishedAt": "2026-11-28T06:00:00Z",
+      "summary": null,
+      "spec": null,
+      "url": null,
       "steps": [
         {
           "id": "1",
           "title": "Step 1",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "2",
           "title": "Step 2",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "3",
           "title": "Step 3",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "4",
           "title": "Step 4",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "5",
           "title": "Step 5",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "6",
           "title": "Step 6",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         }
       ],
       "notes": []
@@ -1070,54 +1123,65 @@
       "title": "Stage 87: Quotes",
       "state": "finished",
       "finishedAt": "2026-11-21T06:00:00Z",
+      "summary": null,
+      "spec": null,
+      "url": null,
       "steps": [
         {
           "id": "1",
           "title": "Step 1",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "2",
           "title": "Step 2",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "3",
           "title": "Step 3",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "4",
           "title": "Step 4",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "5",
           "title": "Step 5",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "6",
           "title": "Step 6",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "7",
           "title": "Step 7",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         },
         {
           "id": "8",
           "title": "Step 8",
           "state": "built",
-          "note": null
+          "note": null,
+          "item": null
         }
       ],
       "notes": []

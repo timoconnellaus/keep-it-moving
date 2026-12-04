@@ -37,6 +37,7 @@ export const BLOB_TYPES = [
   "image/webp",
   "image/gif",
   "image/svg+xml",
+  "text/markdown",
 ] as const;
 export const BlobTypeSchema = z.enum(BLOB_TYPES);
 
@@ -178,6 +179,15 @@ function schemas(text: Text) {
     title: text(200),
     state: z.enum(["not-started", "in-progress", "finished"]),
     finishedAt: IsoSchema.nullable().default(null),
+    // What the stage gives a business, as Markdown: its spec's Goal, or the config's summary.
+    summary: text(2_000).nullable().default(null),
+    // The spec as agreed, from the main branch; null when it is too long to send.
+    spec: z
+      .object({ blob: BlobIdSchema, contentType: z.literal("text/markdown") })
+      .nullable()
+      .default(null),
+    // The spec on GitHub.
+    url: text(2_000).nullable().default(null),
     steps: z
       .array(
         z.object({
@@ -185,6 +195,8 @@ function schemas(text: Text) {
           title: text(300),
           state: z.enum(["built", "building", "pulled", "not-built"]),
           note: text(300).nullable().default(null),
+          // The step's item: its open one, else the one done last.
+          item: FactoryIdSchema.nullable().default(null),
         }),
       )
       .max(100)

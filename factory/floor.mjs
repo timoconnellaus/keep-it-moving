@@ -31,7 +31,7 @@ import { gateFiles, ownerEvent, toSnapshot } from "./kim.mjs";
 import { launchMoved, machineNow, open, print } from "./line.mjs";
 import { apply, decisionOptions, TransitionError } from "./machine.mjs";
 import { measures, reworkLinks } from "./measures.mjs";
-import { stagePlan } from "./queue.mjs";
+import { MAIN_CHECKOUT, stagePlan } from "./queue.mjs";
 import { poolStatus } from "./slots.mjs";
 import { save, sessionsCap, shared } from "./store.mjs";
 
@@ -81,6 +81,9 @@ export function kimSnapshot(s) {
     plan: stagePlan(s),
     measures: floorMeasures(s),
     repo: s.kim.repo ?? P.repo,
+    mainBranch: P.mainBranch,
+    // The stages' specs are read from the engine's checkout of main (queue.mjs, stagesFromMain).
+    root: MAIN_CHECKOUT(),
     machine: {
       pools: poolStatus(s),
       sessions: { busy: machineNow(s).busy, max: sessionsCap() },

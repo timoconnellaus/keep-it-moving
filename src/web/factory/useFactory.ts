@@ -182,6 +182,8 @@ export interface OpenedBlob {
   type: string;
   /** An HTML mockup's source, to frame with `srcdoc`. */
   html: string | null;
+  // A Markdown file's text (a stage's spec).
+  text: string | null;
 }
 
 /** Fetched files, by factory and blob: a blob's id is a hash of its file. */
@@ -205,6 +207,7 @@ async function fetchBlob(view: FactoryView, blob: string): Promise<OpenedBlob> {
     url: URL.createObjectURL(new Blob([bytes], { type })),
     type,
     html: type === "text/html" ? new TextDecoder().decode(bytes) : null,
+    text: type === "text/markdown" ? new TextDecoder().decode(bytes) : null,
   };
 }
 

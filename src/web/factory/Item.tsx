@@ -16,6 +16,8 @@ import {
   sessionBadge,
   sessionUrl,
   safeHref,
+  stageStepOf,
+  stageUrl,
   foldDetail,
   type HistoryEvent,
   type HistoryFilter,
@@ -34,6 +36,17 @@ import {
 } from "./parts.js";
 import { relativeTime } from "../overview.js";
 import { useFactory, useNow } from "./useFactory.js";
+
+// Where the item came from; a stage's step links to that step on its stage's page.
+function Source({ view, source }: { view: FactoryView; source: string }) {
+  const at = stageStepOf(source);
+  if (!at) return <span>{source}</span>;
+  return (
+    <a className="pr-link" href={stageUrl(view.id, at.stage, at.step)}>
+      {source}
+    </a>
+  );
+}
 
 export function Item({ factory, item }: { factory: string; item: string }) {
   const page = useFactory(factory);
@@ -123,7 +136,7 @@ export function ItemView({
           <>
             <span className="item-id">{item.id}</span>
             <KindTag item={item} />
-            {item.source && <span>{item.source}</span>}
+            {item.source && <Source view={view} source={item.source} />}
             <Tags item={item} />
             <PrLink item={item} />
             {item.links.map((link, index) => (

@@ -85,6 +85,7 @@ import {
   writeFloorView,
 } from "../src/web/factory/logic.js";
 import { StageOrder } from "../src/web/factory/StageOrder.js";
+import { Stage } from "../src/web/factory/Stage.js";
 import { Home } from "../src/web/Home.js";
 
 const EXAMPLE: FactorySnapshot = FactorySnapshotSchema.parse(
@@ -1486,6 +1487,185 @@ describe("the item page", () => {
     const gates = screen.getByRole("region", { name: "Your gates" });
     expect(gates).toHaveTextContent("Decision");
     expect(gates).toHaveTextContent("Waiting for you");
+  });
+});
+
+// ------------------------------------------------------------------ a stage
+
+const SPEC = [
+  "# 91: Trades setup",
+  "",
+  "| Question | Sets |",
+  "| --- | --- |",
+  "| Your rate | The labour line |",
+  "",
+  "```ts",
+  "setup.answers = { rate: 120 };",
+  "```",
+  "",
+  "See [the packs decision](../adr/0042-packs.md).",
+].join("\n");
+
+// The spec's file, as the service sends it.
+function serveSpec(text = SPEC) {
+  const usual = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    String(input).includes("/blobs/")
+      ? ({
+          ok: true,
+          status: 200,
+          headers: new Headers({ "x-kim-content-type": "text/markdown" }),
+          arrayBuffer: async () => new TextEncoder().encode(text).buffer,
+        } as Response)
+      : usual(input, init),
+  );
+}
+
+describe("a stage's page", () => {
+  beforeEach(() => {
+    URL.createObjectURL ??= () => "blob:spec";
+    serveSpec();
+    window.location.hash = "";
+  });
+
+  it("shows the stage, its summary, each step's state and item, and its spec", async () => {
+    render(<Stage factory="fac" stage="91" />);
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Stage 91: Trades setup",
+      }),
+    ).toBeInTheDocument();
+    // The state is Stage order's badge; the line under the title is the count.
+    const head = screen
+      .getByRole("heading", { level: 1 })
+      .closest(".gate-head")!;
+    expect(head.querySelector(".state-badge.state-agent")).toHaveTextContent(
+      "In progress",
+    );
+    expect(head.querySelector(".gate-meta")).toHaveTextContent(
+      "4 of 7 steps built",
+    );
+    expect(screen.getByRole("region", { name: "Summary" })).toHaveTextContent(
+      "It never starts from an empty screen.",
+    );
+    const steps = screen.getByRole("region", { name: "Steps" });
+    const row = (id: string) => steps.querySelector(`#step-${id}`)!;
+    expect(row("5")).toHaveTextContent("Building");
+    expect(within(row("5") as HTMLElement).getByRole("link")).toHaveAttribute(
+      "href",
+      "/f/fac/items/F-112",
+    );
+    expect(within(row("1") as HTMLElement).queryByRole("link")).toBeNull();
+    expect(row("1")).toHaveTextContent("Built");
+    expect(row("7")).toHaveTextContent("Not built");
+    const spec = screen.getByRole("region", { name: "The spec" });
+    expect(
+      within(spec).getByRole("link", { name: "Open on GitHub" }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/example/app/blob/main/docs/stages/91-trades-setup.md",
+    );
+    expect(await within(spec).findByRole("table")).toHaveTextContent(
+      "Your rate",
+    );
+    expect(spec.querySelector("pre code")).toHaveTextContent("rate: 120");
+    expect(
+      within(spec).getByRole("link", { name: "the packs decision" }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/example/app/blob/main/docs/adr/0042-packs.md",
+    );
+  });
+
+  it("marks the step it was opened at", async () => {
+    window.location.hash = "#step-5";
+    Element.prototype.scrollIntoView = vi.fn();
+    render(<Stage factory="fac" stage="91" />);
+    const steps = await screen.findByRole("region", { name: "Steps" });
+    expect(steps.querySelector("#step-5")).toHaveClass("target");
+    expect(steps.querySelector("#step-4")).not.toHaveClass("target");
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("says so when the spec is too long, and when there is no such stage", async () => {
+    const { unmount } = render(<Stage factory="fac" stage="89" />);
+    const spec = await screen.findByRole("region", { name: "The spec" });
+    expect(spec).toHaveTextContent("This spec is too long to show here");
+    expect(
+      within(spec).getAllByRole("link", { name: "Open on GitHub" }),
+    ).toHaveLength(1);
+    unmount();
+    render(<Stage factory="fac" stage="999" />);
+    expect(
+      await screen.findByText("There's no stage 999 in this factory"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Back to Stage order" }),
+    ).toHaveAttribute("href", "/f/fac/stages");
+    expect(screen.queryByRole("region", { name: "Steps" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "The spec" })).toBeNull();
+  });
+
+  it("with no summary and no steps, has no Summary and says it lists none", async () => {
+    view = example();
+    const s86 = view.state!.stages.find((s) => s.id === "86")!;
+    s86.steps = [];
+    s86.summary = null;
+    render(<Stage factory="fac" stage="86" />);
+    const steps = await screen.findByRole("region", { name: "Steps" });
+    expect(steps).toHaveTextContent("This spec lists no steps");
+    expect(screen.queryByRole("region", { name: "Summary" })).toBeNull();
+  });
+
+  it("counts one step as a step, and badges a finished stage Finished", async () => {
+    view = example();
+    const s86 = view.state!.stages.find((s) => s.id === "86")!;
+    s86.steps = [{ ...s86.steps[0]!, state: "not-built" }];
+    const { unmount } = render(<Stage factory="fac" stage="86" />);
+    const head = (
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Stage 86: Screen patterns",
+      })
+    ).closest(".gate-head")!;
+    expect(head.querySelector(".gate-meta")).toHaveTextContent(
+      "0 of 1 step built",
+    );
+    expect(head.querySelector(".state-badge.state-done")).toHaveTextContent(
+      "Not started",
+    );
+    unmount();
+    render(<Stage factory="fac" stage="88" />);
+    const done = (
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Stage 88: Jobs and visits",
+      })
+    ).closest(".gate-head")!;
+    expect(done.querySelector(".state-badge.state-ok")).toHaveTextContent(
+      "Finished",
+    );
+  });
+
+  it("links Stage order's titles and an item's stage step to the stage's page", async () => {
+    render(<StageOrder factory="fac" />);
+    expect(
+      await screen.findByRole("link", { name: "Stage 91: Trades setup" }),
+    ).toHaveAttribute("href", "/f/fac/stages/91");
+    const finished = screen.getByRole("region", { name: "Finished stages" });
+    expect(
+      within(finished).getByRole("link", { name: "Stage 88: Jobs and visits" }),
+    ).toHaveAttribute("href", "/f/fac/stages/88");
+    cleanup();
+    render(<Item factory="fac" item="F-112" />);
+    expect(
+      await screen.findByRole("link", { name: "Stage 91, step 5" }),
+    ).toHaveAttribute("href", "/f/fac/stages/91#step-5");
+    // In kim's link style for the item's meta row, as its PR link is.
+    expect(screen.getByRole("link", { name: "Stage 91, step 5" })).toHaveClass(
+      "pr-link",
+    );
   });
 });
 
