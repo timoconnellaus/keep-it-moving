@@ -764,34 +764,6 @@ export const itemSessions = (
 ): FactorySession[] =>
   (view.sessions ?? []).filter((session) => session.item === item);
 
-/** What a settled request says: who answered it, and how. */
-export function settledWords(
-  last: NonNullable<FactorySession["lastApproval"]>,
-): string {
-  if (last.behavior === "expired")
-    return `${last.tool}: the request expired when the session restarted`;
-  const what = last.behavior === "allow" ? "Allowed" : "Denied";
-  const where =
-    last.by === "owner" ? "by you" : last.by === "orca" ? "in Orca" : "";
-  return `${what} ${last.tool}${where ? ` ${where}` : ""}`;
-}
-
-/** One thing the transcript shows. */
-export type TranscriptEntry =
-  | { kind: "user"; key: string; text: string }
-  | { kind: "assistant"; key: string; text: string }
-  | {
-      kind: "tool";
-      key: string;
-      id: string;
-      name: string;
-      summary: string;
-      input: string;
-      output: string | null;
-      error: boolean;
-    }
-  | { kind: "stop"; key: string; text: string };
-
 type Json = Record<string, unknown>;
 
 const textOf = (content: unknown): string => {
@@ -844,93 +816,6 @@ const pretty = (value: unknown) => {
     return String(value);
   }
 };
-
-/**
- * The transcript from a session's stream-json lines: user messages, the
- * assistant's text, tool calls with their results; thinking, system lines
- * and the control protocol are left out.
- */
-export function transcript(
-  lines: Array<string | undefined>,
-): TranscriptEntry[] {
-  const entries: TranscriptEntry[] = [];
-  const tools = new Map<string, Extract<TranscriptEntry, { kind: "tool" }>>();
-  lines.forEach((line, index) => {
-    if (!line) return;
-    let message: Json;
-    try {
-      message = JSON.parse(line) as Json;
-    } catch {
-      return;
-    }
-    const inner = (message.message ?? {}) as Json;
-    if (message.type === "user") {
-      const content = inner.content;
-      if (Array.isArray(content))
-        for (const block of content as Json[])
-          if (block?.type === "tool_result") {
-            const tool = tools.get(String(block.tool_use_id ?? ""));
-            if (tool) {
-              tool.output = pretty(
-                typeof block.content === "string" ||
-                  !Array.isArray(block.content)
-                  ? block.content
-                  : textOf(block.content),
-              );
-              tool.error = block.is_error === true;
-            }
-          }
-      const text = Array.isArray(content)
-        ? textOf(
-            (content as Json[]).filter(
-              (block) => block?.type !== "tool_result",
-            ),
-          )
-        : textOf(content);
-      if (text.trim()) entries.push({ kind: "user", key: `u${index}`, text });
-      return;
-    }
-    if (message.type === "assistant" && Array.isArray(inner.content)) {
-      (inner.content as Json[]).forEach((block, at) => {
-        if (
-          block?.type === "text" &&
-          typeof block.text === "string" &&
-          block.text.trim()
-        )
-          entries.push({
-            kind: "assistant",
-            key: `a${index}.${at}`,
-            text: block.text,
-          });
-        if (block?.type === "tool_use") {
-          const tool = {
-            kind: "tool" as const,
-            key: `t${index}.${at}`,
-            id: String(block.id ?? ""),
-            name: String(block.name ?? "Tool"),
-            summary: toolSummary(block.input),
-            input: pretty(block.input ?? {}),
-            output: null,
-            error: false,
-          };
-          tools.set(tool.id, tool);
-          entries.push(tool);
-        }
-      });
-      return;
-    }
-    if (message.type === "result")
-      entries.push({
-        kind: "stop",
-        key: `r${index}`,
-        text:
-          message.subtype === "success"
-            ? "Turn ended"
-            : `Turn ended: ${String(message.subtype ?? "stopped").replace(/_/g, " ")}`,
-      });
-  });
-  return entries;
-}
 
 /** Live lines into the ones held: each line has its place, so repeats land once. */
 export function mergeLines(
@@ -1128,8 +1013,11 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 
 const str = (value: unknown) => (typeof value === "string" ? value : null);
 
+// The words Claude Code itself opens a refused call's result with: the permission prompt's
+// "No", or a rule or mode that denies the tool. A command's own error ("Permission denied",
+// "connection refused") is a failure, not a refusal, so only the result's opening counts.
 const REFUSAL =
-  /permission|denied|rejected|refused|doesn't want to proceed|not allowed/i;
+  /^\s*(?:<tool_use_error>\s*)?(?:The user doesn't want to (?:proceed|take this action)|The tool use was rejected|Permission to use \S+(?: [^\n]*?)? (?:has been|was) denied)/i;
 
 function toolOf(block: Json, key: string): ChatTool {
   const name = String(block.name ?? "Tool");

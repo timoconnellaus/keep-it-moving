@@ -60,9 +60,7 @@ import {
   waitingCount,
   mergeLines,
   sessionBadge,
-  settledWords,
   toolSummary,
-  transcript,
   chat,
   decisionWords,
   sessionFigures,
@@ -1575,23 +1573,6 @@ function session(overrides: Partial<FactorySession> = {}): FactorySession {
 }
 
 describe("a session's transcript", () => {
-  it("shows messages and folded tool calls, without thinking, system lines or the control protocol", () => {
-    const entries = transcript(SESSION_LINES);
-    expect(entries.map((entry) => entry.kind)).toEqual([
-      "user",
-      "assistant",
-      "tool",
-      "stop",
-    ]);
-    expect(entries[2]).toMatchObject({
-      name: "Bash",
-      summary: "ls -la src",
-      output: "cli.ts\nweb",
-      error: false,
-    });
-    expect(JSON.stringify(entries)).not.toContain("secret plan");
-  });
-
   it("sums a tool call up by its command, file or pattern", () => {
     expect(toolSummary({ file_path: "/a/b.ts", content: "x" })).toBe("/a/b.ts");
     expect(toolSummary({ pattern: "TODO", path: "src" })).toBe("src");
@@ -1609,7 +1590,7 @@ describe("a session's transcript", () => {
     expect(heldThrough(lines)).toBe(5);
   });
 
-  it("names a session's state and who settled its last request", () => {
+  it("names a session's state", () => {
     expect(sessionBadge(session()).label).toBe("Stopped");
     expect(sessionBadge(session({ state: "live" })).label).toBe("Working");
     expect(sessionBadge(session({ state: "lost" })).label).toBe("Lost");
@@ -1627,16 +1608,6 @@ describe("a session's transcript", () => {
         }),
       ).label,
     ).toBe("Needs approval");
-    const last = { requestId: "r", tool: "Bash", at: "" };
-    expect(settledWords({ ...last, behavior: "allow", by: "orca" })).toBe(
-      "Allowed Bash in Orca",
-    );
-    expect(settledWords({ ...last, behavior: "deny", by: "owner" })).toBe(
-      "Denied Bash by you",
-    );
-    expect(settledWords({ ...last, behavior: "expired", by: null })).toMatch(
-      /expired/,
-    );
   });
 
   it("reads a session page's address, and words an approval that waits", () => {
@@ -1775,6 +1746,35 @@ const CHAT_LINES = [
 CHAT_LINES[CHAT_LINES.length - 3] = result("b3", "Not now", true);
 
 describe("a session's chat", () => {
+  it("counts a command's own permission error as failed, and only Claude's refusals as refused", () => {
+    const items = chat([
+      line({ type: "user", message: { role: "user", content: "Go" } }),
+      bash("x1", "./run.sh"),
+      result("x1", "bash: ./run.sh: Permission denied", true),
+      bash("x2", "git push"),
+      result("x2", "git@github.com: Permission denied (publickey).", true),
+      bash("x3", "curl -X POST localhost"),
+      result("x3", "curl: (7) Failed to connect: Connection refused", true),
+      bash("x4", "rm -rf dist"),
+      result(
+        "x4",
+        "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+        true,
+      ),
+      bash("x5", "npm publish"),
+      result(
+        "x5",
+        "Permission to use Bash with command npm publish has been denied.",
+        true,
+      ),
+    ]);
+    const step = items.find((item) => item.kind === "step")!;
+    expect(step).toMatchObject({ failed: 3, refused: 2 });
+    expect(
+      step.kind === "step" && step.tools.map((tool) => tool.refused),
+    ).toEqual([false, false, false, true, true]);
+  });
+
   it("groups the main session's calls into steps between words", () => {
     const items = chat(CHAT_LINES);
     expect(items.map((item) => item.kind)).toEqual([
