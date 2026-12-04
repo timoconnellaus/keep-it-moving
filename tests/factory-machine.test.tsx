@@ -1,9 +1,7 @@
-/** @vitest-environment jsdom */
-import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FactoryView } from "../src/shared/factory.js";
 import { LineBar, machineLine } from "../src/web/factory/parts.js";
@@ -12,6 +10,8 @@ import { hubHarness } from "./helpers/harness.js";
 // Issue #49: the floor's line bar shows the machine every project shares: each slot pool's runs
 // and waits, and the sessions every project works against the machine's cap. The snapshot is the
 // engine's own (factory/kim.mjs), read from a made-up engine home, pushed through the hub.
+// It runs in node: the hub harness needs node:sqlite, which a jsdom test can't load on CI's
+// Node 22, so the bar is rendered with react-dom/server and read as text.
 
 type ToSnapshot = (
   state: unknown,
@@ -20,7 +20,6 @@ type ToSnapshot = (
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
-  cleanup();
   while (cleanups.length) cleanups.pop()?.();
 });
 
@@ -117,11 +116,19 @@ describe("the machine on the floor", () => {
       await call("GET", `/api/browser/factories/${id}`)
     ).json() as FactoryView;
 
-    render(<LineBar view={view} />);
-    const bar = screen.getByRole("region", { name: "The line" });
-    expect(bar).toHaveTextContent("heavy: 3 running, 1 waiting");
-    expect(bar).toHaveTextContent("Sessions 18 of 20 on this machine");
-    expect(bar).toHaveTextContent("browser: none running");
+    expect(view.state?.machine?.pools).toContainEqual({
+      name: "heavy",
+      size: 3,
+      running: 3,
+      waiting: 1,
+    });
+    expect(view.state?.machine?.sessions).toEqual({ busy: 18, max: 20 });
+    const html = renderToStaticMarkup(<LineBar view={view} />);
+    expect(html).toMatch(/<section[^>]*aria-label="The line"/);
+    const bar = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(bar).toContain("heavy: 3 running, 1 waiting");
+    expect(bar).toContain("Sessions 18 of 20 on this machine");
+    expect(bar).toContain("browser: none running");
   });
 
   it("words a pool with nobody waiting, and says nothing when the engine sent no machine", () => {
