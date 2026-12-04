@@ -487,3 +487,21 @@ test("the stand-in sends a factory chat of any installed project to the relay, w
   );
   assert.equal(run(join(dir, "elsewhere")), "real --input-format stream-json");
 });
+
+test("the verifier's model is the other model from the builder unless the config names one", () => {
+  const plain = validate({ name: "kim", repo: "me/kim" }, { root: "/r/kim" });
+  assert.equal(plain.models.roles.verifier, undefined);
+  const set = validate(
+    { name: "kim", repo: "me/kim", models: { roles: { verifier: "opus" } } },
+    { root: "/r/kim" },
+  );
+  assert.equal(set.models.roles.verifier, "opus");
+  assert.throws(
+    () =>
+      validate(
+        { name: "kim", repo: "me/kim", models: { roles: { verifier: "gpt" } } },
+        { root: "/r/kim" },
+      ),
+    /models\.roles\.verifier/,
+  );
+});
