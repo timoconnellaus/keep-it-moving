@@ -32,13 +32,18 @@ const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 // only by the sandbox.
 export function globsInto(text, factoryHome) {
   const tokens =
-    text.match(/(?:~|\$HOME|\$\{HOME\}|\/)[^\s"'`;|&<>()]*[*?[][^\s"'`;|&<>()]*/g) ?? [];
+    text.match(
+      /(?:~|\$HOME|\$\{HOME\}|\/)[^\s"'`;|&<>()]*[*?[][^\s"'`;|&<>()]*/g,
+    ) ?? [];
   for (const raw of tokens) {
     const pattern = raw.replace(/^(~|\$HOME|\$\{HOME\})/, homedir());
     try {
-      for (const hit of globSync(pattern)) if (isInside(hit, factoryHome)) return true;
+      for (const hit of globSync(pattern))
+        if (isInside(hit, factoryHome)) return true;
       continue; // Expanded: it reaches only what it matched.
-    } catch {}
+    } catch {
+      // Too wide to expand: the fixed prefix is checked below.
+    }
     // A pattern too wide to expand safely, whose fixed prefix could still reach the home.
     const fixed = pattern.slice(0, pattern.search(/[*?[]/));
     if (
@@ -67,7 +72,12 @@ export function compoundCall(command) {
 
 // `rules` are the project's (its config): `checks` ({ files, note }) are its screen checks, or
 // null; `tests` says which files are tests (TEST_FILE unless it names its own).
-export function decide(input, state, factoryHome, { checks = null, tests = null } = {}) {
+export function decide(
+  input,
+  state,
+  factoryHome,
+  { checks = null, tests = null } = {},
+) {
   if (input.tool_name === "Bash") {
     const compound = compoundCall(input.tool_input?.command);
     if (compound) return compound;
@@ -82,9 +92,13 @@ export function decide(input, state, factoryHome, { checks = null, tests = null 
   const name = basename(factoryHome);
   const homeRefs = [factoryHome, real(factoryHome), "FACTORY_HOME"];
   if (name.startsWith(".") && name.length > 4) homeRefs.push(name);
-  if (r !== "contract" && (homeRefs.some((h) => text.includes(h)) || globsInto(text, factoryHome)))
+  if (
+    r !== "contract" &&
+    (homeRefs.some((h) => text.includes(h)) || globsInto(text, factoryHome))
+  )
     return `The factory's home (hidden scenarios and state) is closed to the ${r} of ${item.id}.`;
-  const path = input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? "";
+  const path =
+    input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? "";
   if (WRITE_TOOLS.has(input.tool_name) && /(^|\/)\.claude\//.test(path))
     return "A factory session may not change its own Claude settings.";
   // The screen checks and their list of known problems are the factory's, changed only by a
@@ -94,7 +108,11 @@ export function decide(input, state, factoryHome, { checks = null, tests = null 
     item.kind !== "factory" &&
     r !== "contract" &&
     checks.files.test(
-      input.tool_name === "Bash" ? text : WRITE_TOOLS.has(input.tool_name) ? path : "",
+      input.tool_name === "Bash"
+        ? text
+        : WRITE_TOOLS.has(input.tool_name)
+          ? path
+          : "",
     ) &&
     (input.tool_name !== "Bash" || BASH_WRITE.test(text))
   )
@@ -119,9 +137,14 @@ if (
   let reason = null;
   try {
     const { project: flag } = takeProject(process.argv.slice(2));
-    const p = await loadProject(projectRoot({ flag, cwd: input.cwd ?? process.cwd() }));
+    const p = await loadProject(
+      projectRoot({ flag, cwd: input.cwd ?? process.cwd() }),
+    );
     useProject(p);
-    reason = decide(input, load(), home(), { checks: p.screens.checks, tests: p.guard.tests });
+    reason = decide(input, load(), home(), {
+      checks: p.screens.checks,
+      tests: p.guard.tests,
+    });
   } catch {
     reason = null; // A broken state file must not lock every session in the repo out.
   }

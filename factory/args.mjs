@@ -24,7 +24,11 @@ export function flags(argv) {
   for (let k = 0; k < argv.length; k++) {
     const a = argv[k];
     if (!a.startsWith("--")) out._.push(a);
-    else if (SWITCHES.includes(a) || k + 1 >= argv.length || argv[k + 1].startsWith("--"))
+    else if (
+      SWITCHES.includes(a) ||
+      k + 1 >= argv.length ||
+      argv[k + 1].startsWith("--")
+    )
       out[a.slice(2)] = true;
     else out[a.slice(2)] = argv[++k];
   }

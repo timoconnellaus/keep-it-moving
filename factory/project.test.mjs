@@ -35,7 +35,17 @@ function repo(dir, config) {
   writeFileSync(join(dir, ".factory", "config.mjs"), config);
   const git = (...a) => execFileSync("git", a, { cwd: dir, stdio: "ignore" });
   git("init", "-q", "-b", "main");
-  git("-c", "user.email=f@x", "-c", "user.name=f", "commit", "-q", "--allow-empty", "-m", "start");
+  git(
+    "-c",
+    "user.email=f@x",
+    "-c",
+    "user.name=f",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "start",
+  );
   return dir;
 }
 
@@ -53,7 +63,10 @@ test("a small config gets the engine's defaults, named after the project", () =>
   assert.equal(c.state, join(homedir(), ".local/share/kim-factory"));
   assert.equal(c.home, join(homedir(), ".kim-factory"));
   assert.equal(c.launchd.label, "dev.factory.kim");
-  assert.equal(c.launchd.log, join(homedir(), "Library/Logs/kim-factory/watch.log"));
+  assert.equal(
+    c.launchd.log,
+    join(homedir(), "Library/Logs/kim-factory/watch.log"),
+  );
   assert.equal(c.docs.roles, "/r/kim/.factory/roles");
   assert.equal(c.docs.readme, null);
   assert.equal(c.models.roles.builder, "opus");
@@ -73,10 +86,16 @@ test("a config's commands, browser commands, stages and checks come through as g
       repo: "me/shop",
       mainBranch: "trunk",
       commands: { install: "npm ci", lint: "npm run lint" },
-      browser: { e2e: { run: ["npx", "playwright", "test"] }, docs: { run: ["x"], chromium: false } },
+      browser: {
+        e2e: { run: ["npx", "playwright", "test"] },
+        docs: { run: ["x"], chromium: false },
+      },
       ports: { env: "PORT", browser: 5200, scenarios: 5300 },
       stages: { read, where: "docs/stages/" },
-      screens: { widths: { wide: 1440 }, checks: { files: /checks\.ts/, note: "checks.ts" } },
+      screens: {
+        widths: { wide: 1440 },
+        checks: { files: /checks\.ts/, note: "checks.ts" },
+      },
       models: { roles: { builder: "fable" } },
       kim: { factory: "f1" },
     },
@@ -84,7 +103,10 @@ test("a config's commands, browser commands, stages and checks come through as g
   );
   assert.equal(c.mainBranch, "trunk");
   assert.equal(c.scenarios.setup, "npm ci");
-  assert.deepEqual(c.browser.e2e, { run: ["npx", "playwright", "test"], chromium: true });
+  assert.deepEqual(c.browser.e2e, {
+    run: ["npx", "playwright", "test"],
+    chromium: true,
+  });
   assert.equal(c.browser.docs.chromium, false);
   assert.equal(c.stages.read, read);
   assert.equal(c.stages.next, null);
@@ -127,21 +149,32 @@ test("a bad config is refused with every problem named, by its setting", () => {
     "screens.widths.Desktop must be",
     "ports.browser must be a port number",
   ])
-    assert.ok(err.message.includes(bit), `missing "${bit}" in:\n${err.message}`);
+    assert.ok(
+      err.message.includes(bit),
+      `missing "${bit}" in:\n${err.message}`,
+    );
   assert.throws(() => validate([]), /export default an object/);
   assert.throws(
-    () => validate({ name: "a", repo: "me/a", paths: { state: "/r/a/state" } }, { root: "/r/a" }),
+    () =>
+      validate(
+        { name: "a", repo: "me/a", paths: { state: "/r/a/state" } },
+        { root: "/r/a" },
+      ),
     /paths.state must be outside the repository/,
   );
   assert.throws(
-    () => validate({ name: "a", repo: "me/a", paths: { state: "/s", home: "/s" } }),
+    () =>
+      validate({ name: "a", repo: "me/a", paths: { state: "/s", home: "/s" } }),
     /paths.home must not be the same folder/,
   );
 });
 
 test("loading: no config, a config that fails, and one with no default export each say so", async () => {
   const dir = tmp("no-config");
-  await assert.rejects(loadProject(dir), /no \.factory\/config\.mjs in .*a project needs one/);
+  await assert.rejects(
+    loadProject(dir),
+    /no \.factory\/config\.mjs in .*a project needs one/,
+  );
   mkdirSync(join(dir, ".factory"));
   writeFileSync(join(dir, ".factory", "config.mjs"), "export default {;\n");
   await assert.rejects(loadProject(dir), /config\.mjs doesn't load/);
@@ -156,13 +189,23 @@ test("--project is taken out of the arguments wherever it is", () => {
     project: "/r",
     argv: ["status", "--json"],
   });
-  assert.deepEqual(takeProject(["status"]), { project: null, argv: ["status"] });
-  assert.throws(() => takeProject(["status", "--project"]), /needs the project's folder/);
+  assert.deepEqual(takeProject(["status"]), {
+    project: null,
+    argv: ["status"],
+  });
+  assert.throws(
+    () => takeProject(["status", "--project"]),
+    /needs the project's folder/,
+  );
 });
 
 test("the launchd agent runs the project's heartbeat from its checkout, under its label", () => {
   const p = validate(
-    { name: "kim", repo: "me/kim", launchd: { label: "dev.kim.factory", log: "/logs/w.log" } },
+    {
+      name: "kim",
+      repo: "me/kim",
+      launchd: { label: "dev.kim.factory", log: "/logs/w.log" },
+    },
     { root: "/r/kim & co" },
   );
   const xml = launchAgent(p, { command: "/bin/factory", path: "/usr/bin" });
@@ -171,8 +214,14 @@ test("the launchd agent runs the project's heartbeat from its checkout, under it
     xml,
     /<string>\/bin\/factory<\/string>\s*<string>watch<\/string>\s*<string>--merge<\/string>\s*<string>--feed<\/string>\s*<string>--project<\/string>\s*<string>\/r\/kim &amp; co<\/string>/,
   );
-  assert.match(xml, /<key>WorkingDirectory<\/key><string>\/r\/kim &amp; co<\/string>/);
-  assert.match(xml, /<key>StandardOutPath<\/key><string>\/logs\/w\.log<\/string>/);
+  assert.match(
+    xml,
+    /<key>WorkingDirectory<\/key><string>\/r\/kim &amp; co<\/string>/,
+  );
+  assert.match(
+    xml,
+    /<key>StandardOutPath<\/key><string>\/logs\/w\.log<\/string>/,
+  );
 });
 
 test("two projects side by side: each found from its own checkouts, each with its own state", async () => {
@@ -183,23 +232,37 @@ test("two projects side by side: each found from its own checkouts, each with it
     const a = repo(join(base, "a"), config("alpha", join(base, "alpha")));
     const b = repo(join(base, "b"), config("beta", join(base, "beta")));
     // A worktree of alpha (as an item's workspace is): found as alpha, read from alpha's checkout.
-    execFileSync("git", ["worktree", "add", "-q", join(base, "a-item"), "-b", "item"], {
-      cwd: a,
-      stdio: "ignore",
-    });
+    execFileSync(
+      "git",
+      ["worktree", "add", "-q", join(base, "a-item"), "-b", "item"],
+      {
+        cwd: a,
+        stdio: "ignore",
+      },
+    );
     const pa = await loadProject(a);
     const pb = await loadProject(b);
     register(pa);
     register(pb);
-    assert.deepEqual(Object.keys(readRegistry().projects).sort(), ["alpha", "beta"]);
+    assert.deepEqual(Object.keys(readRegistry().projects).sort(), [
+      "alpha",
+      "beta",
+    ]);
     const env = {};
     assert.equal(projectRoot({ cwd: join(base, "a-item"), env }), a);
     assert.equal(projectRoot({ cwd: b, env }), b);
     assert.equal(projectRoot({ cwd: a, env: { FACTORY_PROJECT: b } }), b);
-    assert.throws(() => projectRoot({ cwd: base, env }), /which project\?.*alpha.*beta/);
+    assert.throws(
+      () => projectRoot({ cwd: base, env }),
+      /which project\?.*alpha.*beta/,
+    );
     // A third project can't share a state, a home or a launchd label.
     const c = validate(
-      { name: "gamma", repo: "me/gamma", paths: { state: pa.state, home: join(base, ".g") } },
+      {
+        name: "gamma",
+        repo: "me/gamma",
+        paths: { state: pa.state, home: join(base, ".g") },
+      },
       { root: join(base, "c") },
     );
     assert.throws(() => register(c), /gamma's state or home is alpha's too/);
@@ -235,16 +298,25 @@ test("the factory command keeps two projects apart, and install writes each one'
   delete env.FACTORY_PROJECT;
   delete env.FACTORY_REPO;
   const factory = (cwd, ...args) =>
-    execFileSync(process.execPath, [FACTORY, ...args], { cwd, env, encoding: "utf8" });
+    execFileSync(process.execPath, [FACTORY, ...args], {
+      cwd,
+      env,
+      encoding: "utf8",
+    });
   // A project's old shim folder (from before the engine served several) is kept up to date.
   mkdirSync(join(base, "alpha", "state", "shim"), { recursive: true });
   factory(a, "install");
   factory(base, "install", "--project", b);
-  const registry = JSON.parse(readFileSync(join(base, "engine", "projects.json"), "utf8"));
+  const registry = JSON.parse(
+    readFileSync(join(base, "engine", "projects.json"), "utf8"),
+  );
   assert.deepEqual(Object.keys(registry.projects).sort(), ["alpha", "beta"]);
   assert.ok(existsSync(join(base, "engine", "bin", "guard.mjs")));
   assert.ok(existsSync(join(base, "engine", "bin", "README.md")));
-  assert.match(readFileSync(join(base, "bin", "factory"), "utf8"), /engine\/bin\/factory\.mjs/);
+  assert.match(
+    readFileSync(join(base, "bin", "factory"), "utf8"),
+    /engine\/bin\/factory\.mjs/,
+  );
   for (const [name, root] of [
     ["alpha", a],
     ["beta", b],
@@ -256,21 +328,40 @@ test("the factory command keeps two projects apart, and install writes each one'
   const script = readFileSync(join(base, "engine", "shim", "claude"), "utf8");
   assert.ok(script.includes(join(base, "alpha", "state", "state.json")));
   assert.ok(script.includes(join(base, "beta", "state", "state.json")));
-  assert.equal(readFileSync(join(base, "alpha", "state", "shim", "claude"), "utf8"), script);
+  assert.equal(
+    readFileSync(join(base, "alpha", "state", "shim", "claude"), "utf8"),
+    script,
+  );
 
   // Each project's line, from its own checkout, in its own state.
   factory(a, "parallel", "3");
   factory(b, "line", "stop", "--detail", "beta is paused");
   assert.match(factory(a, "status"), /^line running · 3 at a time/);
-  assert.match(factory(b, "status"), /^line stopped: beta is paused · 1 at a time/);
-  assert.equal(JSON.parse(readFileSync(join(base, "alpha", "state", "state.json"), "utf8")).parallel, 3);
-  assert.equal(JSON.parse(readFileSync(join(base, "beta", "state", "state.json"), "utf8")).line, "stopped: beta is paused");
+  assert.match(
+    factory(b, "status"),
+    /^line stopped: beta is paused · 1 at a time/,
+  );
+  assert.equal(
+    JSON.parse(readFileSync(join(base, "alpha", "state", "state.json"), "utf8"))
+      .parallel,
+    3,
+  );
+  assert.equal(
+    JSON.parse(readFileSync(join(base, "beta", "state", "state.json"), "utf8"))
+      .line,
+    "stopped: beta is paused",
+  );
   // Browser runs are the machine's: set from one project, seen from the other.
   factory(a, "browsers", "4");
   assert.match(factory(b, "status"), /browsers 4 at a time/);
   // A project with no stages says so rather than reading another's.
   assert.throws(
-    () => execFileSync(process.execPath, [FACTORY, "add", "12.1"], { cwd: b, env, stdio: "pipe" }),
+    () =>
+      execFileSync(process.execPath, [FACTORY, "add", "12.1"], {
+        cwd: b,
+        env,
+        stdio: "pipe",
+      }),
     (e) => /beta has no stages/.test(String(e.stderr)),
   );
 });
@@ -279,7 +370,13 @@ test("the stand-in sends a factory chat of any installed project to the relay, w
   const dir = tmp("stand-in-two");
   const shim = join(dir, "shim");
   const fake = join(dir, "fake");
-  for (const d of [shim, fake, join(dir, "w-a"), join(dir, "w-b"), join(dir, "elsewhere")])
+  for (const d of [
+    shim,
+    fake,
+    join(dir, "w-a"),
+    join(dir, "w-b"),
+    join(dir, "elsewhere"),
+  ])
     mkdirSync(d, { recursive: true });
   const exe = (file, body) => {
     writeFileSync(file, `#!/bin/sh\n${body}\n`);
@@ -306,7 +403,10 @@ test("the stand-in sends a factory chat of any installed project to the relay, w
     writeFileSync(
       join(state, "state.json"),
       JSON.stringify(
-        { kim: name === "beta" ? { id: "fac-b" } : undefined, items: { [id]: item(id, worktree) } },
+        {
+          kim: name === "beta" ? { id: "fac-b" } : undefined,
+          items: { [id]: item(id, worktree) },
+        },
         null,
         2,
       ),
@@ -317,7 +417,9 @@ test("the stand-in sends a factory chat of any installed project to the relay, w
   mkdirSync(engine);
   writeFileSync(
     join(engine, "projects.json"),
-    JSON.stringify({ projects: Object.fromEntries(states.map((s) => [s.name, s])) }),
+    JSON.stringify({
+      projects: Object.fromEntries(states.map((s) => [s.name, s])),
+    }),
   );
   exe(
     join(shim, "claude"),
@@ -336,7 +438,13 @@ test("the stand-in sends a factory chat of any installed project to the relay, w
         FACTORY_ENGINE_HOME: engine,
       },
     }).trim();
-  assert.match(run(join(dir, "w-a")), /^kim factory relay fac-a --item i1 --role builder/);
-  assert.match(run(join(dir, "w-b")), /^kim factory relay fac-b --item i2 --role builder/);
+  assert.match(
+    run(join(dir, "w-a")),
+    /^kim factory relay fac-a --item i1 --role builder/,
+  );
+  assert.match(
+    run(join(dir, "w-b")),
+    /^kim factory relay fac-b --item i2 --role builder/,
+  );
   assert.equal(run(join(dir, "elsewhere")), "real --input-format stream-json");
 });

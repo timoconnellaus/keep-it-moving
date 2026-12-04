@@ -41,19 +41,27 @@ export function useProject(p) {
 }
 
 function need(what) {
-  throw new Error(`no project is loaded, so the factory doesn't know its ${what}`);
+  throw new Error(
+    `no project is loaded, so the factory doesn't know its ${what}`,
+  );
 }
 
 export function home() {
-  return resolve(process.env.FACTORY_HOME ?? project?.home ?? need("hidden home"));
+  return resolve(
+    process.env.FACTORY_HOME ?? project?.home ?? need("hidden home"),
+  );
 }
 
 export function shared() {
-  return resolve(process.env.FACTORY_SHARED ?? project?.state ?? need("state folder"));
+  return resolve(
+    process.env.FACTORY_SHARED ?? project?.state ?? need("state folder"),
+  );
 }
 
 export function engineHome() {
-  return resolve(process.env.FACTORY_ENGINE_HOME ?? join(homedir(), ".local/share/factory"));
+  return resolve(
+    process.env.FACTORY_ENGINE_HOME ?? join(homedir(), ".local/share/factory"),
+  );
 }
 
 // The browser slots' folder (slots.mjs): one for the machine, whichever project runs.
@@ -66,13 +74,21 @@ export const paths = {
   brief: (id) => join(home(), "briefs", `${id}.md`),
 };
 
-const empty = () => ({ version: 1, items: {}, ranking: [], line: "running", parallel: 1 });
+const empty = () => ({
+  version: 1,
+  items: {},
+  ranking: [],
+  line: "running",
+  parallel: 1,
+});
 
 // The factory in kim is the config's (kim.factory) when it names one; a state that names another
 // is refused rather than pushed to the wrong place.
 export function load() {
   const file = paths.state();
-  const s = existsSync(file) ? { ...empty(), ...JSON.parse(readFileSync(file, "utf8")) } : empty();
+  const s = existsSync(file)
+    ? { ...empty(), ...JSON.parse(readFileSync(file, "utf8")) }
+    : empty();
   const id = project?.kim?.factory;
   if (id && s.kim?.id && s.kim.id !== id)
     throw new Error(
@@ -100,7 +116,10 @@ export function saveSettings(next) {
   mkdirSync(engineHome(), { recursive: true });
   const file = settingsFile();
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ ...settings(), ...next }, null, 2)}\n`);
+  writeFileSync(
+    tmp,
+    `${JSON.stringify({ ...settings(), ...next }, null, 2)}\n`,
+  );
   renameSync(tmp, file);
 }
 // How many browser runs at once: the machine's setting, else the project's (set before the
@@ -117,13 +136,19 @@ export function real(path) {
   }
   try {
     p = realpathSync(p);
-  } catch {}
+  } catch {
+    // Not there: the path as given.
+  }
   return resolve(p, ...rest);
 }
 
 // The item whose workspace holds this path, if any.
 export function itemAt(state, path) {
-  return Object.values(state.items).find((i) => i.worktree && isInside(path, i.worktree)) ?? null;
+  return (
+    Object.values(state.items).find(
+      (i) => i.worktree && isInside(path, i.worktree),
+    ) ?? null
+  );
 }
 
 export function isInside(path, dir) {

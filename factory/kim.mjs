@@ -98,7 +98,10 @@ function history(item, gates, repo) {
         url: `https://github.com/${repo}/issues/${h.issue}`,
         gate: null,
       });
-    const kind = { "mockup-ready": "mockup", "walkthrough-ready": "walkthrough" }[h.event] ?? null;
+    const kind =
+      { "mockup-ready": "mockup", "walkthrough-ready": "walkthrough" }[
+        h.event
+      ] ?? null;
     if (kind && gates[`${item.id}-${kind}`])
       links.push({
         label: kind === "mockup" ? "See the options" : "Open the recording",
@@ -118,7 +121,10 @@ function history(item, gates, repo) {
       station: h.station ?? null,
       summary: h.summary ? cut(h.summary, 500) : null,
       detail: h.detail
-        ? cut(isSha(h.detail) ? `Commit ${h.detail.slice(0, 12)}` : h.detail, 10_000)
+        ? cut(
+            isSha(h.detail) ? `Commit ${h.detail.slice(0, 12)}` : h.detail,
+            10_000,
+          )
         : null,
       actor,
       outcome: outcome ?? null,
@@ -136,7 +142,11 @@ function activity(item) {
   const last = item.history?.at(-1);
   const title = EVENTS[last?.event]?.[0] ?? cap(last?.event ?? "");
   const r = role(item);
-  const working = r && r !== "idle" && !TERMINAL.has(item.station) && item.station !== "queued";
+  const working =
+    r &&
+    r !== "idle" &&
+    !TERMINAL.has(item.station) &&
+    item.station !== "queued";
   return cut(working ? `${title} · the ${r} is working` : title, 500);
 }
 
@@ -145,7 +155,12 @@ function prOf(item, repo) {
   return {
     number: Number(item.pr),
     url: repo ? `https://github.com/${repo}/pull/${item.pr}` : null,
-    state: item.station === "done" ? "merged" : item.station === "dropped" ? "closed" : "open",
+    state:
+      item.station === "done"
+        ? "merged"
+        : item.station === "dropped"
+          ? "closed"
+          : "open",
   };
 }
 
@@ -161,7 +176,11 @@ function toItem(item, { gates, repo, pulls }) {
   ].filter(Boolean);
   const links = [
     item.pr && repo
-      ? { label: `PR #${item.pr}`, url: `https://github.com/${repo}/pull/${item.pr}`, gate: null }
+      ? {
+          label: `PR #${item.pr}`,
+          url: `https://github.com/${repo}/pull/${item.pr}`,
+          gate: null,
+        }
       : null,
     item.source?.issue && repo
       ? {
@@ -183,10 +202,11 @@ function toItem(item, { gates, repo, pulls }) {
     item.mockup?.option
       ? {
           label: "Agreed mockup",
-          value: `${item.mockup.label ?? item.mockup.option}: ${item.mockup.title ?? ""}`.slice(
-            0,
-            200,
-          ),
+          value:
+            `${item.mockup.label ?? item.mockup.option}: ${item.mockup.title ?? ""}`.slice(
+              0,
+              200,
+            ),
           detail: `round ${item.mockup.round}`,
         }
       : null,
@@ -201,7 +221,9 @@ function toItem(item, { gates, repo, pulls }) {
     updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
     // How long it has run and what its sessions used, for its card.
     startedAt: item.history?.[0]?.at ?? null,
-    finishedAt: TERMINAL.has(item.station) ? (item.history?.at(-1)?.at ?? null) : null,
+    finishedAt: TERMINAL.has(item.station)
+      ? (item.history?.at(-1)?.at ?? null)
+      : null,
     tokens: tokens(item.worktree),
     waiting: item.waiting
       ? {
@@ -216,7 +238,10 @@ function toItem(item, { gates, repo, pulls }) {
     counts: {
       bounces: (item.bounces ?? 0) + (item.designBounces ?? 0),
       ciFixes: item.ciFixes ?? 0,
-      changesAsked: (item.ownerRework ?? 0) + (item.designRework ?? 0) + (item.ownerSendBacks ?? 0),
+      changesAsked:
+        (item.ownerRework ?? 0) +
+        (item.designRework ?? 0) +
+        (item.ownerSendBacks ?? 0),
     },
     tags,
     history: history(item, gates, repo),
@@ -243,11 +268,15 @@ function toStages(state, { stages, ranking, pulls }) {
       .map((i) => `${i.source.stage}.${i.source.step}`),
   );
   const unfinished = stages.filter((s) => s.built < s.total);
-  const pos = (s) => (ranking.includes(s.stage) ? ranking.indexOf(s.stage) : 1000 + s.stage);
+  const pos = (s) =>
+    ranking.includes(s.stage) ? ranking.indexOf(s.stage) : 1000 + s.stage;
   const sorted = [...unfinished].sort((a, b) => pos(a) - pos(b));
   const byStage = new Map(stages.map((s) => [s.stage, s]));
   const title = (stage, step) =>
-    stepTitle(byStage.get(stage)?.steps.find((x) => String(x.id) === String(step))?.text);
+    stepTitle(
+      byStage.get(stage)?.steps.find((x) => String(x.id) === String(step))
+        ?.text,
+    );
   return sorted.slice(0, 200).map((s) => {
     const steps = s.steps
       .filter((st) => st.state !== "superseded")
@@ -267,7 +296,12 @@ function toStages(state, { stages, ranking, pulls }) {
             : st.state === "unclear"
               ? "Its state in the spec is unclear"
               : null;
-        return { id: String(st.id), title: stepTitle(st.text) || `Step ${st.id}`, state, note };
+        return {
+          id: String(st.id),
+          title: stepTitle(st.text) || `Step ${st.id}`,
+          state,
+          note,
+        };
       })
       .slice(0, 100);
     // A note for each step pulled from this stage, and each step this stage waits on elsewhere.
@@ -346,7 +380,13 @@ function toLine(state) {
   const running = state.line === "running";
   const working = Object.values(state.items ?? {}).filter((i) => {
     const r = role(i);
-    return !TERMINAL.has(i.station) && i.station !== "queued" && !i.waiting && r && r !== "idle";
+    return (
+      !TERMINAL.has(i.station) &&
+      i.station !== "queued" &&
+      !i.waiting &&
+      r &&
+      r !== "idle"
+    );
   }).length;
   return {
     state: running ? "running" : "stopped",
@@ -386,7 +426,11 @@ export function toSnapshot(state, { plan, measures = null, repo = null }) {
     line: toLine(state),
     measures: toMeasures(measures),
     items: kept.map((i) => toItem(i, { gates, repo, pulls })),
-    stages: toStages(state, { stages: plan.stages ?? [], ranking: plan.ranking ?? [], pulls }),
+    stages: toStages(state, {
+      stages: plan.stages ?? [],
+      ranking: plan.ranking ?? [],
+      pulls,
+    }),
     gates: Object.values(gates)
       .filter((g) => ids.has(g.item))
       .sort((a, b) => a.openedAt.localeCompare(b.openedAt))
@@ -398,7 +442,8 @@ export function toSnapshot(state, { plan, measures = null, repo = null }) {
 // are gone rather than fail the whole push.
 export function gateFiles(gate) {
   const files = [];
-  for (const p of gate.video?.parts ?? []) for (const v of p.videos) if (v.file) files.push(v.file);
+  for (const p of gate.video?.parts ?? [])
+    for (const v of p.videos) if (v.file) files.push(v.file);
   for (const r of gate.mockup?.rounds ?? [])
     for (const o of r.options) if (o.file) files.push(o.file);
   return files;
@@ -409,7 +454,9 @@ export function gateFiles(gate) {
 export function ownerEvent(state, event, now = new Date().toISOString()) {
   const p = event.payload ?? {};
   if (event.type === "ranking.changed") {
-    const ranking = (p.ranked ?? []).map((x) => Number(x)).filter((x) => Number.isInteger(x));
+    const ranking = (p.ranked ?? [])
+      .map((x) => Number(x))
+      .filter((x) => Number.isInteger(x));
     return { ...state, ranking };
   }
   if (event.type === "line.stopped")

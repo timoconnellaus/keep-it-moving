@@ -10,8 +10,16 @@ import { DECISION_EVENTS, decisionOptions } from "./machine.mjs";
 
 // The machine's events for each gate's decision.
 export const GATES = {
-  walkthrough: { type: "video", approve: "walkthrough-approve", change: "walkthrough-comment" },
-  mockup: { type: "mockup", approve: "mockup-approve", change: "mockup-change" },
+  walkthrough: {
+    type: "video",
+    approve: "walkthrough-approve",
+    change: "walkthrough-comment",
+  },
+  mockup: {
+    type: "mockup",
+    approve: "mockup-approve",
+    change: "mockup-change",
+  },
 };
 
 // One gate per item and kind; each new recording or round of options is a new round of it.
@@ -64,14 +72,18 @@ export const clock = (seconds) => {
 // width), and a video too long for one file is cut into parts (factory.mjs, splitVideo). Each
 // video is { file, source (its path in the run), width, seconds, part (1-based), of }.
 export function walkthroughParts(videos, widths = WIDTHS) {
-  const names = new RegExp(`[-_/.]?(${Object.keys(widths).join("|")})(?=[-_/.]|$)`, "g");
+  const names = new RegExp(
+    `[-_/.]?(${Object.keys(widths).join("|")})(?=[-_/.]|$)`,
+    "g",
+  );
   const test = (v) => v.source.replace(names, "");
   const groups = new Map();
   for (const v of videos) {
     const k = `${test(v)}#${v.part ?? 1}`;
     // Two videos at one width under one key are two parts, not one.
     let at = k;
-    for (let n = 2; groups.get(at)?.some((x) => x.width === v.width); n++) at = `${k}~${n}`;
+    for (let n = 2; groups.get(at)?.some((x) => x.width === v.width); n++)
+      at = `${k}~${n}`;
     groups.set(at, [...(groups.get(at) ?? []), v]);
   }
   const recordings = [...new Set(videos.map(test))];
@@ -110,7 +122,9 @@ export function sceneSummary(scenes) {
     byExample.get(s.example).push(s);
   }
   const found = (s) => {
-    const f = s.findings?.length ? s.findings.map((x) => String(x)).join("; ") : "checks pass";
+    const f = s.findings?.length
+      ? s.findings.map((x) => String(x)).join("; ")
+      : "checks pass";
     return `${f}${s.known?.length ? ` (${s.known.length} known on main)` : ""}`;
   };
   const lines = [...byExample].map(([example, at]) => {
@@ -131,7 +145,8 @@ export function sceneSummary(scenes) {
 // A walkthrough gate for the item's latest recording. `previous` is the gate as the engine last
 // kept it; a new recording is its next round.
 export function walkthroughGate(item, { parts, scenes, previous = null, now }) {
-  if (!parts.length) throw new Error(`${item.id} has no walkthrough video to show the owner`);
+  if (!parts.length)
+    throw new Error(`${item.id} has no walkthrough video to show the owner`);
   return {
     id: gateId(item, "walkthrough"),
     item: item.id,
@@ -159,11 +174,13 @@ export const VERDICT_SCORE = { pass: 5, weak: 3, fail: 1 };
 export function mockupRound(json, { round, request = null, dir }) {
   const options = json?.options ?? [];
   if (!options.length) throw new Error("mockup.json has no options");
-  if (options.length > 6) throw new Error("mockup.json has more than 6 options");
+  if (options.length > 6)
+    throw new Error("mockup.json has more than 6 options");
   const ids = options.map((o) => String(o.id ?? ""));
   if (ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id)))
     throw new Error("each option needs an id of letters and digits");
-  if (new Set(ids).size !== ids.length) throw new Error("two options have the same id");
+  if (new Set(ids).size !== ids.length)
+    throw new Error("two options have the same id");
   if (json.pick != null && !ids.includes(String(json.pick)))
     throw new Error(`the pick ${json.pick} is not one of the options`);
   const out = options.map((o, n) => {
@@ -174,12 +191,19 @@ export function mockupRound(json, { round, request = null, dir }) {
         throw new Error(
           `option ${o.id}: "${s.line}" is scored "${s.verdict}", not pass, weak or fail`,
         );
-      return { criterion: `${s.line} (${verdict})`.slice(0, 100), score: VERDICT_SCORE[verdict] };
+      return {
+        criterion: `${s.line} (${verdict})`.slice(0, 100),
+        score: VERDICT_SCORE[verdict],
+      };
     });
     if (options.length > 1 && !scores.length)
-      throw new Error(`option ${o.id} has no critic's scores: run the critic first`);
+      throw new Error(
+        `option ${o.id} has no critic's scores: run the critic first`,
+      );
     const overall = scores.length
-      ? Math.round((10 * scores.reduce((t, s) => t + s.score, 0)) / scores.length) / 10
+      ? Math.round(
+          (10 * scores.reduce((t, s) => t + s.score, 0)) / scores.length,
+        ) / 10
       : null;
     return {
       id: String(o.id),
@@ -216,7 +240,12 @@ export function mockupGate(item, { round, why = null, previous = null, now }) {
     video: null,
     mockup: {
       maxRounds: MAX_ROUNDS,
-      rounds: [...(previous?.mockup?.rounds ?? []).filter((r) => r.round < round.round), round],
+      rounds: [
+        ...(previous?.mockup?.rounds ?? []).filter(
+          (r) => r.round < round.round,
+        ),
+        round,
+      ],
     },
   };
 }
@@ -238,13 +267,20 @@ export function gateEvent(gate, payload) {
   if (gate.type === "decision") {
     if (payload.decision !== "choose") return null;
     const option = gate.decision.options.find((o) => o.id === payload.option);
-    if (!option || !DECISION_EVENTS[option.id] || (option.needsComment && !comment)) return null;
+    if (
+      !option ||
+      !DECISION_EVENTS[option.id] ||
+      (option.needsComment && !comment)
+    )
+      return null;
     return {
       type: DECISION_EVENTS[option.id],
       detail: [
         `The owner chose: ${option.label}.`,
         ...(comment ? [comment] : []),
-        ...(gate.decision.context ? [`What held it:\n\n${gate.decision.context}`] : []),
+        ...(gate.decision.context
+          ? [`What held it:\n\n${gate.decision.context}`]
+          : []),
       ].join("\n\n"),
     };
   }
@@ -311,7 +347,11 @@ export function decisionGate(item, { previous = null, now }) {
     video: null,
     mockup: null,
     decision: {
-      question: `${reason[0].toUpperCase()}${reason.slice(1)}. What next?`.slice(0, 300),
+      question:
+        `${reason[0].toUpperCase()}${reason.slice(1)}. What next?`.slice(
+          0,
+          300,
+        ),
       context: context ? String(context).slice(0, 10_000) : null,
       options,
     },
@@ -319,4 +359,8 @@ export function decisionGate(item, { previous = null, now }) {
 }
 
 // The gate closed after the owner's decision (another recording or round opens it again).
-export const closeGate = (gate, now) => ({ ...gate, status: "closed", closedAt: now });
+export const closeGate = (gate, now) => ({
+  ...gate,
+  status: "closed",
+  closedAt: now,
+});

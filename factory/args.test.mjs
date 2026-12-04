@@ -7,30 +7,45 @@ test("a switch is on wherever it stands, and values are taken", () => {
     _: ["scenarios", "i695"],
     walkthrough: true,
   });
-  assert.deepEqual(flags(["event", "x", "built", "--sha", "abc1234", "--no-launch"]), {
-    _: ["event", "x", "built"],
-    sha: "abc1234",
-    "no-launch": true,
-  });
+  assert.deepEqual(
+    flags(["event", "x", "built", "--sha", "abc1234", "--no-launch"]),
+    {
+      _: ["event", "x", "built"],
+      sha: "abc1234",
+      "no-launch": true,
+    },
+  );
 });
 
 test("a flag with no value after it reads as on, not as nothing", () => {
   assert.equal(flags(["watch", "--something-new"])["something-new"], true);
-  assert.equal(flags(["watch", "--something-new", "--merge"])["something-new"], true);
-  assert.equal(flags(["add", "brief", "x", "--title", "A title"]).title, "A title");
+  assert.equal(
+    flags(["watch", "--something-new", "--merge"])["something-new"],
+    true,
+  );
+  assert.equal(
+    flags(["add", "brief", "x", "--title", "A title"]).title,
+    "A title",
+  );
 });
 
 test("a screen item's walkthrough records both widths", async () => {
   const { walkthroughProblem } = await import("./scenarios.mjs");
-  const run = "pnpm --filter @composable-os/app exec playwright test e2e/x.spec.ts";
+  const run =
+    "pnpm --filter @composable-os/app exec playwright test e2e/x.spec.ts";
   assert.match(walkthroughProblem({}), /needs a walkthrough block/);
   assert.match(
-    walkthroughProblem({ walkthrough: { command: `${run} --project=desktop`, videos: "v" } }),
+    walkthroughProblem({
+      walkthrough: { command: `${run} --project=desktop`, videos: "v" },
+    }),
     /--project=phone/,
   );
   assert.equal(
     walkthroughProblem({
-      walkthrough: { command: `${run} --project=desktop --project=phone`, videos: "v" },
+      walkthrough: {
+        command: `${run} --project=desktop --project=phone`,
+        videos: "v",
+      },
     }),
     null,
   );

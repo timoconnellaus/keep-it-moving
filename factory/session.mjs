@@ -63,7 +63,11 @@ export function sessionCommand(state, { cwd, argv, real, kim = null }) {
 // folder is exactly an item's workspace in an installed project's state (Orca starts chats at
 // its root). Only then does Node start, to run `relay.mjs`. `states` are the state files of
 // every installed project (`factory install` writes the script again for each new one).
-export function standIn({ relay, state = null, states = state ? [state] : [] }) {
+export function standIn({
+  relay,
+  state = null,
+  states = state ? [state] : [],
+}) {
   const files = states.map((f) => JSON.stringify(f)).join(" ");
   return `#!/bin/sh
 # The factory's stand-in for claude (the engine's session.mjs). Written by factory install.

@@ -131,7 +131,8 @@ function sh(cmd, args, opts = {}) {
 }
 
 // gh, on the project's repository whatever folder it runs in: `gh issue list ...` and the like.
-const gh = (args, opts) => sh("gh", [...args.slice(0, 2), "--repo", P.repo, ...args.slice(2)], opts);
+const gh = (args, opts) =>
+  sh("gh", [...args.slice(0, 2), "--repo", P.repo, ...args.slice(2)], opts);
 
 // The project's stages (its config's `stages.read`), or none.
 const readStages = () => (P.stages ? P.stages.read(ROOT) : []);
@@ -173,16 +174,25 @@ function stagePlan(s) {
   const ranked = new Set(s.ranking);
   const started = new Set(
     [
-      ...stages.filter((x) => x.built > 0 || x.inProgress > 0).map((x) => x.stage),
+      ...stages
+        .filter((x) => x.built > 0 || x.inProgress > 0)
+        .map((x) => x.stage),
       ...Object.values(s.items).map((i) => i.source?.stage),
     ].filter((x) => ranked.has(x)),
   );
-  const finished = new Set(stages.filter((x) => x.built >= x.total).map((x) => x.stage));
+  const finished = new Set(
+    stages.filter((x) => x.built >= x.total).map((x) => x.stage),
+  );
   const ranking = effectiveRanking(
     s.ranking.filter((x) => !finished.has(x)),
     started,
   );
-  return { stages, ranking, pulls: pulls(stages, ranking), ready: readySteps(stages) };
+  return {
+    stages,
+    ranking,
+    pulls: pulls(stages, ranking),
+    ready: readySteps(stages),
+  };
 }
 
 function factoryIssues() {
@@ -221,12 +231,18 @@ function factoryIssues() {
 // change). Best effort: without gh, the last measures read, or none.
 function floorMeasures(s) {
   const file = join(shared(), "kim", "measures.json");
-  const cached = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
-  if (cached && Date.now() - new Date(cached.at) < 15 * 60_000) return cached.measures;
+  const cached = existsSync(file)
+    ? JSON.parse(readFileSync(file, "utf8"))
+    : null;
+  if (cached && Date.now() - new Date(cached.at) < 15 * 60_000)
+    return cached.measures;
   try {
     const m = gatherMeasures(s);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), measures: m }));
+    writeFileSync(
+      file,
+      JSON.stringify({ at: new Date().toISOString(), measures: m }),
+    );
     return m;
   } catch {
     return cached?.measures ?? null;
@@ -254,17 +270,20 @@ function pushKim(s) {
 // The snapshot a push sends (kim.mjs), with the gates whose files are gone left out.
 function kimSnapshot(s) {
   const snapshot = toSnapshot(s, {
-      plan: stagePlan(s),
-      measures: floorMeasures(s),
-      repo: s.kim.repo ?? P.repo,
-    });
-    // A gate whose files are gone (its item's workspace cleaned up) is left out, not the push.
-    snapshot.gates = snapshot.gates.filter((g) => gateFiles(g).every((f) => existsSync(f)));
-    const live = new Set(snapshot.gates.map((g) => g.id));
-    for (const i of snapshot.items)
-      if (i.waiting?.gate && !live.has(i.waiting.gate)) i.waiting.gate = null;
-    for (const i of snapshot.items)
-      for (const h of i.history) h.links = h.links.filter((l) => !l.gate || live.has(l.gate));
+    plan: stagePlan(s),
+    measures: floorMeasures(s),
+    repo: s.kim.repo ?? P.repo,
+  });
+  // A gate whose files are gone (its item's workspace cleaned up) is left out, not the push.
+  snapshot.gates = snapshot.gates.filter((g) =>
+    gateFiles(g).every((f) => existsSync(f)),
+  );
+  const live = new Set(snapshot.gates.map((g) => g.id));
+  for (const i of snapshot.items)
+    if (i.waiting?.gate && !live.has(i.waiting.gate)) i.waiting.gate = null;
+  for (const i of snapshot.items)
+    for (const h of i.history)
+      h.links = h.links.filter((l) => !l.gate || live.has(l.gate));
   return snapshot;
 }
 
@@ -273,7 +292,15 @@ function kimSnapshot(s) {
 const VIDEO_BUDGET = 1_250_000;
 const duration = (file) =>
   Number(
-    sh("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]),
+    sh("ffprobe", [
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "csv=p=0",
+      file,
+    ]),
   );
 function splitVideo(file, dir) {
   const size = statSync(file).size;
@@ -351,14 +378,18 @@ function openWalkthroughGate(s, item) {
 
 // The folder the designer leaves a round's options in, inside the item's workspace (git ignores
 // it): the mockups and `mockup.json` beside them (roles/designer.md).
-const mockupDir = (item, round) => join(item.worktree, ".factory", "mockup", `round-${round}`);
-const mockupRoundOf = (item) => item.history.filter((h) => h.event === "mockup-ready").length + 1;
+const mockupDir = (item, round) =>
+  join(item.worktree, ".factory", "mockup", `round-${round}`);
+const mockupRoundOf = (item) =>
+  item.history.filter((h) => h.event === "mockup-ready").length + 1;
 
 function openMockupGate(s, item, round) {
   const from = mockupDir(item, round);
   const manifest = join(from, "mockup.json");
   if (!existsSync(manifest))
-    throw new TransitionError(`no ${manifest}: leave the options and mockup.json there first`);
+    throw new TransitionError(
+      `no ${manifest}: leave the options and mockup.json there first`,
+    );
   const dir = join(shared(), "gates", item.id, `mockup-${round}`);
   rmSync(dir, { recursive: true, force: true });
   cpSync(from, dir, { recursive: true });
@@ -380,7 +411,9 @@ function openMockupGate(s, item, round) {
     now: new Date().toISOString(),
   });
   s.gates = { ...s.gates, [gate.id]: gate };
-  console.log(`mockup gate for ${item.id}: round ${round}, ${r.options.length} option(s)`);
+  console.log(
+    `mockup gate for ${item.id}: round ${round}, ${r.options.length} option(s)`,
+  );
   return gate.id;
 }
 
@@ -419,7 +452,10 @@ function factoryIssue(item, summary) {
       "--label",
       "factory-fix",
       "--title",
-      `Factory: ${summary ?? `a session on ${item.id} was blocked`}`.slice(0, 200),
+      `Factory: ${summary ?? `a session on ${item.id} was blocked`}`.slice(
+        0,
+        200,
+      ),
       "--body",
       [
         `The ${item.station} session on factory item ${item.id} was blocked by the factory itself, not by the item.`,
@@ -431,7 +467,9 @@ function factoryIssue(item, summary) {
     ]).trim();
     return Number(url.split("/").at(-1)) || null;
   } catch (err) {
-    console.error(`(couldn't file the factory-fix issue: ${err.message.split("\n")[0]})`);
+    console.error(
+      `(couldn't file the factory-fix issue: ${err.message.split("\n")[0]})`,
+    );
     return null;
   }
 }
@@ -443,7 +481,9 @@ function decideGate(s, payload) {
   const item = s.items[payload.item ?? gate?.item];
   const e = gateEvent(gate, payload);
   if (!e || !item || item.gate !== gate.id) {
-    console.log(`(a decision on ${payload.gate}, round ${payload.round}, no longer applies)`);
+    console.log(
+      `(a decision on ${payload.gate}, round ${payload.round}, no longer applies)`,
+    );
     return null;
   }
   const now = new Date().toISOString();
@@ -486,7 +526,9 @@ function cleanUp(item) {
     ]);
   } catch (err) {
     if (existsSync(item.worktree)) {
-      console.error(`(couldn't remove ${item.id}'s workspace: ${err.message.split("\n")[0]})`);
+      console.error(
+        `(couldn't remove ${item.id}'s workspace: ${err.message.split("\n")[0]})`,
+      );
       return item;
     }
   }
@@ -495,7 +537,9 @@ function cleanUp(item) {
   rmSync(join(shared(), "gates", `${item.id}.html`), { force: true });
   const runs = join(home(), "runs");
   if (existsSync(runs))
-    for (const f of readdirSync(runs).filter((f) => f.startsWith(`${item.id}-`)))
+    for (const f of readdirSync(runs).filter((f) =>
+      f.startsWith(`${item.id}-`),
+    ))
       rmSync(join(runs, f), { recursive: true, force: true });
   console.log(`cleaned up ${item.id}: its workspace, branch and scenarios`);
   return {
@@ -511,7 +555,9 @@ function cleanUp(item) {
 function retroWorkspace(s) {
   if (s.retroWorktree && existsSync(s.retroWorktree)) {
     try {
-      sh("git", ["fetch", "--quiet", "origin", P.mainBranch], { cwd: s.retroWorktree });
+      sh("git", ["fetch", "--quiet", "origin", P.mainBranch], {
+        cwd: s.retroWorktree,
+      });
       sh("git", ["checkout", "--quiet", "--detach", `origin/${P.mainBranch}`], {
         cwd: s.retroWorktree,
       });
@@ -537,7 +583,10 @@ function retroWorkspace(s) {
     ]),
   );
   const path = findPath(out);
-  if (!path) throw new Error("orca worktree create returned no path for the retro workspace");
+  if (!path)
+    throw new Error(
+      "orca worktree create returned no path for the retro workspace",
+    );
   return path;
 }
 
@@ -573,17 +622,27 @@ function launchRetro(s, item) {
     prompt,
     "--json",
   ]);
-  console.log(`launched the retro for ${item.id}: ${record.troubles.join("; ")}`);
-  return { ...item, retro: { launchedAt: new Date().toISOString(), troubles: record.troubles } };
+  console.log(
+    `launched the retro for ${item.id}: ${record.troubles.join("; ")}`,
+  );
+  return {
+    ...item,
+    retro: { launchedAt: new Date().toISOString(), troubles: record.troubles },
+  };
 }
 
 // Orca knows the repository by its main checkout, not by any worktree of it.
 const repoRoot = () =>
   dirname(
-    sh("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: ROOT }).trim(),
+    sh("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: ROOT,
+    }).trim(),
   );
 
-const open = (s) => Object.values(s.items).filter((i) => !["done", "dropped"].includes(i.station));
+const open = (s) =>
+  Object.values(s.items).filter(
+    (i) => !["done", "dropped"].includes(i.station),
+  );
 
 // The measures (measures.mjs), with what they need from GitHub.
 function gatherMeasures(s) {
@@ -636,7 +695,9 @@ function applyEvents(s, batch) {
       if (e.type === "gate.decided") {
         const d = decideGate(s, e.payload ?? {});
         if (d && d.after.station === d.before.station) again.add(d.after.id);
-      } else if (["ranking.changed", "line.stopped", "line.running"].includes(e.type)) {
+      } else if (
+        ["ranking.changed", "line.stopped", "line.running"].includes(e.type)
+      ) {
         Object.assign(s, ownerEvent(s, e));
         console.log(
           e.type === "ranking.changed"
@@ -646,7 +707,9 @@ function applyEvents(s, batch) {
       } else if (e.type.startsWith("github.")) github++;
       else console.log(`(an event factory doesn't know: ${e.type})`);
     } catch (err) {
-      console.error(`(event ${e.id} ${e.type} failed: ${err.message.split("\n")[0]})`);
+      console.error(
+        `(event ${e.id} ${e.type} failed: ${err.message.split("\n")[0]})`,
+      );
     }
   }
   if (github) console.log(`${github} GitHub event(s): reconciling`);
@@ -655,11 +718,17 @@ function applyEvents(s, batch) {
   launchMoved(s, before, again);
   // A walkthrough approved goes to CI, which the bot (when there is one) watches.
   for (const item of open(s))
-    if (item.station === "ci" && before[item.id] && before[item.id].station !== "ci")
+    if (
+      item.station === "ci" &&
+      before[item.id] &&
+      before[item.id].station !== "ci"
+    )
       try {
         watchCi(item);
       } catch (err) {
-        console.error(`(couldn't watch ${item.id}'s CI: ${err.message.split("\n")[0]})`);
+        console.error(
+          `(couldn't watch ${item.id}'s CI: ${err.message.split("\n")[0]})`,
+        );
       }
 }
 
@@ -679,7 +748,9 @@ function launchMoved(s, before, again = new Set()) {
       const l = launch(item);
       console.log(`launched ${l.role} for ${item.id} on ${l.model}`);
     } catch (err) {
-      console.error(`(couldn't launch ${item.id}'s session: ${err.message.split("\n")[0]})`);
+      console.error(
+        `(couldn't launch ${item.id}'s session: ${err.message.split("\n")[0]})`,
+      );
     }
   }
 }
@@ -692,7 +763,8 @@ function print(item) {
 
 // What every session reads first: how the factory works (the engine's README), then the
 // project's own rules (its config's `docs.readme`).
-const readmes = () => [ENGINE_README, P.docs.readme].filter(Boolean).join(" and ");
+const readmes = () =>
+  [ENGINE_README, P.docs.readme].filter(Boolean).join(" and ");
 
 // The project's commands (its config's `commands`), for the sessions.
 const commandLines = () =>
@@ -737,10 +809,14 @@ function rolePrompt(item, r) {
     `finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
     `can't finish your station, don't just stop: run factory event ${item.id} blocked --detail "<why, and what you need>".`,
     `\`factory\` is a command on your PATH; this workspace's branch may not have the factory's files. Run it as a plain command (no cd, pipe, redirect or $(...)): only a plain call runs outside the sandbox. It takes your commit from HEAD, and \`--sha main\` for ${P.mainBranch}.`,
-    ...(commandLines().length ? [`This project's commands: ${commandLines().join("; ")}.`] : []),
+    ...(commandLines().length
+      ? [`This project's commands: ${commandLines().join("; ")}.`]
+      : []),
     ...request,
     ...design,
-    ...(last?.detail ? ["", `Why you were called: ${last.event}: ${last.detail}`] : []),
+    ...(last?.detail
+      ? ["", `Why you were called: ${last.event}: ${last.detail}`]
+      : []),
     "",
     brief,
   ].join("\n");
@@ -766,8 +842,10 @@ const ROLE_MODEL = (item, r) =>
 
 function launch(item, { dryRun } = {}) {
   const r = role(item);
-  if (!r || r === "idle") throw new Error(`${item.id} at ${item.station} has no session to launch`);
-  if (!item.worktree) throw new Error(`${item.id} has no workspace yet: run start`);
+  if (!r || r === "idle")
+    throw new Error(`${item.id} at ${item.station} has no session to launch`);
+  if (!item.worktree)
+    throw new Error(`${item.id} has no workspace yet: run start`);
   const model = P.models.ids[ROLE_MODEL(item, r)];
   const args = [
     "agent",
@@ -797,25 +875,37 @@ function adoptScenarios(item) {
     git("rev-parse", "HEAD") !== item.verdict.sha &&
     !git("rev-parse", "HEAD").startsWith(item.verdict.sha)
   )
-    throw new Error(`${item.worktree} is not at the verified commit ${item.verdict.sha}`);
-  if (git("status", "--porcelain")) throw new Error(`${item.worktree} has uncommitted changes`);
+    throw new Error(
+      `${item.worktree} is not at the verified commit ${item.verdict.sha}`,
+    );
+  if (git("status", "--porcelain"))
+    throw new Error(`${item.worktree} has uncommitted changes`);
   for (const f of m.files) {
     mkdirSync(dirname(join(item.worktree, f.to)), { recursive: true });
-    copyFileSync(join(paths.scenarios(item.id), f.from), join(item.worktree, f.to));
+    copyFileSync(
+      join(paths.scenarios(item.id), f.from),
+      join(item.worktree, f.to),
+    );
   }
   const targets = m.files.map((f) => f.to);
   // A script test runs in CI only if the project's script names it (its `scenarios.listTests`).
   const pkgFile = join(item.worktree, "package.json");
   const pkg =
     P.scenarios.listTests && existsSync(pkgFile)
-      ? registerScriptTests(readFileSync(pkgFile, "utf8"), targets, P.scenarios.listTests)
+      ? registerScriptTests(
+          readFileSync(pkgFile, "utf8"),
+          targets,
+          P.scenarios.listTests,
+        )
       : null;
   if (pkg) writeFileSync(pkgFile, pkg);
   // Formatted as the repo formats (its `commands.format`), so the copy matches what the builder
   // formatted.
   if (P.commands.format)
     try {
-      sh("sh", ["-c", `${P.commands.format} "$@"`, "format", ...targets], { cwd: item.worktree });
+      sh("sh", ["-c", `${P.commands.format} "$@"`, "format", ...targets], {
+        cwd: item.worktree,
+      });
     } catch {
       // A file the formatter doesn't format stays as it is.
     }
@@ -897,10 +987,14 @@ const STANDING = (repo) => [
 // the branch and no change to the repo's shared settings.
 function guardWorkspace(worktree, { role: r, id } = {}) {
   const guard = join(engineHome(), "bin", "guard.mjs");
-  if (!existsSync(guard)) throw new Error("the guard isn't installed: run factory install");
+  if (!existsSync(guard))
+    throw new Error("the guard isn't installed: run factory install");
   const file = join(worktree, ".claude", "settings.local.json");
-  const current = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-  const tilde = (p) => (p.startsWith(homedir()) ? `~${p.slice(homedir().length)}` : p);
+  const current = existsSync(file)
+    ? JSON.parse(readFileSync(file, "utf8"))
+    : {};
+  const tilde = (p) =>
+    p.startsWith(homedir()) ? `~${p.slice(homedir().length)}` : p;
   const homeRel = tilde(home());
   // Written again before each session, for its role: only the contract session may write its own
   // item's scenarios (the narrower allow wins over the home's deny).
@@ -923,7 +1017,10 @@ function guardWorkspace(worktree, { role: r, id } = {}) {
     },
   };
   const hidden = own ? [`${homeRel}/briefs`, `${homeRel}/runs`] : [homeRel];
-  const deny = [...hidden.flatMap((h) => [`Read(${h}/**)`, `Edit(${h}/**)`]), "Edit(.claude/**)"];
+  const deny = [
+    ...hidden.flatMap((h) => [`Read(${h}/**)`, `Edit(${h}/**)`]),
+    "Edit(.claude/**)",
+  ];
   // Permission rules are rewritten whole each time (the previous role's are not kept), and
   // `factory` runs without a prompt, so a session can't stall waiting for one.
   current.permissions = { allow: ["Bash(factory *)"], deny };
@@ -959,7 +1056,8 @@ function guardWorkspace(worktree, { role: r, id } = {}) {
     (l) => !lines.split("\n").includes(l),
   );
   const next = add.length ? `${lines}\n${add.join("\n")}\n` : lines;
-  if (!existsSync(exclude) || next !== readFileSync(exclude, "utf8")) writeFileSync(exclude, next);
+  if (!existsSync(exclude) || next !== readFileSync(exclude, "utf8"))
+    writeFileSync(exclude, next);
 }
 
 const commands = {
@@ -996,13 +1094,18 @@ const commands = {
     const all = order([...issues, ...steps], plan.ranking, plan.pulls);
     if (f.json) return console.log(JSON.stringify(all, null, 2));
     for (const i of all) {
-      const pulled = i.source?.stage && plan.pulls[`${i.source.stage}.${i.source.step}`];
+      const pulled =
+        i.source?.stage && plan.pulls[`${i.source.stage}.${i.source.step}`];
       console.log(
         `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: stage ${pulled} waits on it)` : ""}`,
       );
     }
-    console.log(`\nworking order: ${plan.ranking.join(", ") || "(no ranking: factory rank)"}`);
-    console.log(`\n${all.length} not yet items. Add one: factory add <stage>.<step> | issue <n>`);
+    console.log(
+      `\nworking order: ${plan.ranking.join(", ") || "(no ranking: factory rank)"}`,
+    );
+    console.log(
+      `\n${all.length} not yet items. Add one: factory add <stage>.<step> | issue <n>`,
+    );
   },
 
   add(f) {
@@ -1011,8 +1114,10 @@ const commands = {
     let item;
     if (what === "brief") {
       // A private item: its brief stays in the factory's home (a security fix, say).
-      if (!/^[a-z0-9-]{2,24}$/.test(n ?? "")) throw new Error("add brief <id> needs a short id");
-      if (!f.title || !f.file) throw new Error("add brief <id> needs --title and --file");
+      if (!/^[a-z0-9-]{2,24}$/.test(n ?? ""))
+        throw new Error("add brief <id> needs a short id");
+      if (!f.title || !f.file)
+        throw new Error("add brief <id> needs --title and --file");
       mkdirSync(dirname(paths.brief(n)), { recursive: true });
       copyFileSync(f.file, paths.brief(n));
       item = newItem({
@@ -1032,7 +1137,9 @@ const commands = {
       const has = (name) => labels.some((l) => l.name === name);
       item = newItem({
         id: `i${issue}`,
-        kind: f.kind ?? (has("bug") ? "bug" : has("factory-fix") ? "factory" : "change"),
+        kind:
+          f.kind ??
+          (has("bug") ? "bug" : has("factory-fix") ? "factory" : "change"),
         title,
         source: { issue },
         screens: !!f.screens || has("screens"),
@@ -1041,8 +1148,11 @@ const commands = {
       });
     } else {
       const [stage, step] = (what ?? "").split(".").map(Number);
-      if (!P.stages) throw new Error(`${P.name} has no stages: add issue <n> or brief <id>`);
-      const ready = readySteps().find((x) => x.stage === stage && x.step === step);
+      if (!P.stages)
+        throw new Error(`${P.name} has no stages: add issue <n> or brief <id>`);
+      const ready = readySteps().find(
+        (x) => x.stage === stage && x.step === step,
+      );
       if (!ready)
         throw new Error(
           `stage ${stage} step ${step} is not ready${P.stages.next ? ` (${P.stages.next})` : ""}`,
@@ -1079,7 +1189,11 @@ const commands = {
       plan.ranking,
       plan.pulls,
     );
-    console.log(first ? print(first) : "Nothing queued. factory queue lists what can be added.");
+    console.log(
+      first
+        ? print(first)
+        : "Nothing queued. factory queue lists what can be added.",
+    );
   },
 
   // Keep the line supplied: when there is room, start the next queued item, or else add and
@@ -1087,7 +1201,8 @@ const commands = {
   // (`factory screens proved`); bugs and factory fixes come in through `add`.
   feed(f) {
     const s = load();
-    if (s.line !== "running") return console.log(`The line is stopped (${s.line}).`);
+    if (s.line !== "running")
+      return console.log(`The line is stopped (${s.line}).`);
     const busy = open(s).filter((i) => i.station !== "queued");
     if (busy.length >= s.parallel)
       return console.log(`At capacity (${busy.length}/${s.parallel}).`);
@@ -1101,8 +1216,16 @@ const commands = {
       const ranked = new Set(plan.ranking);
       const candidates = plan.ready
         .filter((x) => !s.items[stepId(x.stage, x.step)])
-        .filter((x) => ranked.has(x.stage) || plan.pulls[`${x.stage}.${x.step}`] !== undefined)
-        .filter((x) => s.screensProved || !looksLikeScreens(x.text, P.screens.words ?? undefined))
+        .filter(
+          (x) =>
+            ranked.has(x.stage) ||
+            plan.pulls[`${x.stage}.${x.step}`] !== undefined,
+        )
+        .filter(
+          (x) =>
+            s.screensProved ||
+            !looksLikeScreens(x.text, P.screens.words ?? undefined),
+        )
         .map((x) =>
           newItem({
             id: stepId(x.stage, x.step),
@@ -1129,12 +1252,15 @@ const commands = {
               }),
             );
       [item] = order([...issues, ...candidates], plan.ranking, plan.pulls);
-      if (!item) return console.log("Nothing to feed: no ready step in a ranked stage.");
-      if (f["dry-run"]) return console.log(`would add and start ${item.id}: ${item.title}`);
+      if (!item)
+        return console.log("Nothing to feed: no ready step in a ranked stage.");
+      if (f["dry-run"])
+        return console.log(`would add and start ${item.id}: ${item.title}`);
       s.items[item.id] = item;
       save(s);
       console.log(`added ${item.id}: ${item.title}`);
-    } else if (f["dry-run"]) return console.log(`would start ${item.id}: ${item.title}`);
+    } else if (f["dry-run"])
+      return console.log(`would start ${item.id}: ${item.title}`);
     commands.start({ _: [item.id] });
   },
 
@@ -1143,12 +1269,15 @@ const commands = {
   // session's does. Only the commands in BROWSER_COMMANDS, with their arguments as given.
   browser() {
     const item = itemAt(load(), process.cwd());
-    if (!item) throw new TransitionError("factory browser runs in an item's workspace");
+    if (!item)
+      throw new TransitionError("factory browser runs in an item's workspace");
     const run = browserCommand(rest, { home: home(), commands: P.browser });
     // Chromium runs take one of the machine's browser slots (slots.mjs); each slot has its own
     // e2e port (the project's `ports`), so two runs never meet on one dev server.
     const slot = run.browser
-      ? takeSlot(browserSlots(), browsers(load()), { label: `${P.name} ${item.id}` })
+      ? takeSlot(browserSlots(), browsers(load()), {
+          label: `${P.name} ${item.id}`,
+        })
       : null;
     console.log(`running ${run.show} (the factory's home stays hidden)`);
     try {
@@ -1158,7 +1287,9 @@ const commands = {
         env: {
           ...process.env,
           ...run.env,
-          ...(slot && P.ports ? { [P.ports.env]: String(P.ports.browser + slot.index) } : {}),
+          ...(slot && P.ports
+            ? { [P.ports.env]: String(P.ports.browser + slot.index) }
+            : {}),
           PATH: `${dirname(process.execPath)}:${process.env.PATH}`,
         },
       });
@@ -1172,7 +1303,8 @@ const commands = {
   // may run at once on the machine, for every project: `factory parallel 10`, `factory browsers 2`.
   parallel(f) {
     const n = Number(f._[0]);
-    if (!Number.isInteger(n) || n < 1) throw new Error("factory parallel <n>, n at least 1");
+    if (!Number.isInteger(n) || n < 1)
+      throw new Error("factory parallel <n>, n at least 1");
     const s = load();
     s.parallel = n;
     save(s);
@@ -1181,16 +1313,21 @@ const commands = {
 
   browsers(f) {
     const n = Number(f._[0]);
-    if (!Number.isInteger(n) || n < 1) throw new Error("factory browsers <n>, n at least 1");
+    if (!Number.isInteger(n) || n < 1)
+      throw new Error("factory browsers <n>, n at least 1");
     saveSettings({ browsers: n });
-    console.log(`browser runs ${n} at a time on this machine; ${load().parallel} items at a time`);
+    console.log(
+      `browser runs ${n} at a time on this machine; ${load().parallel} items at a time`,
+    );
   },
 
   screens(f) {
     const s = load();
     s.screensProved = f._[0] === "proved";
     save(s);
-    console.log(`screen steps ${s.screensProved ? "may be fed" : "wait for small fixes first"}`);
+    console.log(
+      `screen steps ${s.screensProved ? "may be fed" : "wait for small fixes first"}`,
+    );
   },
 
   start(f) {
@@ -1234,7 +1371,10 @@ const commands = {
       worktree: worktree ?? `<worktree for ${item.id}>`,
     });
     if (!f["dry-run"]) {
-      guardWorkspace(s.items[item.id].worktree, { role: "contract", id: item.id });
+      guardWorkspace(s.items[item.id].worktree, {
+        role: "contract",
+        id: item.id,
+      });
       save(s);
     }
     const l = launch(s.items[item.id], { dryRun: f["dry-run"] });
@@ -1245,7 +1385,11 @@ const commands = {
     const item = load().items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
     const l = launch(item, { dryRun: f["dry-run"] });
-    console.log(f["dry-run"] ? JSON.stringify(l, null, 2) : `launched ${l.role} on ${l.model}`);
+    console.log(
+      f["dry-run"]
+        ? JSON.stringify(l, null, 2)
+        : `launched ${l.role} on ${l.model}`,
+    );
   },
 
   event(f) {
@@ -1279,7 +1423,8 @@ const commands = {
         );
     }
     // A flag given with no words is no words (a bare `--detail` reads as true).
-    const words = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+    const words = (v) =>
+      typeof v === "string" && v.trim() ? v.trim() : undefined;
     const summary = words(f.summary);
     if (caller && NEEDS_SUMMARY.includes(type) && !summary)
       throw new TransitionError(
@@ -1311,7 +1456,8 @@ const commands = {
     // The owner's gates open in kim; the push after this command shows them.
     if (next.waiting?.reason === "watch the walkthrough")
       next = { ...next, gate: openWalkthroughGate(s, next) };
-    if (type === "mockup-ready") next = { ...next, gate: openMockupGate(s, next, round) };
+    if (type === "mockup-ready")
+      next = { ...next, gate: openMockupGate(s, next, round) };
     s.items[id] = next;
     save(s);
     console.log(print(next));
@@ -1325,7 +1471,8 @@ const commands = {
       const l = launch(next);
       console.log(`launched ${l.role} on ${l.model}`);
     }
-    if (next.station === "ci" && item.station !== "ci" && !f["no-launch"]) watchCi(next);
+    if (next.station === "ci" && item.station !== "ci" && !f["no-launch"])
+      watchCi(next);
   },
 
   scenarios(f) {
@@ -1334,12 +1481,16 @@ const commands = {
     if (!item) throw new Error(`no item ${f._[0]}`);
     if (f.sha === "main" || f.sha === P.mainBranch) {
       sh("git", ["fetch", "-q", "origin", P.mainBranch], { cwd: ROOT });
-      f.sha = sh("git", ["rev-parse", `origin/${P.mainBranch}`], { cwd: ROOT }).trim();
+      f.sha = sh("git", ["rev-parse", `origin/${P.mainBranch}`], {
+        cwd: ROOT,
+      }).trim();
     }
     const sha =
       f.sha ??
       (item.pr
-        ? JSON.parse(gh(["pr", "view", String(item.pr), "--json", "headRefOid"])).headRefOid
+        ? JSON.parse(
+            gh(["pr", "view", String(item.pr), "--json", "headRefOid"]),
+          ).headRefOid
         : null);
     if (!sha) throw new Error("no --sha and the item has no PR");
     console.log(
@@ -1358,7 +1509,10 @@ const commands = {
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
     save(fresh);
     // The log may quote the scenarios; print only its tail, as CI would show a failing test.
-    const tail = readFileSync(result.log, "utf8").split("\n").slice(-40).join("\n");
+    const tail = readFileSync(result.log, "utf8")
+      .split("\n")
+      .slice(-40)
+      .join("\n");
     console.log(result.passed ? `PASS at ${sha}` : `FAIL at ${sha}\n${tail}`);
     if (result.videos) console.log(`walkthrough videos saved for the owner`);
     if (!result.passed) process.exitCode = 1;
@@ -1380,7 +1534,10 @@ const commands = {
       let next = item;
       if (pr.state === "MERGED" && item.station !== "done")
         next = {
-          ...apply({ ...item, station: "merge" }, { type: "merged", sha: pr.mergeCommit?.oid }),
+          ...apply(
+            { ...item, station: "merge" },
+            { type: "merged", sha: pr.mergeCommit?.oid },
+          ),
         };
       else if (pr.state === "OPEN") {
         next = apply(next, { type: "head-moved", sha: pr.headRefOid });
@@ -1396,18 +1553,24 @@ const commands = {
         else if (next.station === "ci" && !next.waiting) {
           const checks = pr.statusCheckRollup ?? [];
           const done =
-            checks.length > 0 && checks.every((c) => (c.status ?? "COMPLETED") === "COMPLETED");
+            checks.length > 0 &&
+            checks.every((c) => (c.status ?? "COMPLETED") === "COMPLETED");
           const failed = checks.some((c) =>
-            ["FAILURE", "TIMED_OUT", "CANCELLED", "ERROR"].includes(c.conclusion ?? c.state),
+            ["FAILURE", "TIMED_OUT", "CANCELLED", "ERROR"].includes(
+              c.conclusion ?? c.state,
+            ),
           );
-          const since = Date.now() - new Date(next.history.at(-1)?.at ?? Date.now());
+          const since =
+            Date.now() - new Date(next.history.at(-1)?.at ?? Date.now());
           if (checks.length === 0 && since > 30 * 60_000)
             next = apply(next, {
               type: "ci-silent",
               detail: `no check started in ${Math.round(since / 60_000)} min`,
             });
-          else if (done && failed) next = apply(next, { type: "ci-failed", sha: pr.headRefOid });
-          else if (done) next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
+          else if (done && failed)
+            next = apply(next, { type: "ci-failed", sha: pr.headRefOid });
+          else if (done)
+            next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
         }
       }
       if (next !== item) {
@@ -1428,32 +1591,47 @@ const commands = {
   // for when kim can't be reached.
   watch(f) {
     const step = (...args) => {
-      const r = spawnSync(process.execPath, [process.argv[1], ...args, "--project", ROOT], {
-        stdio: "inherit",
-        cwd: ROOT,
-      });
-      if (r.status) console.error(`(factory ${args[0]} failed at ${new Date().toISOString()})`);
+      const r = spawnSync(
+        process.execPath,
+        [process.argv[1], ...args, "--project", ROOT],
+        {
+          stdio: "inherit",
+          cwd: ROOT,
+        },
+      );
+      if (r.status)
+        console.error(
+          `(factory ${args[0]} failed at ${new Date().toISOString()})`,
+        );
     };
     const tick = () => {
       step("reconcile");
       // With --merge, an item whose verdict and green CI are for its latest commit merges.
       if (f.merge)
-        for (const i of open(load()).filter((i) => i.station === "merge" && !i.waiting))
+        for (const i of open(load()).filter(
+          (i) => i.station === "merge" && !i.waiting,
+        ))
           step("merge", i.id);
       // With --feed, a free line takes its next item.
       if (f.feed) step("feed");
     };
-    const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    const sleep = (ms) =>
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     if (f.poll || !load().kim?.id) {
       const every = Number(f.every ?? 120) * 1000;
-      if (!f.poll) console.log("no factory in kim yet (factory kim --init): polling instead");
+      if (!f.poll)
+        console.log(
+          "no factory in kim yet (factory kim --init): polling instead",
+        );
       console.log(`reconciling every ${every / 1000}s; Ctrl-C to stop`);
       for (;;) {
         tick();
         sleep(every);
       }
     }
-    console.log("waiting on kim's events (30 minutes at most between reconciles); Ctrl-C to stop");
+    console.log(
+      "waiting on kim's events (30 minutes at most between reconciles); Ctrl-C to stop",
+    );
     const batchFile = join(shared(), "kim", "events.json");
     for (;;) {
       const { kim } = load();
@@ -1467,12 +1645,19 @@ const commands = {
           String(WAIT_MS),
           ...(kim.cursor != null ? ["--ack", String(kim.cursor)] : []),
         ],
-        { cwd: ROOT, encoding: "utf8", timeout: WAIT_MS + 5 * 60_000, maxBuffer: 64 << 20 },
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          timeout: WAIT_MS + 5 * 60_000,
+          maxBuffer: 64 << 20,
+        },
       );
       let batch = null;
       try {
         if (r.status === 0) batch = JSON.parse(r.stdout);
-      } catch {}
+      } catch {
+        // Not JSON: no batch, and the wait is tried again.
+      }
       if (!batch) {
         console.error(
           `(kim factory wait failed at ${new Date().toISOString()}: ${(r.stderr || r.error?.message || "").trim().split("\n")[0]}; again in 60s)`,
@@ -1507,22 +1692,31 @@ const commands = {
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
     if (s.line !== "running") throw new Error("the line is stopped");
-    if (item.station !== "merge") throw new Error(`${item.id} is at ${item.station}, not merge`);
+    if (item.station !== "merge")
+      throw new Error(`${item.id} is at ${item.station}, not merge`);
     const pr = JSON.parse(
-      gh(["pr", "view", String(item.pr), "--json", "headRefOid,statusCheckRollup"]),
+      gh([
+        "pr",
+        "view",
+        String(item.pr),
+        "--json",
+        "headRefOid,statusCheckRollup",
+      ]),
     );
     if (item.verdict?.sha !== pr.headRefOid)
       throw new Error(
         `the verdict is for ${item.verdict?.sha}, the PR is at ${pr.headRefOid}: verify again`,
       );
     const bad = (pr.statusCheckRollup ?? []).filter(
-      (c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? c.state),
+      (c) =>
+        !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? c.state),
     );
     if (bad.length)
       throw new Error(
         `CI is not green on ${pr.headRefOid}: ${bad.map((c) => c.name ?? c.context).join(", ")}`,
       );
-    if (f["dry-run"]) return console.log(`would merge #${item.pr} at ${pr.headRefOid}`);
+    if (f["dry-run"])
+      return console.log(`would merge #${item.pr} at ${pr.headRefOid}`);
     // --match-head-commit makes GitHub refuse if anything was pushed since the check above.
     gh([
       "pr",
@@ -1540,7 +1734,8 @@ const commands = {
     const s = load();
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
-    if (!f.by || !f.cause) throw new Error("rework needs --by <PR or issue> and --cause <class>");
+    if (!f.by || !f.cause)
+      throw new Error("rework needs --by <PR or issue> and --cause <class>");
     s.rework = [
       ...(s.rework ?? []),
       {
@@ -1560,8 +1755,12 @@ const commands = {
 
   action(f) {
     const s = load();
-    if (!f._[0] || !f.fix) throw new Error("action needs a cause and --fix <what changed>");
-    s.actions = [...(s.actions ?? []), { cause: f._[0], fix: f.fix, at: new Date().toISOString() }];
+    if (!f._[0] || !f.fix)
+      throw new Error("action needs a cause and --fix <what changed>");
+    s.actions = [
+      ...(s.actions ?? []),
+      { cause: f._[0], fix: f.fix, at: new Date().toISOString() },
+    ];
     save(s);
     console.log(`fix recorded for ${f._[0]}`);
   },
@@ -1571,7 +1770,8 @@ const commands = {
     const s = load();
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
-    if (!f.cause) throw new Error("retro needs --cause <class> (or --cause none)");
+    if (!f.cause)
+      throw new Error("retro needs --cause <class> (or --cause none)");
     s.items[item.id] = {
       ...item,
       retro: {
@@ -1583,7 +1783,9 @@ const commands = {
       },
     };
     save(s);
-    console.log(`retro recorded for ${item.id}: ${f.cause}${f.issue ? ` (#${f.issue})` : ""}`);
+    console.log(
+      `retro recorded for ${item.id}: ${f.cause}${f.issue ? ` (#${f.issue})` : ""}`,
+    );
   },
 
   measures(f) {
@@ -1606,7 +1808,10 @@ main: ${m.mainGreen} of the last finished CI runs green`);
 
   line(f) {
     const s = load();
-    s.line = f._[0] === "run" ? "running" : `stopped${f.detail ? `: ${f.detail}` : ""}`;
+    s.line =
+      f._[0] === "run"
+        ? "running"
+        : `stopped${f.detail ? `: ${f.detail}` : ""}`;
     s.lineSince = new Date().toISOString();
     save(s);
     console.log(`line ${s.line}`);
@@ -1619,18 +1824,32 @@ main: ${m.mainGreen} of the last finished CI runs green`);
     const s = load();
     if (f.init) {
       const repo = P.repo;
-      const created = JSON.parse(sh("kim", ["factory", "create"], { cwd: ROOT }));
+      const created = JSON.parse(
+        sh("kim", ["factory", "create"], { cwd: ROOT }),
+      );
       // The hook's address and secret go to GitHub; neither is printed or kept here.
-      sh("kim", ["factory", "webhook", created.id, "--register", "--repo", repo], { cwd: ROOT });
-      s.kim = { id: created.id, url: created.url, repo, cursor: s.kim?.cursor ?? null };
+      sh(
+        "kim",
+        ["factory", "webhook", created.id, "--register", "--repo", repo],
+        { cwd: ROOT },
+      );
+      s.kim = {
+        id: created.id,
+        url: created.url,
+        repo,
+        cursor: s.kim?.cursor ?? null,
+      };
       delete s.floor;
       save(s);
-      console.log(`The factory is at ${s.kim.url} (the state goes there after this)`);
+      console.log(
+        `The factory is at ${s.kim.url} (the state goes there after this)`,
+      );
       return console.log(
         `Name it in ${join(ROOT, CONFIG)}: kim: { factory: "${created.id}" }, then factory install`,
       );
     }
-    if (!s.kim?.id) throw new Error("no factory in kim yet: factory kim --init");
+    if (!s.kim?.id)
+      throw new Error("no factory in kim yet: factory kim --init");
     // --dry-run prints what a push would send, and sends and saves nothing.
     if (f._[0] === "push" && f["dry-run"]) {
       const copy = structuredClone(s);
@@ -1650,14 +1869,19 @@ main: ${m.mainGreen} of the last finished CI runs green`);
 
   status(f) {
     const s = load();
-    if (f.json) return console.log(JSON.stringify({ ...s, home: paths.state() }, null, 2));
+    if (f.json)
+      return console.log(
+        JSON.stringify({ ...s, home: paths.state() }, null, 2),
+      );
     // One item: its line, then its history, each event with its summary and detail.
     if (f._[0]) {
       const item = s.items[f._[0]];
       if (!item) throw new Error(`no item ${f._[0]}`);
       console.log(print(item));
       for (const h of item.history ?? []) {
-        console.log(`\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`);
+        console.log(
+          `\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`,
+        );
         if (h.summary) console.log(`  ${h.summary}`);
         if (h.detail) console.log(h.detail.replace(/^/gm, "    "));
       }
@@ -1682,24 +1906,32 @@ main: ${m.mainGreen} of the last finished CI runs green`);
     const bin = join(engineHome(), "bin");
     mkdirSync(bin, { recursive: true });
     for (const x of readdirSync(import.meta.dirname).filter(
-      (x) => (x.endsWith(".mjs") && !x.endsWith(".test.mjs")) || x === "README.md",
+      (x) =>
+        (x.endsWith(".mjs") && !x.endsWith(".test.mjs")) || x === "README.md",
     ))
       if (resolve(import.meta.dirname) !== resolve(bin))
         copyFileSync(join(import.meta.dirname, x), join(bin, x));
-    const command = resolve(process.env.FACTORY_COMMAND ?? join(homedir(), ".local/bin/factory"));
+    const command = resolve(
+      process.env.FACTORY_COMMAND ?? join(homedir(), ".local/bin/factory"),
+    );
     mkdirSync(dirname(command), { recursive: true });
     writeFileSync(
       command,
       `#!/bin/sh\nexec node ${JSON.stringify(join(bin, "factory.mjs"))} "$@"\n`,
       { mode: 0o755 },
     );
-    console.log(`installed the engine in ${bin}, and the factory command (${command})`);
+    console.log(
+      `installed the engine in ${bin}, and the factory command (${command})`,
+    );
     if (P) {
       register(P, { commonDir: gitCommonDir(ROOT) });
-      console.log(`project ${P.name}: rules from ${ROOT}, state in ${P.state}, home ${P.home}`);
+      console.log(
+        `project ${P.name}: rules from ${ROOT}, state in ${P.state}, home ${P.home}`,
+      );
       if (!f["no-agent"]) {
         const dir = resolve(
-          process.env.FACTORY_LAUNCH_AGENTS ?? join(homedir(), "Library/LaunchAgents"),
+          process.env.FACTORY_LAUNCH_AGENTS ??
+            join(homedir(), "Library/LaunchAgents"),
         );
         const plist = join(dir, `${P.launchd.label}.plist`);
         mkdirSync(dir, { recursive: true });
@@ -1720,7 +1952,10 @@ main: ${m.mainGreen} of the last finished CI runs green`);
       states: projects.map((p) => join(p.state, "state.json")),
     });
     const standInDir = join(engineHome(), "shim");
-    for (const dir of [standInDir, ...projects.map((p) => join(p.state, "shim"))]) {
+    for (const dir of [
+      standInDir,
+      ...projects.map((p) => join(p.state, "shim")),
+    ]) {
       if (dir !== standInDir && !existsSync(dir)) continue;
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "claude"), script, { mode: 0o755 });
@@ -1735,7 +1970,12 @@ main: ${m.mainGreen} of the last finished CI runs green`);
     console.log(
       JSON.stringify(
         P,
-        (_, v) => (v instanceof RegExp ? String(v) : typeof v === "function" ? "[function]" : v),
+        (_, v) =>
+          v instanceof RegExp
+            ? String(v)
+            : typeof v === "function"
+              ? "[function]"
+              : v,
         2,
       ),
     );
@@ -1758,7 +1998,8 @@ main: ${m.mainGreen} of the last finished CI runs green`);
         "--prompt",
         `${prompt} Read ${coordinator()} first.`,
       ];
-      if (f["dry-run"]) console.log(`orca ${args.map((a) => JSON.stringify(a)).join(" ")}`);
+      if (f["dry-run"])
+        console.log(`orca ${args.map((a) => JSON.stringify(a)).join(" ")}`);
       else {
         sh("orca", args);
         console.log(`created: ${name}`);
@@ -1775,7 +2016,9 @@ main: ${m.mainGreen} of the last finished CI runs green`);
   where(f) {
     const item = itemAt(load(), f._[0] ?? process.cwd());
     console.log(
-      JSON.stringify(item ? { id: item.id, station: item.station, role: role(item) } : null),
+      JSON.stringify(
+        item ? { id: item.id, station: item.station, role: role(item) } : null,
+      ),
     );
   },
 };
@@ -1833,8 +2076,12 @@ try {
   const here = load();
   const caller = itemAt(here, process.cwd());
   const inRetro =
-    here.retroWorktree && resolve(process.cwd()).startsWith(resolve(here.retroWorktree));
-  if (inRetro && !["retro", "rework", "status", "measures", "where"].includes(cmd))
+    here.retroWorktree &&
+    resolve(process.cwd()).startsWith(resolve(here.retroWorktree));
+  if (
+    inRetro &&
+    !["retro", "rework", "status", "measures", "where"].includes(cmd)
+  )
     throw new TransitionError(
       "the retro may run only: factory retro, rework, status, measures, where",
     );
@@ -1846,7 +2093,10 @@ try {
   commands[cmd](flags(rest));
   const after = load();
   const finished = Object.values(after.items).filter(
-    (i) => ["done", "dropped"].includes(i.station) && i.worktree && !i.worktree.startsWith("<"),
+    (i) =>
+      ["done", "dropped"].includes(i.station) &&
+      i.worktree &&
+      !i.worktree.startsWith("<"),
   );
   if (finished.length && !caller && !inRetro) {
     for (const i of finished) {
@@ -1860,14 +2110,22 @@ try {
   }
   // An item that finished with trouble gets its quick retro, once.
   const needRetro = Object.values(after.items).filter(
-    (i) => ["done", "dropped"].includes(i.station) && !i.retro && troubles(i).length,
+    (i) =>
+      ["done", "dropped"].includes(i.station) && !i.retro && troubles(i).length,
   );
-  if (needRetro.length && !caller && !inRetro && !process.env.FACTORY_NO_RETRO) {
+  if (
+    needRetro.length &&
+    !caller &&
+    !inRetro &&
+    !process.env.FACTORY_NO_RETRO
+  ) {
     for (const i of needRetro) {
       try {
         after.items[i.id] = launchRetro(after, i);
       } catch (err) {
-        console.error(`(couldn't launch ${i.id}'s retro: ${err.message.split("\n")[0]})`);
+        console.error(
+          `(couldn't launch ${i.id}'s retro: ${err.message.split("\n")[0]})`,
+        );
       }
     }
     save(after);
@@ -1876,7 +2134,9 @@ try {
   if (JSON.stringify(after) !== before) pushKim(after);
 } catch (err) {
   console.error(
-    err instanceof TransitionError ? `refused: ${err.message}` : `factory ${cmd}: ${err.message}`,
+    err instanceof TransitionError
+      ? `refused: ${err.message}`
+      : `factory ${cmd}: ${err.message}`,
   );
   process.exit(1);
 }

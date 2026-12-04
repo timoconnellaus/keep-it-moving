@@ -15,6 +15,9 @@ test("at most max at once; a released or dead holder's slot is free again", () =
   a.release();
   assert.equal(trySlot(dir, 2, { label: "i3" }).index, 0);
   // A holder whose process has gone (pid 2^22 + 1 is beyond macOS's and Linux's default range).
-  writeFileSync(join(dir, "slot-1"), JSON.stringify({ pid: 4194305, label: "gone" }));
+  writeFileSync(
+    join(dir, "slot-1"),
+    JSON.stringify({ pid: 4194305, label: "gone" }),
+  );
   assert.equal(trySlot(dir, 2, { label: "i4" }).index, 1);
 });

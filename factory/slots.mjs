@@ -4,7 +4,14 @@
 // its owner's pid, made with O_EXCL so two runs never take the same one; a slot whose process
 // has gone is free again. A run with no free slot waits, saying so once.
 
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 const alive = (pid) => {
@@ -16,7 +23,8 @@ const alive = (pid) => {
   }
 };
 
-const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const sleep = (ms) =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // Takes a free slot in `dir`, or returns null when all `max` are held by live processes.
 export function trySlot(dir, max, { pid = process.pid, label = "" } = {}) {
@@ -52,13 +60,19 @@ export function holders(dir, max) {
     try {
       const h = JSON.parse(readFileSync(join(dir, `slot-${i}`), "utf8"));
       if (alive(h.pid)) out.push(h.label || `pid ${h.pid}`);
-    } catch {}
+    } catch {
+      // Free, or being written: not a holder.
+    }
   }
   return out;
 }
 
 // Waits for a slot, polling every `every` ms; `say` is told once when it has to wait.
-export function takeSlot(dir, max, { label = "", every = 5000, say = console.log } = {}) {
+export function takeSlot(
+  dir,
+  max,
+  { label = "", every = 5000, say = console.log } = {},
+) {
   let said = false;
   for (;;) {
     const slot = trySlot(dir, max, { label });

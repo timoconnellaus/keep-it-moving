@@ -22,7 +22,12 @@ test("the same test at both widths plays as one part; a long video's parts stay 
       width: "desktop",
       seconds: 40,
     },
-    { file: "/r/a-phone/video.mp4", source: "a-phone/video.mp4", width: "phone", seconds: 44 },
+    {
+      file: "/r/a-phone/video.mp4",
+      source: "a-phone/video.mp4",
+      width: "phone",
+      seconds: 44,
+    },
     {
       file: "/g/2/v-part00.mp4",
       source: "b-desktop/video.mp4",
@@ -55,9 +60,16 @@ test("the same test at both widths plays as one part; a long video's parts stay 
 
 test("a walkthrough gate lists the scenes and their checks, and a new recording is a new round", () => {
   const parts = walkthroughParts([
-    { file: "/r/a-phone/video.mp4", source: "a-phone/video.mp4", width: "phone", seconds: 10 },
+    {
+      file: "/r/a-phone/video.mp4",
+      source: "a-phone/video.mp4",
+      width: "phone",
+      seconds: 10,
+    },
   ]);
-  const scenes = [{ example: "They open the list", width: 390, findings: [], known: ["x"] }];
+  const scenes = [
+    { example: "They open the list", width: 390, findings: [], known: ["x"] },
+  ];
   const first = walkthroughGate(item, { parts, scenes, now });
   assert.equal(first.id, "s91-5-walkthrough");
   assert.equal(first.round, 1);
@@ -65,10 +77,18 @@ test("a walkthrough gate lists the scenes and their checks, and a new recording 
     first.summary,
     /\*\*They open the list\*\* at 390px: checks pass \(1 known on main\)/,
   );
-  const second = walkthroughGate(item, { parts, scenes, previous: closeGate(first, now), now });
+  const second = walkthroughGate(item, {
+    parts,
+    scenes,
+    previous: closeGate(first, now),
+    now,
+  });
   assert.equal(second.round, 2);
   assert.equal(second.status, "open");
-  assert.throws(() => walkthroughGate(item, { parts: [], scenes, now }), /no walkthrough video/);
+  assert.throws(
+    () => walkthroughGate(item, { parts: [], scenes, now }),
+    /no walkthrough video/,
+  );
 });
 
 test("scenes with findings say what was found", () => {
@@ -125,8 +145,14 @@ test("options without the critic's scores are refused, unless there is one (a pa
       { id: "b", file: "b.html" },
     ],
   };
-  assert.throws(() => mockupRound(bare, { round: 1, dir: "/d" }), /no critic's scores/);
-  const one = mockupRound({ options: [{ id: "a", file: "a.html" }] }, { round: 1, dir: "/d" });
+  assert.throws(
+    () => mockupRound(bare, { round: 1, dir: "/d" }),
+    /no critic's scores/,
+  );
+  const one = mockupRound(
+    { options: [{ id: "a", file: "a.html" }] },
+    { round: 1, dir: "/d" },
+  );
   assert.equal(one.options[0].overall, null);
   assert.deepEqual(one.options[0].scores, []);
   assert.throws(
@@ -136,7 +162,15 @@ test("options without the critic's scores are refused, unless there is one (a pa
   assert.throws(
     () =>
       mockupRound(
-        { options: [{ id: "a", file: "a.html", scores: [{ line: "1", verdict: "great" }] }] },
+        {
+          options: [
+            {
+              id: "a",
+              file: "a.html",
+              scores: [{ line: "1", verdict: "great" }],
+            },
+          ],
+        },
         { round: 1, dir: "/d" },
       ),
     /not pass, weak or fail/,
@@ -146,7 +180,11 @@ test("options without the critic's scores are refused, unless there is one (a pa
 test("another round keeps the earlier rounds for reference", () => {
   const r1 = mockupRound(critiqued, { round: 1, dir: "/d1" });
   const g1 = mockupGate(item, { round: r1, why: critiqued.why, now });
-  const r2 = mockupRound(critiqued, { round: 2, request: "Less scrolling", dir: "/d2" });
+  const r2 = mockupRound(critiqued, {
+    round: 2,
+    request: "Less scrolling",
+    dir: "/d2",
+  });
   const g2 = mockupGate(item, { round: r2, previous: closeGate(g1, now), now });
   assert.equal(g2.round, 2);
   assert.deepEqual(
@@ -161,7 +199,12 @@ test("another round keeps the earlier rounds for reference", () => {
 
 test("a walkthrough's decision becomes the machine's event, with the comments as Markdown", () => {
   const parts = walkthroughParts([
-    { file: "/v.mp4", source: "a-phone/video.mp4", width: "phone", seconds: 90 },
+    {
+      file: "/v.mp4",
+      source: "a-phone/video.mp4",
+      width: "phone",
+      seconds: 90,
+    },
   ]);
   const gate = walkthroughGate(item, { parts, scenes: [], now });
   assert.deepEqual(gateEvent(gate, { round: 1, decision: "approve" }), {
@@ -172,18 +215,34 @@ test("a walkthrough's decision becomes the machine's event, with the comments as
     round: 1,
     decision: "changes",
     comment: "Too dense overall",
-    comments: [{ part: "1", width: "phone", seconds: 62, text: "The empty state says nothing" }],
+    comments: [
+      {
+        part: "1",
+        width: "phone",
+        seconds: 62,
+        text: "The empty state says nothing",
+      },
+    ],
   });
   assert.equal(e.type, "walkthrough-comment");
-  assert.match(e.detail, /- \*\*1:02\*\* in The walkthrough, phone: The empty state says nothing/);
+  assert.match(
+    e.detail,
+    /- \*\*1:02\*\* in The walkthrough, phone: The empty state says nothing/,
+  );
   assert.match(e.detail, /Too dense overall/);
   // A decision on another round, or on a closed gate, doesn't apply.
   assert.equal(gateEvent(gate, { round: 2, decision: "approve" }), null);
-  assert.equal(gateEvent(closeGate(gate, now), { round: 1, decision: "approve" }), null);
+  assert.equal(
+    gateEvent(closeGate(gate, now), { round: 1, decision: "approve" }),
+    null,
+  );
 });
 
 test("a mockup's pick is mockup-approve with the option; another round is mockup-change", () => {
-  const gate = mockupGate(item, { round: mockupRound(critiqued, { round: 1, dir: "/d" }), now });
+  const gate = mockupGate(item, {
+    round: mockupRound(critiqued, { round: 1, dir: "/d" }),
+    now,
+  });
   const pick = gateEvent(gate, {
     round: 1,
     decision: "pick",
@@ -194,19 +253,33 @@ test("a mockup's pick is mockup-approve with the option; another round is mockup
   assert.equal(pick.option.file, "/d/a.html");
   assert.match(pick.detail, /Picked A: List first \(the critic picked B\)/);
   assert.match(pick.detail, /Keep it dense/);
-  const more = gateEvent(gate, { round: 1, decision: "another-round", comment: "Less scrolling" });
+  const more = gateEvent(gate, {
+    round: 1,
+    decision: "another-round",
+    comment: "Less scrolling",
+  });
   assert.equal(more.type, "mockup-change");
   assert.equal(more.request, "Less scrolling");
-  assert.equal(gateEvent(gate, { round: 1, decision: "pick", option: "zz" }), null);
+  assert.equal(
+    gateEvent(gate, { round: 1, decision: "pick", option: "zz" }),
+    null,
+  );
 });
 
 const held = {
   ...item,
   station: "design",
-  waiting: { reason: "stuck: the design check sent it back 3 times", since: now },
+  waiting: {
+    reason: "stuck: the design check sent it back 3 times",
+    since: now,
+  },
   history: [
     { at: now, event: "built", detail: "a1b2c3d" },
-    { at: now, event: "design-fail", detail: "The card prints `+ Deleted at: 2026-12-03T19:58Z`." },
+    {
+      at: now,
+      event: "design-fail",
+      detail: "The card prints `+ Deleted at: 2026-12-03T19:58Z`.",
+    },
   ],
 };
 
@@ -215,7 +288,10 @@ test("a held item's decision gate asks why it's held, with the finding and its c
   assert.equal(g.id, "s91-5-decision");
   assert.equal(g.type, "decision");
   assert.equal(g.round, 1);
-  assert.equal(g.decision.question, "Stuck: the design check sent it back 3 times. What next?");
+  assert.equal(
+    g.decision.question,
+    "Stuck: the design check sent it back 3 times. What next?",
+  );
   assert.match(g.decision.context, /Deleted at/);
   assert.deepEqual(
     g.decision.options.map((o) => o.id),
@@ -227,23 +303,48 @@ test("a held item's decision gate asks why it's held, with the finding and its c
 
 test("choosing an option is its event, with the owner's note and what held it", () => {
   const g = decisionGate(held, { now });
-  const back = gateEvent(g, { decision: "choose", option: "send-back", round: 1 });
+  const back = gateEvent(g, {
+    decision: "choose",
+    option: "send-back",
+    round: 1,
+  });
   assert.equal(back.type, "owner-send-back");
   assert.match(back.detail, /^The owner chose: Send it back to the builder\./);
   assert.match(back.detail, /What held it:[\s\S]*Deleted at/);
-  const retry = gateEvent(g, { decision: "choose", option: "retry", round: 1, comment: "again" });
+  const retry = gateEvent(g, {
+    decision: "choose",
+    option: "retry",
+    round: 1,
+    comment: "again",
+  });
   assert.equal(retry.type, "resolve");
   assert.match(retry.detail, /again/);
   // An option that needs a note refuses none; a stale round, an unknown option or a closed gate
   // is no event.
-  assert.equal(gateEvent(g, { decision: "choose", option: "drop", round: 1 }), null);
-  assert.equal(gateEvent(g, { decision: "choose", option: "send-back", round: 2 }), null);
-  assert.equal(gateEvent(g, { decision: "choose", option: "nope", round: 1 }), null);
   assert.equal(
-    gateEvent(closeGate(g, now), { decision: "choose", option: "send-back", round: 1 }),
+    gateEvent(g, { decision: "choose", option: "drop", round: 1 }),
     null,
   );
-  assert.equal(gateEvent(g, { decision: "drop", option: "drop", round: 1 }), null);
+  assert.equal(
+    gateEvent(g, { decision: "choose", option: "send-back", round: 2 }),
+    null,
+  );
+  assert.equal(
+    gateEvent(g, { decision: "choose", option: "nope", round: 1 }),
+    null,
+  );
+  assert.equal(
+    gateEvent(closeGate(g, now), {
+      decision: "choose",
+      option: "send-back",
+      round: 1,
+    }),
+    null,
+  );
+  assert.equal(
+    gateEvent(g, { decision: "drop", option: "drop", round: 1 }),
+    null,
+  );
 });
 
 test("an example acted out at both widths reads once; a width with findings says so apart", () => {
@@ -254,5 +355,8 @@ test("an example acted out at both widths reads once; a width with findings says
     { example: "B", width: 390, findings: ["the button is cut off"] },
   ]);
   assert.match(s, /^- \*\*A\*\* at 1280 and 390px: checks pass$/m);
-  assert.match(s, /^- \*\*B\*\*: at 1280px, checks pass; at 390px, the button is cut off$/m);
+  assert.match(
+    s,
+    /^- \*\*B\*\*: at 1280px, checks pass; at 390px, the button is cut off$/m,
+  );
 });

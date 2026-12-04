@@ -22,9 +22,12 @@ export function effectiveRanking(ranking, started) {
 // { "<stage>.<step>": <stage it is pulled for> } for each step needed by a better-ranked stage.
 export function pulls(stages, ranking) {
   const byStage = new Map(stages.map((s) => [s.stage, s]));
-  const pos = (stage) => (ranking.includes(stage) ? ranking.indexOf(stage) : Infinity);
+  const pos = (stage) =>
+    ranking.includes(stage) ? ranking.indexOf(stage) : Infinity;
   const unbuilt = (stage, step) => {
-    const st = byStage.get(stage)?.steps.find((x) => String(x.id) === String(step));
+    const st = byStage
+      .get(stage)
+      ?.steps.find((x) => String(x.id) === String(step));
     return st && !["built", "superseded"].includes(st.state);
   };
   // The steps a need stands for: one step, or every unbuilt step of a whole stage.
@@ -33,7 +36,11 @@ export function pulls(stages, ranking) {
       const m = /stage (\d+)/i.exec(need.raw ?? "");
       if (!m) return [];
       const s = byStage.get(Number(m[1]));
-      return s ? s.steps.filter((x) => unbuilt(s.stage, x.id)).map((x) => [s.stage, x.id]) : [];
+      return s
+        ? s.steps
+            .filter((x) => unbuilt(s.stage, x.id))
+            .map((x) => [s.stage, x.id])
+        : [];
     }
     return need.step === undefined ? [] : [[need.stage, need.step]];
   };
@@ -52,7 +59,9 @@ export function pulls(stages, ranking) {
       (st.needs ?? []).some((n) =>
         n.stage === undefined && !/stage \d+/i.test(n.raw ?? "")
           ? true
-          : targets(n).some(([s2, x2]) => unbuilt(s2, x2) && blocked(s2, x2, path)),
+          : targets(n).some(
+              ([s2, x2]) => unbuilt(s2, x2) && blocked(s2, x2, path),
+            ),
       );
     memo.set(k, b);
     return b;
@@ -69,8 +78,11 @@ export function pulls(stages, ranking) {
             const k = key(ns, nst);
             if (seen.has(k) || !unbuilt(ns, nst) || blocked(ns, nst)) continue;
             seen.add(k);
-            if (ns !== stage && pos(ns) > pos(stage) && !(k in out)) out[k] = stage;
-            const next = byStage.get(ns)?.steps.find((x) => String(x.id) === String(nst));
+            if (ns !== stage && pos(ns) > pos(stage) && !(k in out))
+              out[k] = stage;
+            const next = byStage
+              .get(ns)
+              ?.steps.find((x) => String(x.id) === String(nst));
             if (next) walk([next]);
           }
         }

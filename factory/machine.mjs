@@ -5,7 +5,13 @@
 
 // The checks' returns are many (the owner's budget, 2026-12-04), since each return is a fix; what
 // can't be fixed is caught by `repeat` instead (a check's finding back unfixed, twice in a row).
-export const LIMITS = { bounces: 10, designBounces: 10, ciFixes: 3, conflicts: 3, repeats: 2 };
+export const LIMITS = {
+  bounces: 10,
+  designBounces: 10,
+  ciFixes: 3,
+  conflicts: 3,
+  repeats: 2,
+};
 
 // Stations in order. `waiting` on an item says it is held for the owner at its station.
 export const STATIONS = [
@@ -27,16 +33,29 @@ const at = () => new Date().toISOString();
 
 // Each entry names the station the item was at after it, for the floor's history in kim.
 function log(item, event, detail, station = item.station) {
-  return [...(item.history ?? []), { at: at(), event, station, ...(detail ? { detail } : {}) }];
+  return [
+    ...(item.history ?? []),
+    { at: at(), event, station, ...(detail ? { detail } : {}) },
+  ];
 }
 
 function move(item, station, event, extra = {}) {
   const { detail, ...fields } = extra;
-  return { ...item, ...fields, station, waiting: null, history: log(item, event, detail, station) };
+  return {
+    ...item,
+    ...fields,
+    station,
+    waiting: null,
+    history: log(item, event, detail, station),
+  };
 }
 
 function hold(item, reason, event, detail) {
-  return { ...item, waiting: { reason, since: at() }, history: log(item, event, detail) };
+  return {
+    ...item,
+    waiting: { reason, since: at() },
+    history: log(item, event, detail),
+  };
 }
 
 export class TransitionError extends Error {}
@@ -56,13 +75,25 @@ function sendBack(item, e, count, check) {
       e.detail,
     );
   if (n > LIMITS[count])
-    return hold(counted, `stuck: the ${check} sent it back ${n} times`, e.type, e.detail);
-  return move(item, "build", e.type, { [count]: n, repeats, verdict: null, detail: e.detail });
+    return hold(
+      counted,
+      `stuck: the ${check} sent it back ${n} times`,
+      e.type,
+      e.detail,
+    );
+  return move(item, "build", e.type, {
+    [count]: n,
+    repeats,
+    verdict: null,
+    detail: e.detail,
+  });
 }
 
 function expect(item, ...stations) {
   if (!stations.includes(item.station))
-    throw new TransitionError(`${item.id} is at ${item.station}, not ${stations.join(" or ")}`);
+    throw new TransitionError(
+      `${item.id} is at ${item.station}, not ${stations.join(" or ")}`,
+    );
 }
 
 function needSha(e) {
@@ -79,7 +110,8 @@ export function newItem({
   builderModel = "opus",
   mockupAgreed = false,
 }) {
-  if (!id || !kind || !title) throw new TransitionError("an item needs an id, a kind and a title");
+  if (!id || !kind || !title)
+    throw new TransitionError("an item needs an id, a kind and a title");
   return {
     id,
     kind, // "step" | "bug" | "change" | "factory"
@@ -119,9 +151,14 @@ export function apply(item, e) {
 
     case "contract-ok":
       expect(item, "contract");
-      return move(item, item.screens && !item.mockupAgreed ? "mockup" : "build", "contract-ok", {
-        detail: e.detail,
-      });
+      return move(
+        item,
+        item.screens && !item.mockupAgreed ? "mockup" : "build",
+        "contract-ok",
+        {
+          detail: e.detail,
+        },
+      );
 
     case "mockup-ready":
       // The designer has options, a critique and a pick. For now the owner agrees every mockup.
@@ -130,7 +167,10 @@ export function apply(item, e) {
 
     case "mockup-approve":
       expect(item, "mockup");
-      return move(item, "build", "mockup-approve", { mockupAgreed: true, detail: e.detail });
+      return move(item, "build", "mockup-approve", {
+        mockupAgreed: true,
+        detail: e.detail,
+      });
 
     case "mockup-change":
       // The owner changed the design: recorded as design rework, which feeds the rubric.
@@ -142,16 +182,27 @@ export function apply(item, e) {
 
     case "contract-drift":
       expect(item, "contract");
-      return hold(item, `spec drift: ${e.detail ?? "see the contract session"}`, "contract-drift");
+      return hold(
+        item,
+        `spec drift: ${e.detail ?? "see the contract session"}`,
+        "contract-drift",
+      );
 
     case "built":
       expect(item, "build", "ci-fix");
-      return move(item, "verify", "built", { pr: e.pr ?? item.pr, detail: e.sha });
+      return move(item, "verify", "built", {
+        pr: e.pr ?? item.pr,
+        detail: e.sha,
+      });
 
     case "verify-pass": {
       expect(item, "verify");
       needSha(e);
-      const verdict = { sha: e.sha, model: e.model ?? verifierModel(item), at: at() };
+      const verdict = {
+        sha: e.sha,
+        model: e.model ?? verifierModel(item),
+        at: at(),
+      };
       return move(item, item.screens ? "design" : "ci", "verify-pass", {
         verdict,
         repeats: 0,
@@ -195,7 +246,10 @@ export function apply(item, e) {
       needSha(e);
       if (!item.verdict || item.verdict.sha !== e.sha)
         // CI passed on a commit the verifier never saw: verify that commit first.
-        return move(item, "verify", "ci-passed-unverified", { verdict: null, detail: e.sha });
+        return move(item, "verify", "ci-passed-unverified", {
+          verdict: null,
+          detail: e.sha,
+        });
       return move(item, "merge", "ci-passed", { detail: e.sha });
 
     case "ci-failed": {
@@ -240,8 +294,12 @@ export function apply(item, e) {
     case "head-moved":
       // Reconcile saw a new commit on the PR that the verdict doesn't cover.
       if (!item.verdict || item.verdict.sha === e.sha) return item;
-      if (!["ci", "merge", "design", "walkthrough"].includes(item.station)) return item;
-      return move(item, "verify", "head-moved", { verdict: null, detail: e.sha });
+      if (!["ci", "merge", "design", "walkthrough"].includes(item.station))
+        return item;
+      return move(item, "verify", "head-moved", {
+        verdict: null,
+        detail: e.sha,
+      });
 
     case "merged":
       expect(item, "merge", "ci");
@@ -249,20 +307,36 @@ export function apply(item, e) {
 
     case "blocked":
       // A session that can't finish its station hands the item to the owner, saying why.
-      return hold(item, `blocked: ${e.detail ?? "see the session"}`, "blocked", e.detail);
+      return hold(
+        item,
+        `blocked: ${e.detail ?? "see the session"}`,
+        "blocked",
+        e.detail,
+      );
 
     case "resolve":
       // The owner dealt with whatever held the item; it carries on at its station.
       if (!item.waiting) throw new TransitionError(`${item.id} is not waiting`);
-      return { ...item, waiting: null, history: log(item, "resolve", e.detail) };
+      return {
+        ...item,
+        waiting: null,
+        history: log(item, "resolve", e.detail),
+      };
 
     // The owner's choices on an item held for them (decisionOptions lists which apply).
     case "owner-send-back":
       // Back to the builder with the last finding and the owner's note. The owner chose it, so it
       // is counted on its own and doesn't use up the verifier's or the design check's returns.
-      if (!item.waiting) throw new TransitionError(`${item.id} is not waiting for the owner`);
-      if (["queued", "contract", "mockup", "done", "dropped"].includes(item.station))
-        throw new TransitionError(`${item.id} at ${item.station} has nothing built to send back`);
+      if (!item.waiting)
+        throw new TransitionError(`${item.id} is not waiting for the owner`);
+      if (
+        ["queued", "contract", "mockup", "done", "dropped"].includes(
+          item.station,
+        )
+      )
+        throw new TransitionError(
+          `${item.id} at ${item.station} has nothing built to send back`,
+        );
       return move(item, "build", "owner-send-back", {
         ownerSendBacks: (item.ownerSendBacks ?? 0) + 1,
         verdict: null,
@@ -272,7 +346,8 @@ export function apply(item, e) {
     case "owner-pass-design":
       // The owner overrules the design check's finding: on to the walkthrough, where they watch it.
       expect(item, "design");
-      if (!item.waiting) throw new TransitionError(`${item.id} is not waiting for the owner`);
+      if (!item.waiting)
+        throw new TransitionError(`${item.id} is not waiting for the owner`);
       return hold(
         move(item, "walkthrough", "owner-pass-design", { detail: e.detail }),
         "watch the walkthrough",
@@ -293,19 +368,34 @@ export function apply(item, e) {
 // own steps.
 export function order(items, ranking = [], pulls = {}) {
   const pos = (stage) =>
-    stage === undefined ? 0 : ranking.includes(stage) ? ranking.indexOf(stage) : 1000 + stage;
+    stage === undefined
+      ? 0
+      : ranking.includes(stage)
+        ? ranking.indexOf(stage)
+        : 1000 + stage;
   const rank = (i) => {
     const kind = { bug: 0, factory: 1 }[i.kind] ?? 2;
     const urgent = i.urgent ? 0 : 1;
     const stage = i.source?.stage;
-    const pulledFor = stage === undefined ? undefined : pulls[`${stage}.${i.source.step}`];
-    const r = pulledFor === undefined ? pos(stage) : Math.min(pos(stage), pos(pulledFor));
-    return [kind, urgent, r, pulledFor === undefined ? 1 : 0, i.source?.step ?? 0];
+    const pulledFor =
+      stage === undefined ? undefined : pulls[`${stage}.${i.source.step}`];
+    const r =
+      pulledFor === undefined
+        ? pos(stage)
+        : Math.min(pos(stage), pos(pulledFor));
+    return [
+      kind,
+      urgent,
+      r,
+      pulledFor === undefined ? 1 : 0,
+      i.source?.step ?? 0,
+    ];
   };
   return [...items].sort((a, b) => {
     const ra = rank(a);
     const rb = rank(b);
-    for (let k = 0; k < ra.length; k++) if (ra[k] !== rb[k]) return ra[k] - rb[k];
+    for (let k = 0; k < ra.length; k++)
+      if (ra[k] !== rb[k]) return ra[k] - rb[k];
     return 0;
   });
 }
@@ -330,12 +420,22 @@ export function role(item) {
 export function troubles(item) {
   const seen = (type) => item.history.filter((h) => h.event === type).length;
   return [
-    item.bounces ? `${item.bounces} verifier bounce${item.bounces > 1 ? "s" : ""}` : "",
+    item.bounces
+      ? `${item.bounces} verifier bounce${item.bounces > 1 ? "s" : ""}`
+      : "",
     item.ciFixes ? `${item.ciFixes} CI fix${item.ciFixes > 1 ? "es" : ""}` : "",
-    item.ownerRework ? `the owner asked for changes ${item.ownerRework} time(s)` : "",
-    item.designBounces ? `the design check sent it back ${item.designBounces} time(s)` : "",
-    item.designRework ? `the owner changed the mockup ${item.designRework} time(s)` : "",
-    item.ownerSendBacks ? `the owner sent it back ${item.ownerSendBacks} time(s)` : "",
+    item.ownerRework
+      ? `the owner asked for changes ${item.ownerRework} time(s)`
+      : "",
+    item.designBounces
+      ? `the design check sent it back ${item.designBounces} time(s)`
+      : "",
+    item.designRework
+      ? `the owner changed the mockup ${item.designRework} time(s)`
+      : "",
+    item.ownerSendBacks
+      ? `the owner sent it back ${item.ownerSendBacks} time(s)`
+      : "",
     seen("blocked") ? `a session was blocked ${seen("blocked")} time(s)` : "",
     seen("contract-drift") ? "the contract drifted from the spec" : "",
     item.station === "dropped" ? "the item was dropped" : "",
@@ -349,9 +449,17 @@ export const NEEDS_SUMMARY = ["verify-fail", "design-fail", "blocked"];
 // Facts about the event just logged (its summary for the owner; a factory problem and its issue),
 // added to the item's last history entry.
 export function noteLast(item, facts) {
-  const kept = Object.fromEntries(Object.entries(facts).filter(([, v]) => v != null && v !== ""));
+  const kept = Object.fromEntries(
+    Object.entries(facts).filter(([, v]) => v != null && v !== ""),
+  );
   if (!Object.keys(kept).length || !item.history?.length) return item;
-  return { ...item, history: [...item.history.slice(0, -1), { ...item.history.at(-1), ...kept }] };
+  return {
+    ...item,
+    history: [
+      ...item.history.slice(0, -1),
+      { ...item.history.at(-1), ...kept },
+    ],
+  };
 }
 
 // Each decision option's event in the machine.
@@ -367,7 +475,8 @@ export const DECISION_EVENTS = {
 // with the owner's note, send-back returns it to the builder, pass-design overrules the design
 // check, drop ends it.
 export function decisionOptions(item) {
-  if (!item.waiting || ["walkthrough", "mockup"].includes(item.station)) return [];
+  if (!item.waiting || ["walkthrough", "mockup"].includes(item.station))
+    return [];
   const stuck = /^stuck/.test(item.waiting.reason);
   const options = [];
   // Past the builder: what it built can go back to it.
@@ -375,7 +484,8 @@ export function decisionOptions(item) {
     options.push({
       id: "send-back",
       label: "Send it back to the builder",
-      detail: "With the last finding and your note. It doesn't count against the limit.",
+      detail:
+        "With the last finding and your note. It doesn't count against the limit.",
       primary: stuck,
       needsComment: false,
     });
@@ -383,7 +493,8 @@ export function decisionOptions(item) {
     options.push({
       id: "pass-design",
       label: "Pass the design check",
-      detail: "The finding is wrong or not worth fixing: on to the walkthrough.",
+      detail:
+        "The finding is wrong or not worth fixing: on to the walkthrough.",
       primary: false,
       needsComment: true,
     });

@@ -16,7 +16,12 @@ let plan = { command: real, args: argv, relayed: false };
 for (const p of Object.values(readRegistryOrNone().projects)) {
   try {
     const state = JSON.parse(readFileSync(join(p.state, "state.json"), "utf8"));
-    const next = sessionCommand(state, { cwd: process.cwd(), argv, real, kim: p.kim });
+    const next = sessionCommand(state, {
+      cwd: process.cwd(),
+      argv,
+      real,
+      kim: p.kim,
+    });
     if (next.relayed) {
       plan = next;
       break;

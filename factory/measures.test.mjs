@@ -13,9 +13,18 @@ const done = (id, pr, extra = {}) => ({
 });
 
 test("escapes come from recorded rework, Reworks: lines within 30 days, and walkthrough changes", () => {
-  const items = [done("a", 1), done("b", 2), done("c", 3, { ownerRework: 1 }), done("d", 4)];
+  const items = [
+    done("a", 1),
+    done("b", 2),
+    done("c", 3, { ownerRework: 1 }),
+    done("d", 4),
+  ];
   const reworkPrs = reworkLinks([
-    { number: 10, body: "Fixes rounding.\n\nReworks: #2", createdAt: "2026-12-05T00:00:00Z" },
+    {
+      number: 10,
+      body: "Fixes rounding.\n\nReworks: #2",
+      createdAt: "2026-12-05T00:00:00Z",
+    },
     { number: 11, body: "Reworks: #4", createdAt: "2027-02-01T00:00:00Z" }, // too late to count
   ]);
   const m = measures({
@@ -32,7 +41,9 @@ test("a repeat is rework whose cause a retro had already acted on", () => {
     { item: "a", cause: "flaky-e2e", at: "2026-12-02" },
     { item: "b", cause: "flaky-e2e", at: "2026-12-09" },
   ];
-  const actions = [{ cause: "flaky-e2e", fix: "wait for the toast", at: "2026-12-05" }];
+  const actions = [
+    { cause: "flaky-e2e", fix: "wait for the toast", at: "2026-12-05" },
+  ];
   assert.equal(measures({ items: [], rework, actions }).repeatCauseRate, "50%");
 });
 
@@ -49,7 +60,10 @@ test("first-pass yield leaves out bounces, CI fixes, owner changes and drift sto
 test("a scenario that is a script test joins pnpm lint's node --test list", async () => {
   const { registerScriptTests } = await import("./scenarios.mjs");
   const pkg = `${JSON.stringify({ scripts: { lint: "biome check . && node --test scripts/a.test.mjs" } }, null, 2)}\n`;
-  const out = registerScriptTests(pkg, ["scripts/b.test.mjs", "packages/x/test/y.test.ts"]);
+  const out = registerScriptTests(pkg, [
+    "scripts/b.test.mjs",
+    "packages/x/test/y.test.ts",
+  ]);
   assert.equal(
     JSON.parse(out).scripts.lint,
     "biome check . && node --test scripts/a.test.mjs scripts/b.test.mjs",

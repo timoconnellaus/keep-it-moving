@@ -69,13 +69,13 @@ every project: `factory browsers <n>` sets how many browser runs the whole machi
 
 Where things are:
 
-| What | Where | |
-|---|---|---|
-| the project's state | `paths.state` (default `~/.local/share/<name>-factory`; `$FACTORY_SHARED`) | `state.json`, the walkthroughs, the gates' files, the last snapshot sent to kim (`kim/`). Open, so `factory` loads inside a sandbox. |
-| the project's hidden home | `paths.home` (default `~/.<name>-factory`; `$FACTORY_HOME`) | the hidden scenarios, private briefs and scenario runs. Closed to every session but the contract. |
-| the engine | `~/.local/share/factory` (`$FACTORY_ENGINE_HOME`) | `bin/` (the installed engine), `shim/claude`, `projects.json`, `settings.json`, `browser-slots/` |
-| the command | `~/.local/bin/factory` (`$FACTORY_COMMAND`) | runs the installed engine |
-| the agents | `~/Library/LaunchAgents/<label>.plist` (`$FACTORY_LAUNCH_AGENTS`) | one per project |
+| What                      | Where                                                                      |                                                                                                                                      |
+| ------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| the project's state       | `paths.state` (default `~/.local/share/<name>-factory`; `$FACTORY_SHARED`) | `state.json`, the walkthroughs, the gates' files, the last snapshot sent to kim (`kim/`). Open, so `factory` loads inside a sandbox. |
+| the project's hidden home | `paths.home` (default `~/.<name>-factory`; `$FACTORY_HOME`)                | the hidden scenarios, private briefs and scenario runs. Closed to every session but the contract.                                    |
+| the engine                | `~/.local/share/factory` (`$FACTORY_ENGINE_HOME`)                          | `bin/` (the installed engine), `shim/claude`, `projects.json`, `settings.json`, `browser-slots/`                                     |
+| the command               | `~/.local/bin/factory` (`$FACTORY_COMMAND`)                                | runs the installed engine                                                                                                            |
+| the agents                | `~/Library/LaunchAgents/<label>.plist` (`$FACTORY_LAUNCH_AGENTS`)          | one per project                                                                                                                      |
 
 ## A project's config
 
@@ -91,45 +91,64 @@ export default {
   mainBranch: "main",
 
   paths: { state: "~/.local/share/my-app-factory", home: "~/.my-app-factory" },
-  launchd: { label: "dev.factory.my-app", log: "~/Library/Logs/my-app-factory/watch.log" },
+  launchd: {
+    label: "dev.factory.my-app",
+    log: "~/Library/Logs/my-app-factory/watch.log",
+  },
   kim: { factory: "<id>" }, // the factory in kim (`factory kim --init` prints it)
 
   docs: { readme: "docs/factory.md", roles: ".factory/roles" }, // the project's own rules
   models: { roles: { builder: "opus", design: "fable" } }, // and `ids`, the model ids
 
-  commands: { install: "npm ci", test: "npm test", lint: "npm run lint", format: "npx prettier --write" },
+  commands: {
+    install: "npm ci",
+    test: "npm test",
+    lint: "npm run lint",
+    format: "npx prettier --write",
+  },
   scenarios: { setup: "npm ci", listTests: null },
-  browser: { e2e: { run: ["npx", "playwright", "test"] }, docs: { run: ["npm", "run", "docs"], chromium: false } },
+  browser: {
+    e2e: { run: ["npx", "playwright", "test"] },
+    docs: { run: ["npm", "run", "docs"], chromium: false },
+  },
   ports: { env: "E2E_PORT", browser: 5200, scenarios: 5300 },
 
-  stages: { read: (root) => readStages(root), where: "docs/stages/", next: "npm run stages -- --next" },
-  screens: { widths: { desktop: 1280, phone: 390 }, words: /\b(screen|page)\b/i, checks: null },
+  stages: {
+    read: (root) => readStages(root),
+    where: "docs/stages/",
+    next: "npm run stages -- --next",
+  },
+  screens: {
+    widths: { desktop: 1280, phone: 390 },
+    words: /\b(screen|page)\b/i,
+    checks: null,
+  },
   guard: { tests: null },
   ci: { workflow: "ci.yml" },
 };
 ```
 
-| Setting | What it is | Default |
-|---|---|---|
-| `name`, `repo` | the project's id (in default paths and labels) and its GitHub repository; every `gh` call names it | required |
-| `mainBranch` | the branch items are cut from and merged to | `main` |
-| `paths.state`, `paths.home` | the state folder and the hidden home: absolute or `~/`, outside the repository, and no other project's | see "Projects" |
-| `launchd.label`, `launchd.log`, `launchd.path` | the heartbeat's launchd agent, its log, and the PATH it runs with (else the PATH `install` ran with) | `dev.factory.<name>` |
-| `kim.factory` | the project's factory in kim. A state naming another is refused. | the state's |
-| `docs.readme` | the project's own factory rules, which every session reads after this README | none |
-| `docs.roles` | the folder of role briefs ("Roles") | `.factory/roles` |
-| `models.ids`, `models.roles` | the model ids by name, and each role's model (`contract`, `designer`, `builder`, `design`, `ci-fixer`, `retro`). The builder's is a default: an item can name its own (`--builder`). The verifier is always the other of `opus` and `fable` from the builder. | opus, fable for design and the designer, sonnet for CI fixes |
-| `commands` | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the scenarios' commit). | none |
-| `scenarios.setup` | sets up the clean checkout a scenario run uses | `commands.install` |
-| `scenarios.listTests` | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed | none |
-| `browser` | what `factory browser <name>` may run: `{ run: [command, ...args], chromium }`. A command with `chromium` takes a browser slot. | none |
-| `ports` | the variable the project's e2e reads its port from, and where the slots' ports (`browser` + slot) and scenario runs' ports (`scenarios` + 0 to 599) start | none |
-| `stages` | the project's stages ("Stages"); none, and items are issues and briefs only | none |
-| `screens.widths` | the widths a walkthrough is recorded at, each an e2e project's name (`--project=<name>`) | desktop 1280, phone 390 |
-| `screens.words` | the words that make a stage step a screen step | screen, block, page, mockup... |
-| `screens.checks` | `{ files, note }`: the project's screen checks, which only a factory item may change | none |
-| `guard.tests` | which files are tests, which the CI fixer may not edit | `.test.`, `.spec.`, `e2e/`, `test/`... |
-| `ci.workflow` | the workflow whose runs on the main branch are its health | every workflow |
+| Setting                                        | What it is                                                                                                                                                                                                                                                    | Default                                                      |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `name`, `repo`                                 | the project's id (in default paths and labels) and its GitHub repository; every `gh` call names it                                                                                                                                                            | required                                                     |
+| `mainBranch`                                   | the branch items are cut from and merged to                                                                                                                                                                                                                   | `main`                                                       |
+| `paths.state`, `paths.home`                    | the state folder and the hidden home: absolute or `~/`, outside the repository, and no other project's                                                                                                                                                        | see "Projects"                                               |
+| `launchd.label`, `launchd.log`, `launchd.path` | the heartbeat's launchd agent, its log, and the PATH it runs with (else the PATH `install` ran with)                                                                                                                                                          | `dev.factory.<name>`                                         |
+| `kim.factory`                                  | the project's factory in kim. A state naming another is refused.                                                                                                                                                                                              | the state's                                                  |
+| `docs.readme`                                  | the project's own factory rules, which every session reads after this README                                                                                                                                                                                  | none                                                         |
+| `docs.roles`                                   | the folder of role briefs ("Roles")                                                                                                                                                                                                                           | `.factory/roles`                                             |
+| `models.ids`, `models.roles`                   | the model ids by name, and each role's model (`contract`, `designer`, `builder`, `design`, `ci-fixer`, `retro`). The builder's is a default: an item can name its own (`--builder`). The verifier is always the other of `opus` and `fable` from the builder. | opus, fable for design and the designer, sonnet for CI fixes |
+| `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the scenarios' commit).                                 | none                                                         |
+| `scenarios.setup`                              | sets up the clean checkout a scenario run uses                                                                                                                                                                                                                | `commands.install`                                           |
+| `scenarios.listTests`                          | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed                                                                                | none                                                         |
+| `browser`                                      | what `factory browser <name>` may run: `{ run: [command, ...args], chromium }`. A command with `chromium` takes a browser slot.                                                                                                                               | none                                                         |
+| `ports`                                        | the variable the project's e2e reads its port from, and where the slots' ports (`browser` + slot) and scenario runs' ports (`scenarios` + 0 to 599) start                                                                                                     | none                                                         |
+| `stages`                                       | the project's stages ("Stages"); none, and items are issues and briefs only                                                                                                                                                                                   | none                                                         |
+| `screens.widths`                               | the widths a walkthrough is recorded at, each an e2e project's name (`--project=<name>`)                                                                                                                                                                      | desktop 1280, phone 390                                      |
+| `screens.words`                                | the words that make a stage step a screen step                                                                                                                                                                                                                | screen, block, page, mockup...                               |
+| `screens.checks`                               | `{ files, note }`: the project's screen checks, which only a factory item may change                                                                                                                                                                          | none                                                         |
+| `guard.tests`                                  | which files are tests, which the CI fixer may not edit                                                                                                                                                                                                        | `.test.`, `.spec.`, `e2e/`, `test/`...                       |
+| `ci.workflow`                                  | the workflow whose runs on the main branch are its health                                                                                                                                                                                                     | every workflow                                               |
 
 ### Stages
 
@@ -137,13 +156,25 @@ A project with stages (agreed specs, built one step at a time) gives the engine 
 `stages.read(root)`, that returns them from the checkout at `root`, in this shape:
 
 ```js
-[{
-  stage: 91, name: "Trades", file: "docs/stages/91-trades.md",
-  built: 2, total: 5, inProgress: 1,
-  next: [{ id: "3", text: "The job sheet…" }],          // the steps ready to build
-  steps: [{ id: "3", text: "…", state: "not built",       // built, in progress, not built, superseded…
-            needs: [{ stage: 89, step: "2", raw: "89.2" }] }],
-}]
+[
+  {
+    stage: 91,
+    name: "Trades",
+    file: "docs/stages/91-trades.md",
+    built: 2,
+    total: 5,
+    inProgress: 1,
+    next: [{ id: "3", text: "The job sheet…" }], // the steps ready to build
+    steps: [
+      {
+        id: "3",
+        text: "…",
+        state: "not built", // built, in progress, not built, superseded…
+        needs: [{ stage: 89, step: "2", raw: "89.2" }],
+      },
+    ],
+  },
+];
 ```
 
 Without stages, items come from GitHub issues and private briefs only.
@@ -202,18 +233,18 @@ proved on small fixes: `factory screens proved` lets them in.
 
 `machine.mjs` is the state machine. A script owns the state, not a model.
 
-| Station | Who | Ends with |
-|---|---|---|
-| intake | the coordinator (Opus), with the owner | 5 to 15 examples the owner agrees, plus a mockup for screens; then an issue or a stage |
-| contract | `roles/contract.md`: writes the hidden scenarios | `contract-ok`, or `contract-drift`, which holds the item for the owner |
-| mockup | screens without a mockup agreed at intake: the designer (`roles/designer.md`) writes a brief from the job, draws 2 or 3 real options, has a critic on another model score them against the project's rubric, and revises | `mockup-ready`, which holds the item for the owner: `mockup-approve`, or `mockup-change` (design rework) |
-| build | the builder (`roles/builder.md`) | `built --pr N --sha S` |
-| verify | the scenario runner (a script) plus the verifier (the other model; `roles/verifier.md`) | `verify-pass --sha S` (needs a passing scenario run at S) or `verify-fail` |
-| design | the design check (`roles/design.md`), screens only | `design-pass` or `design-fail` |
-| walkthrough | the owner watches the recorded walkthrough | `walkthrough-approve`, or `walkthrough-comment` (counts as rework) |
-| ci | GitHub Actions; `factory reconcile` reads the result | `ci-passed` on the verified commit, or `ci-failed` |
-| ci-fix | `roles/ci-fixer.md` | `fixed --sha S`, which goes back to verify |
-| merge | `factory merge` | merged through the merge queue |
+| Station     | Who                                                                                                                                                                                                                      | Ends with                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| intake      | the coordinator (Opus), with the owner                                                                                                                                                                                   | 5 to 15 examples the owner agrees, plus a mockup for screens; then an issue or a stage                   |
+| contract    | `roles/contract.md`: writes the hidden scenarios                                                                                                                                                                         | `contract-ok`, or `contract-drift`, which holds the item for the owner                                   |
+| mockup      | screens without a mockup agreed at intake: the designer (`roles/designer.md`) writes a brief from the job, draws 2 or 3 real options, has a critic on another model score them against the project's rubric, and revises | `mockup-ready`, which holds the item for the owner: `mockup-approve`, or `mockup-change` (design rework) |
+| build       | the builder (`roles/builder.md`)                                                                                                                                                                                         | `built --pr N --sha S`                                                                                   |
+| verify      | the scenario runner (a script) plus the verifier (the other model; `roles/verifier.md`)                                                                                                                                  | `verify-pass --sha S` (needs a passing scenario run at S) or `verify-fail`                               |
+| design      | the design check (`roles/design.md`), screens only                                                                                                                                                                       | `design-pass` or `design-fail`                                                                           |
+| walkthrough | the owner watches the recorded walkthrough                                                                                                                                                                               | `walkthrough-approve`, or `walkthrough-comment` (counts as rework)                                       |
+| ci          | GitHub Actions; `factory reconcile` reads the result                                                                                                                                                                     | `ci-passed` on the verified commit, or `ci-failed`                                                       |
+| ci-fix      | `roles/ci-fixer.md`                                                                                                                                                                                                      | `fixed --sha S`, which goes back to verify                                                               |
+| merge       | `factory merge`                                                                                                                                                                                                          | merged through the merge queue                                                                           |
 
 **Limits:** ten returns from the verifier and ten from the design check (each its own count), and
 three CI fixes. What can't be fixed stops sooner: a check marks a finding still there from its
@@ -403,17 +434,17 @@ Hidden scenarios and private briefs never go to kim.
 
 ## The files
 
-| File | What |
-|---|---|
-| `factory.mjs` | the `factory` command |
-| `project.mjs` | a project's config and its checks, the installed projects, which project a command is for, the launchd agent |
-| `store.mjs` | where things are, and the state file |
-| `machine.mjs` | the state machine: stations, events, limits, order |
-| `plan.mjs` | the stage ranking's rules |
-| `scenarios.mjs` | the scenario runner |
-| `gates.mjs`, `kim.mjs` | the owner's gates, and the snapshot kim shows |
-| `guard.mjs` | the guard hook |
-| `browser.mjs`, `slots.mjs` | `factory browser`'s sandbox, and the machine's browser slots |
-| `session.mjs`, `relay.mjs` | the stand-in `claude` |
-| `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens |
-| `args.mjs` | the command line's flags |
+| File                         | What                                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `factory.mjs`                | the `factory` command                                                                                        |
+| `project.mjs`                | a project's config and its checks, the installed projects, which project a command is for, the launchd agent |
+| `store.mjs`                  | where things are, and the state file                                                                         |
+| `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
+| `plan.mjs`                   | the stage ranking's rules                                                                                    |
+| `scenarios.mjs`              | the scenario runner                                                                                          |
+| `gates.mjs`, `kim.mjs`       | the owner's gates, and the snapshot kim shows                                                                |
+| `guard.mjs`                  | the guard hook                                                                                               |
+| `browser.mjs`, `slots.mjs`   | `factory browser`'s sandbox, and the machine's browser slots                                                 |
+| `session.mjs`, `relay.mjs`   | the stand-in `claude`                                                                                        |
+| `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
+| `args.mjs`                   | the command line's flags                                                                                     |

@@ -26,7 +26,10 @@ const step = (extra = {}) =>
     ...extra,
   });
 const run = (item, ...events) =>
-  events.reduce((i, e) => apply(i, typeof e === "string" ? { type: e } : e), item);
+  events.reduce(
+    (i, e) => apply(i, typeof e === "string" ? { type: e } : e),
+    item,
+  );
 const toVerify = (extra) => run(step(extra), "start", "contract-ok", "built");
 
 test("a clean item goes from queued to done", () => {
@@ -42,7 +45,10 @@ test("a clean item goes from queued to done", () => {
 });
 
 test("drift holds the item for the owner at the contract", () => {
-  const i = run(step(), "start", { type: "contract-drift", detail: "predates ADR 1160" });
+  const i = run(step(), "start", {
+    type: "contract-drift",
+    detail: "predates ADR 1160",
+  });
   assert.equal(i.station, "contract");
   assert.match(i.waiting.reason, /ADR 1160/);
   assert.equal(apply(i, { type: "resolve" }).waiting, null);
@@ -61,11 +67,18 @@ test("past its budget the verifier holds the item for the owner", () => {
 });
 
 test("a verdict needs a commit", () => {
-  assert.throws(() => apply(toVerify(), { type: "verify-pass" }), TransitionError);
+  assert.throws(
+    () => apply(toVerify(), { type: "verify-pass" }),
+    TransitionError,
+  );
 });
 
 test("CI green on a commit the verifier never saw sends it back to verify", () => {
-  const i = run(toVerify(), { type: "verify-pass", sha: SHA }, { type: "ci-passed", sha: SHA2 });
+  const i = run(
+    toVerify(),
+    { type: "verify-pass", sha: SHA },
+    { type: "ci-passed", sha: SHA2 },
+  );
   assert.equal(i.station, "verify");
   assert.equal(i.verdict, null);
 });
@@ -86,25 +99,39 @@ test("a CI fix is verified again, and the fourth failure waits for the owner", (
 });
 
 test("a new commit after the verdict means verifying again", () => {
-  const i = run(toVerify(), { type: "verify-pass", sha: SHA }, { type: "head-moved", sha: SHA2 });
+  const i = run(
+    toVerify(),
+    { type: "verify-pass", sha: SHA },
+    { type: "head-moved", sha: SHA2 },
+  );
   assert.equal(i.station, "verify");
   assert.equal(
-    run(toVerify(), { type: "verify-pass", sha: SHA }, { type: "head-moved", sha: SHA }).station,
+    run(
+      toVerify(),
+      { type: "verify-pass", sha: SHA },
+      { type: "head-moved", sha: SHA },
+    ).station,
     "ci",
   );
 });
 
 test("a screen item goes through the design check and the owner's walkthrough", () => {
-  let i = run(toVerify({ screens: true, builderModel: "fable", mockupAgreed: true }), {
-    type: "verify-pass",
-    sha: SHA,
-  });
+  let i = run(
+    toVerify({ screens: true, builderModel: "fable", mockupAgreed: true }),
+    {
+      type: "verify-pass",
+      sha: SHA,
+    },
+  );
   assert.equal(i.station, "design");
   assert.equal(i.verdict.model, "opus");
   i = run(i, "design-pass");
   assert.equal(i.station, "walkthrough");
   assert.equal(i.waiting.reason, "watch the walkthrough");
-  const back = run(i, { type: "walkthrough-comment", detail: "0:42 the empty state" });
+  const back = run(i, {
+    type: "walkthrough-comment",
+    detail: "0:42 the empty state",
+  });
   assert.equal(back.station, "build");
   assert.equal(back.ownerRework, 1);
   assert.equal(run(i, "walkthrough-approve").station, "ci");
@@ -142,12 +169,19 @@ test("role follows the station", () => {
 });
 
 test("a screen item without an agreed mockup is designed first, and the owner agrees it", () => {
-  let i = run(step({ screens: true, builderModel: "fable" }), "start", "contract-ok");
+  let i = run(
+    step({ screens: true, builderModel: "fable" }),
+    "start",
+    "contract-ok",
+  );
   assert.equal(i.station, "mockup");
   assert.equal(role(i), "designer");
   i = run(i, { type: "mockup-ready", detail: "3 options, picked B" });
   assert.equal(i.waiting.reason, "agree the mockup");
-  const changed = run(i, { type: "mockup-change", detail: "too dense on the phone" });
+  const changed = run(i, {
+    type: "mockup-change",
+    detail: "too dense on the phone",
+  });
   assert.equal(changed.station, "mockup");
   assert.equal(changed.designRework, 1);
   i = run(i, "mockup-approve");
@@ -156,12 +190,19 @@ test("a screen item without an agreed mockup is designed first, and the owner ag
 });
 
 test("a screen item whose mockup was agreed at intake goes straight to build", () => {
-  const i = run({ ...step({ screens: true }), mockupAgreed: true }, "start", "contract-ok");
+  const i = run(
+    { ...step({ screens: true }), mockupAgreed: true },
+    "start",
+    "contract-ok",
+  );
   assert.equal(i.station, "build");
 });
 
 test("a session that can't finish holds the item for the owner, saying why", () => {
-  const i = run(toVerify(), { type: "blocked", detail: "the failure is in a test" });
+  const i = run(toVerify(), {
+    type: "blocked",
+    detail: "the failure is in a test",
+  });
   assert.equal(i.station, "verify");
   assert.match(i.waiting.reason, /blocked: the failure is in a test/);
   assert.equal(apply(i, { type: "resolve" }).waiting, null);
@@ -199,14 +240,20 @@ test("a PR that conflicts with main goes to the CI fixer, on its own count", () 
   assert.equal(role(i), "ci-fixer");
   let j = atCi;
   for (let k = 0; k < LIMITS.conflicts; k++)
-    j = run(apply(j, { type: "conflict" }), "fixed", { type: "verify-pass", sha: SHA });
+    j = run(apply(j, { type: "conflict" }), "fixed", {
+      type: "verify-pass",
+      sha: SHA,
+    });
   const stuck = apply(j, { type: "conflict" });
   assert.match(stuck.waiting.reason, /conflicted with main/);
 });
 
 test("a PR on which no CI runs waits for the owner", () => {
   const atCi = run(toVerify(), { type: "verify-pass", sha: SHA });
-  const i = apply(atCi, { type: "ci-silent", detail: "no check started in 31 min" });
+  const i = apply(atCi, {
+    type: "ci-silent",
+    detail: "no check started in 31 min",
+  });
   assert.equal(i.station, "ci");
   assert.match(i.waiting.reason, /no CI/);
 });
@@ -220,7 +267,9 @@ const toDesign = () =>
 const verifyAgain = (i) => run(i, "built", { type: "verify-pass", sha: SHA });
 
 test("the design check has its own budget: the verifier's returns don't use it up", () => {
-  let i = run(toVerify({ screens: true, builderModel: "fable", mockupAgreed: true }));
+  let i = run(
+    toVerify({ screens: true, builderModel: "fable", mockupAgreed: true }),
+  );
   for (let n = 0; n < LIMITS.bounces; n++)
     i = run(i, { type: "verify-fail", detail: "x" }, "built");
   i = run(i, { type: "verify-pass", sha: SHA });
@@ -236,13 +285,18 @@ test("past its budget the design check holds the item, saying it was the design 
   let i = toDesign();
   for (let n = 0; n < LIMITS.designBounces; n++)
     i = verifyAgain(run(i, { type: "design-fail", detail: "y" }));
-  i = run(i, { type: "design-fail", detail: "the card prints a raw timestamp" });
+  i = run(i, {
+    type: "design-fail",
+    detail: "the card prints a raw timestamp",
+  });
   assert.equal(i.station, "design");
   assert.equal(
     i.waiting.reason,
     `stuck: the design check sent it back ${LIMITS.designBounces + 1} times`,
   );
-  assert.ok(troubles(i).some((t) => t.startsWith("the design check sent it back")));
+  assert.ok(
+    troubles(i).some((t) => t.startsWith("the design check sent it back")),
+  );
 });
 
 test("the owner sends a held item back to the builder, counted apart from the checks' limits", () => {
@@ -288,7 +342,10 @@ test("a held item's choices: send back and pass the design check only where they
   assert.equal(options.find((o) => o.primary).id, "send-back");
   for (const o of options) assert.ok(DECISION_EVENTS[o.id], o.id);
   // Held at the contract (drift): nothing built, so nothing to send back.
-  const drift = run(step(), "start", { type: "contract-drift", detail: "spec moved" });
+  const drift = run(step(), "start", {
+    type: "contract-drift",
+    detail: "spec moved",
+  });
   assert.deepEqual(
     decisionOptions(drift).map((o) => o.id),
     ["retry", "drop"],
@@ -297,13 +354,20 @@ test("a held item's choices: send back and pass the design check only where they
 });
 
 test("a finding back unfixed twice in a row holds the item, well before the budget", () => {
-  let i = run(toVerify(), { type: "verify-fail", detail: "1. the total is wrong" }, "built");
+  let i = run(
+    toVerify(),
+    { type: "verify-fail", detail: "1. the total is wrong" },
+    "built",
+  );
   i = run(i, { type: "verify-fail", repeat: true, detail: "1 again" }, "built");
   assert.equal(i.station, "verify");
   assert.equal(i.repeats, 1);
   i = run(i, { type: "verify-fail", repeat: true, detail: "1 still" });
   assert.equal(i.station, "verify");
-  assert.equal(i.waiting.reason, "stuck: the verifier found the same thing 3 times in a row");
+  assert.equal(
+    i.waiting.reason,
+    "stuck: the verifier found the same thing 3 times in a row",
+  );
   assert.equal(i.bounces, 3);
 });
 
@@ -331,7 +395,11 @@ test("each check may send an item back ten times; the eleventh holds it", () => 
 
 test("noteLast adds facts to the event just logged, leaving out empty ones", () => {
   const i = run(toVerify(), { type: "verify-fail", detail: "1. x" });
-  const noted = noteLast(i, { summary: "A total is wrong.", factory: undefined, issue: null });
+  const noted = noteLast(i, {
+    summary: "A total is wrong.",
+    factory: undefined,
+    issue: null,
+  });
   assert.equal(noted.history.at(-1).summary, "A total is wrong.");
   assert.equal(noted.history.at(-1).detail, "1. x");
   assert.equal("factory" in noted.history.at(-1), false);

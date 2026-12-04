@@ -21,6 +21,7 @@ export default tseslint.config(
       "tests/**/*.ts",
       "scripts/**/*.mjs",
       "e2e/**/*.{ts,mjs}",
+      "factory/**/*.mjs",
       "vite.config.ts",
       "vitest.config.ts",
       "playwright.config.ts",

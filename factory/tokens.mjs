@@ -15,9 +15,16 @@ export const projectDir = (path) => path.replace(/[^a-zA-Z0-9]/g, "-");
 
 export function transcriptRoots(home = homedir()) {
   const roots = [join(home, ".claude", "projects")];
-  const profiles = join(home, "Library", "Application Support", "orca", "claude-profiles");
+  const profiles = join(
+    home,
+    "Library",
+    "Application Support",
+    "orca",
+    "claude-profiles",
+  );
   if (existsSync(profiles))
-    for (const p of readdirSync(profiles)) roots.push(join(profiles, p, "home", "projects"));
+    for (const p of readdirSync(profiles))
+      roots.push(join(profiles, p, "home", "projects"));
   return roots;
 }
 
@@ -47,7 +54,10 @@ export function countTokens(text) {
     const u = m?.usage;
     if (!u || (m.id && seen.has(m.id))) continue;
     if (m.id) seen.add(m.id);
-    total += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0);
+    total +=
+      (u.input_tokens ?? 0) +
+      (u.cache_creation_input_tokens ?? 0) +
+      (u.output_tokens ?? 0);
   }
   return total;
 }

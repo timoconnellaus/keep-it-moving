@@ -23,9 +23,18 @@ const plan = {
       name: "The trades product",
       built: 0,
       total: 2,
-      steps: [step(1, "not built", "Job card: record page."), step(2, "superseded", "Gone.")],
+      steps: [
+        step(1, "not built", "Job card: record page."),
+        step(2, "superseded", "Gone."),
+      ],
     },
-    { stage: 10, name: "Finished", built: 2, total: 2, steps: [step(1, "built", "A.")] },
+    {
+      stage: 10,
+      name: "Finished",
+      built: 2,
+      total: 2,
+      steps: [step(1, "built", "A.")],
+    },
   ],
   ranking: [91],
   pulls: { 89.1: 91 },
@@ -55,14 +64,26 @@ function state() {
     screens: true,
   });
   const drift = apply(
-    start(newItem({ id: "i702", kind: "bug", title: "A bug", source: { issue: 702 } })),
+    start(
+      newItem({
+        id: "i702",
+        kind: "bug",
+        title: "A bug",
+        source: { issue: 702 },
+      }),
+    ),
     {
       type: "contract-drift",
       detail: "ADR 1160 moved",
     },
   );
   const merged = {
-    ...newItem({ id: "s91-1", kind: "step", title: "Setup", source: { stage: 91, step: 1 } }),
+    ...newItem({
+      id: "s91-1",
+      kind: "step",
+      title: "Setup",
+      source: { stage: 91, step: 1 },
+    }),
     station: "done",
     pr: 690,
     history: [
@@ -73,12 +94,26 @@ function state() {
         station: "build",
         detail: "missed a state",
       },
-      { at: "2026-12-02T01:00:00.000Z", event: "built", detail: "abcdef1234567" },
-      { at: "2026-12-02T02:00:00.000Z", event: "merged", station: "done", detail: "abcdef1234567" },
+      {
+        at: "2026-12-02T01:00:00.000Z",
+        event: "built",
+        detail: "abcdef1234567",
+      },
+      {
+        at: "2026-12-02T02:00:00.000Z",
+        event: "merged",
+        station: "done",
+        detail: "abcdef1234567",
+      },
     ],
   };
   return {
-    items: { [building.id]: building, [pulled.id]: pulled, [drift.id]: drift, [merged.id]: merged },
+    items: {
+      [building.id]: building,
+      [pulled.id]: pulled,
+      [drift.id]: drift,
+      [merged.id]: merged,
+    },
     ranking: [91],
     line: "running",
     lineSince: "2026-12-01T00:00:00.000Z",
@@ -97,7 +132,10 @@ test("stations are the machine's, with labels; done and dropped are terminal", (
     snap.stations.filter((s) => s.terminal).map((s) => s.id),
     ["done", "dropped"],
   );
-  assert.equal(snap.stations.find((s) => s.id === "design").label, "Design check");
+  assert.equal(
+    snap.stations.find((s) => s.id === "design").label,
+    "Design check",
+  );
 });
 
 test("the line: running or stopped with its reason, and the sessions working now", () => {
@@ -128,8 +166,14 @@ test("items: source, stage, PR, counts, tags, activity and history in kim's word
   assert.equal(by.i702.activity, "Spec drift: ADR 1160 moved");
   assert.equal(by["s91-2"].source, "Stage 91, step 2");
   assert.equal(by["s91-2"].stage, "91");
-  assert.equal(by["s91-2"].activity, "Contract agreed · the builder is working");
-  assert.deepEqual(by["s89-1"].tags, ["Pulled forward for Stage 91", "Screens"]);
+  assert.equal(
+    by["s91-2"].activity,
+    "Contract agreed · the builder is working",
+  );
+  assert.deepEqual(by["s89-1"].tags, [
+    "Pulled forward for Stage 91",
+    "Screens",
+  ]);
   const done = by["s91-1"];
   assert.deepEqual(done.pr, {
     number: 690,
@@ -206,7 +250,10 @@ test("stages: every unfinished one, in the working order, with each step's state
 });
 
 test("measures become the four tiles; none when they couldn't be read", () => {
-  assert.deepEqual(toSnapshot(state(), { plan }).measures, { window: null, list: [] });
+  assert.deepEqual(toSnapshot(state(), { plan }).measures, {
+    window: null,
+    list: [],
+  });
   const m = {
     window: 5,
     escapeRate: "20%",
@@ -235,9 +282,14 @@ test("an item waiting at a gate points at it, and its history links to it", () =
   const s = state();
   const item = apply(
     {
-      ...apply(start(newItem({ id: "s9-1", kind: "step", title: "Screen", screens: true })), {
-        type: "contract-ok",
-      }),
+      ...apply(
+        start(
+          newItem({ id: "s9-1", kind: "step", title: "Screen", screens: true }),
+        ),
+        {
+          type: "contract-ok",
+        },
+      ),
     },
     { type: "mockup-ready" },
   );
@@ -275,7 +327,10 @@ test("the owner's ranking and line from kim become the state's", () => {
   });
   assert.equal(stopped.line, "stopped: Holiday");
   assert.equal(stopped.lineSince, "2026-12-03T01:00:00.000Z");
-  assert.equal(ownerEvent(stopped, { type: "line.running", payload: {} }).line, "running");
+  assert.equal(
+    ownerEvent(stopped, { type: "line.running", payload: {} }).line,
+    "running",
+  );
   assert.equal(ownerEvent(s, { type: "github.push", payload: {} }), s);
 });
 
@@ -304,7 +359,9 @@ test("history: the owner's summary, each check's returns counted apart, a factor
       },
     ],
   };
-  const h = toSnapshot(s, { plan, repo: "o/r" }).items.find((i) => i.id === "s91-1").history;
+  const h = toSnapshot(s, { plan, repo: "o/r" }).items.find(
+    (i) => i.id === "s91-1",
+  ).history;
   assert.deepEqual(
     h.map((e) => [e.title, e.tag, e.summary]),
     [
@@ -315,6 +372,10 @@ test("history: the owner's summary, each check's returns counted apart, a factor
     ],
   );
   assert.deepEqual(h[3].links, [
-    { label: "Issue #706", url: "https://github.com/o/r/issues/706", gate: null },
+    {
+      label: "Issue #706",
+      url: "https://github.com/o/r/issues/706",
+      gate: null,
+    },
   ]);
 });

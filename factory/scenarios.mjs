@@ -37,7 +37,9 @@ import { browserSlots, home, paths } from "./store.mjs";
 export function readManifest(id) {
   const file = join(paths.scenarios(id), "manifest.json");
   if (!existsSync(file))
-    throw new Error(`${id} has no scenarios (${file}): the contract writes them`);
+    throw new Error(
+      `${id} has no scenarios (${file}): the contract writes them`,
+    );
   const m = JSON.parse(readFileSync(file, "utf8"));
   if (
     !Array.isArray(m.files) ||
@@ -47,23 +49,30 @@ export function readManifest(id) {
   )
     throw new Error(`${file} needs files and commands`);
   for (const f of m.files)
-    if (f.to.startsWith("/") || f.to.includes("..")) throw new Error(`bad target ${f.to}`);
+    if (f.to.startsWith("/") || f.to.includes(".."))
+      throw new Error(`bad target ${f.to}`);
   return m;
 }
 
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where
 // the scenario runs' ports start. A run takes one at random, clear of the browser slots' ports.
 function run(cmd, cwd, logFile, ports = null) {
-  const port = ports ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) } : {};
+  const port = ports
+    ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
+    : {};
   const r = spawnSync("sh", ["-c", cmd], {
     cwd,
     encoding: "utf8",
     env: { ...process.env, CI: "1", ...port },
     maxBuffer: 1 << 28,
   });
-  writeFileSync(logFile, `$ ${cmd}\n${r.stdout ?? ""}${r.stderr ?? ""}\n[exit ${r.status}]\n`, {
-    flag: "a",
-  });
+  writeFileSync(
+    logFile,
+    `$ ${cmd}\n${r.stdout ?? ""}${r.stderr ?? ""}\n[exit ${r.status}]\n`,
+    {
+      flag: "a",
+    },
+  );
   return r.status === 0;
 }
 
@@ -85,8 +94,14 @@ export function runScenarios({
   mkdirSync(dirname(dir), { recursive: true });
   rmSync(log, { force: true });
   if (existsSync(dir))
-    execFileSync("git", ["worktree", "remove", "--force", dir], { cwd: repoRoot, stdio: "ignore" });
-  execFileSync("git", ["fetch", "origin", sha], { cwd: repoRoot, stdio: "ignore" });
+    execFileSync("git", ["worktree", "remove", "--force", dir], {
+      cwd: repoRoot,
+      stdio: "ignore",
+    });
+  execFileSync("git", ["fetch", "origin", sha], {
+    cwd: repoRoot,
+    stdio: "ignore",
+  });
   execFileSync("git", ["worktree", "add", "--detach", dir, sha], {
     cwd: repoRoot,
     stdio: "ignore",
@@ -103,9 +118,15 @@ export function runScenarios({
       mkdirSync(dirname(to), { recursive: true });
       cpSync(join(paths.scenarios(id), f.from), to);
     }
-    for (const cmd of manifest.commands) if (passed) passed = run(cmd, dir, log, ports);
+    for (const cmd of manifest.commands)
+      if (passed) passed = run(cmd, dir, log, ports);
     if (passed && walkthrough && manifest.walkthrough) {
-      passed = run(`FACTORY_VIDEO=1 ${manifest.walkthrough.command}`, dir, log, ports);
+      passed = run(
+        `FACTORY_VIDEO=1 ${manifest.walkthrough.command}`,
+        dir,
+        log,
+        ports,
+      );
       videos = join(paths.walkthroughs(id), sha.slice(0, 12));
       const from = join(dir, manifest.walkthrough.videos);
       if (existsSync(from)) cpSync(from, videos, { recursive: true });
@@ -163,12 +184,24 @@ export function shrinkVideos(dir, log) {
       // A page that opened and closed (a sign-in, a second tab) leaves a blank second or so.
       const d = spawnSync(
         "ffprobe",
-        ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", to],
+        [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "csv=p=0",
+          to,
+        ],
         { encoding: "utf8" },
       );
       if (Number(d.stdout) < 2) rmSync(to);
     } else if (log)
-      writeFileSync(log, `\nffmpeg left ${f} as it was: ${r.stderr ?? r.error}\n`, { flag: "a" });
+      writeFileSync(
+        log,
+        `\nffmpeg left ${f} as it was: ${r.stderr ?? r.error}\n`,
+        { flag: "a" },
+      );
   }
 }
 
@@ -177,7 +210,11 @@ export function shrinkVideos(dir, log) {
 // finds on its own. Adds each scenario file the pattern matches to that script's `node --test`
 // list; returns the new package.json text, or null when nothing changed.
 export const SCRIPT_TESTS = /(^|\/)scripts\/.*\.test\.(mjs|ts)$/;
-export function registerScriptTests(pkgText, files, { script = "lint", pattern = SCRIPT_TESTS } = {}) {
+export function registerScriptTests(
+  pkgText,
+  files,
+  { script = "lint", pattern = SCRIPT_TESTS } = {},
+) {
   const pkg = JSON.parse(pkgText);
   const lint = pkg.scripts?.[script];
   if (!lint) return null;
@@ -188,7 +225,10 @@ export function registerScriptTests(pkgText, files, { script = "lint", pattern =
   const add = files.filter((f) => pattern.test(f) && !listed.has(f));
   if (!add.length) return null;
   parts[at] = `${parts[at]} ${add.join(" ")}`;
-  return pkgText.replace(JSON.stringify(lint), JSON.stringify(parts.join(" && ")));
+  return pkgText.replace(
+    JSON.stringify(lint),
+    JSON.stringify(parts.join(" && ")),
+  );
 }
 
 // What a screen item's walkthrough must record (roles/contract.md): the owner watches it at
@@ -198,7 +238,9 @@ export function walkthroughProblem(manifest, widths = WIDTHS) {
   const cmd = manifest?.walkthrough?.command;
   if (!cmd || !manifest.walkthrough.videos)
     return "a screen item's manifest needs a walkthrough block: { command, videos }";
-  const missing = Object.keys(widths).filter((p) => !cmd.includes(`--project=${p}`));
+  const missing = Object.keys(widths).filter(
+    (p) => !cmd.includes(`--project=${p}`),
+  );
   return missing.length
     ? `the walkthrough must record every width: add ${missing.map((p) => `--project=${p}`).join(" ")} to its command`
     : null;

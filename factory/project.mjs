@@ -10,7 +10,13 @@
 // shared.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,7 +47,16 @@ export const ROLE_MODELS = {
 // name is allowed too; these are the ones the engine itself may run.
 //   install  sets up a fresh checkout (the scenario runner runs it, unless scenarios.setup is set)
 //   format   formats files, given as arguments (the scenarios' commit is formatted with it)
-export const COMMAND_NAMES = ["install", "test", "lint", "typecheck", "e2e", "shoot", "docs", "format"];
+export const COMMAND_NAMES = [
+  "install",
+  "test",
+  "lint",
+  "typecheck",
+  "e2e",
+  "shoot",
+  "docs",
+  "format",
+];
 
 const KNOWN = {
   "": [
@@ -77,9 +92,14 @@ const KNOWN = {
   ci: ["workflow"],
 };
 
-const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof RegExp);
+const isObj = (v) =>
+  v !== null &&
+  typeof v === "object" &&
+  !Array.isArray(v) &&
+  !(v instanceof RegExp);
 const isStr = (v) => typeof v === "string" && v.trim() !== "";
-const tilde = (p) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
+const tilde = (p) =>
+  p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 
 // The config as the engine uses it: every setting present, paths absolute. Throws a ConfigError
 // listing every problem at once, each with the setting's name.
@@ -93,7 +113,10 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   const unknown = (obj, at) => {
     for (const k of Object.keys(obj))
       if (!KNOWN[at].includes(k))
-        bad(at ? `${at}.${k}` : k, `is not a setting (known: ${KNOWN[at].join(", ")})`);
+        bad(
+          at ? `${at}.${k}` : k,
+          `is not a setting (known: ${KNOWN[at].join(", ")})`,
+        );
   };
   const section = (at, v) => {
     if (v === undefined) return {};
@@ -113,7 +136,8 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     const p = str(at, v, fallback);
     if (typeof p !== "string") return p;
     const abs = tilde(p);
-    if (!isAbsolute(abs)) bad(at, `must be absolute or start with ~/ (got ${p})`);
+    if (!isAbsolute(abs))
+      bad(at, `must be absolute or start with ~/ (got ${p})`);
     return resolve(abs);
   };
   const regex = (at, v, fallback) => {
@@ -125,42 +149,68 @@ export function validate(raw, { root, file = CONFIG } = {}) {
 
   const name = raw.name;
   if (!isStr(name) || !/^[a-z][a-z0-9-]{0,39}$/.test(name))
-    bad("name", "must be a short id: lower case letters, digits and -, e.g. my-app");
+    bad(
+      "name",
+      "must be a short id: lower case letters, digits and -, e.g. my-app",
+    );
   const id = isStr(name) ? name : "project";
   if (!isStr(raw.repo) || !/^[\w.-]+\/[\w.-]+$/.test(raw.repo))
     bad("repo", "must be the GitHub repository as owner/name");
   const mainBranch = str("mainBranch", raw.mainBranch, "main");
 
   const paths = section("paths", raw.paths);
-  const state = path("paths.state", paths.state, `~/.local/share/${id}-factory`);
+  const state = path(
+    "paths.state",
+    paths.state,
+    `~/.local/share/${id}-factory`,
+  );
   const home = path("paths.home", paths.home, `~/.${id}-factory`);
   if (typeof state === "string" && state === home)
-    bad("paths.home", "must not be the same folder as paths.state (the home is hidden, the state is not)");
+    bad(
+      "paths.home",
+      "must not be the same folder as paths.state (the home is hidden, the state is not)",
+    );
   for (const [at, p] of [
     ["paths.state", state],
     ["paths.home", home],
   ])
-    if (root && typeof p === "string" && (p === root || p.startsWith(root + sep)))
-      bad(at, "must be outside the repository (sessions work in its checkouts)");
+    if (
+      root &&
+      typeof p === "string" &&
+      (p === root || p.startsWith(root + sep))
+    )
+      bad(
+        at,
+        "must be outside the repository (sessions work in its checkouts)",
+      );
 
   const launchd = section("launchd", raw.launchd);
   const kim = section("kim", raw.kim);
   const docs = section("docs", raw.docs);
   const models = section("models", raw.models);
   const ids = { ...MODEL_IDS, ...section("models.ids", models.ids) };
-  for (const [k, v] of Object.entries(ids)) if (!isStr(v)) bad(`models.ids.${k}`, "must be a model id");
+  for (const [k, v] of Object.entries(ids))
+    if (!isStr(v)) bad(`models.ids.${k}`, "must be a model id");
   const roles = { ...ROLE_MODELS };
-  for (const [r, m] of Object.entries(models.roles === undefined ? {} : models.roles)) {
+  for (const [r, m] of Object.entries(
+    models.roles === undefined ? {} : models.roles,
+  )) {
     if (!(r in ROLE_MODELS))
-      bad(`models.roles.${r}`, `is not a role (roles: ${Object.keys(ROLE_MODELS).join(", ")})`);
-    else if (!(m in ids)) bad(`models.roles.${r}`, `names ${m}, which isn't in models.ids`);
+      bad(
+        `models.roles.${r}`,
+        `is not a role (roles: ${Object.keys(ROLE_MODELS).join(", ")})`,
+      );
+    else if (!(m in ids))
+      bad(`models.roles.${r}`, `names ${m}, which isn't in models.ids`);
     else roles[r] = m;
   }
-  if (models.roles !== undefined && !isObj(models.roles)) bad("models.roles", "must be an object");
+  if (models.roles !== undefined && !isObj(models.roles))
+    bad("models.roles", "must be an object");
 
   const commands = {};
   if (raw.commands !== undefined) {
-    if (!isObj(raw.commands)) bad("commands", "must be an object of { name: command }");
+    if (!isObj(raw.commands))
+      bad("commands", "must be an object of { name: command }");
     else
       for (const [k, v] of Object.entries(raw.commands))
         if (!isStr(v)) bad(`commands.${k}`, "must be a command line");
@@ -175,20 +225,34 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       script: str("scenarios.listTests.script", l.script, "lint"),
       pattern: regex("scenarios.listTests.pattern", l.pattern, null),
     };
-    if (!listTests.pattern) bad("scenarios.listTests.pattern", "is needed: which scenario files to list");
+    if (!listTests.pattern)
+      bad(
+        "scenarios.listTests.pattern",
+        "is needed: which scenario files to list",
+      );
   }
 
   const browser = {};
   if (raw.browser !== undefined) {
-    if (!isObj(raw.browser)) bad("browser", "must be an object of { name: { run, chromium } }");
+    if (!isObj(raw.browser))
+      bad("browser", "must be an object of { name: { run, chromium } }");
     else
       for (const [k, v] of Object.entries(raw.browser)) {
-        if (!isObj(v) || !Array.isArray(v.run) || !v.run.length || !v.run.every(isStr)) {
-          bad(`browser.${k}`, 'must be { run: ["command", "arg", ...], chromium: true|false }');
+        if (
+          !isObj(v) ||
+          !Array.isArray(v.run) ||
+          !v.run.length ||
+          !v.run.every(isStr)
+        ) {
+          bad(
+            `browser.${k}`,
+            'must be { run: ["command", "arg", ...], chromium: true|false }',
+          );
           continue;
         }
         for (const x of Object.keys(v))
-          if (!["run", "chromium"].includes(x)) bad(`browser.${k}.${x}`, "is not a setting (known: run, chromium)");
+          if (!["run", "chromium"].includes(x))
+            bad(`browser.${k}.${x}`, "is not a setting (known: run, chromium)");
         if (v.chromium !== undefined && typeof v.chromium !== "boolean")
           bad(`browser.${k}.chromium`, "must be true or false");
         browser[k] = { run: [...v.run], chromium: v.chromium !== false };
@@ -198,8 +262,16 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   let ports = null;
   if (raw.ports !== undefined && raw.ports !== null) {
     const p = section("ports", raw.ports);
-    ports = { env: str("ports.env", p.env, null), browser: p.browser, scenarios: p.scenarios };
-    if (!ports.env) bad("ports.env", "is needed: the variable the e2e run reads its port from");
+    ports = {
+      env: str("ports.env", p.env, null),
+      browser: p.browser,
+      scenarios: p.scenarios,
+    };
+    if (!ports.env)
+      bad(
+        "ports.env",
+        "is needed: the variable the e2e run reads its port from",
+      );
     for (const k of ["browser", "scenarios"])
       if (!Number.isInteger(p[k]) || p[k] < 1024 || p[k] > 64000)
         bad(`ports.${k}`, "must be a port number (the first of a range)");
@@ -209,7 +281,10 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   if (raw.stages !== undefined && raw.stages !== null) {
     const s = section("stages", raw.stages);
     if (typeof s.read !== "function")
-      bad("stages.read", "must be a function (root) => stages (README.md, \"Stages\")");
+      bad(
+        "stages.read",
+        'must be a function (root) => stages (README.md, "Stages")',
+      );
     stages = {
       read: s.read,
       where: str("stages.where", s.where, "the stage spec"),
@@ -218,13 +293,22 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   }
 
   const screens = section("screens", raw.screens);
-  const widths = screens.widths === undefined ? { desktop: 1280, phone: 390 } : screens.widths;
+  const widths =
+    screens.widths === undefined
+      ? { desktop: 1280, phone: 390 }
+      : screens.widths;
   if (!isObj(widths) || !Object.keys(widths).length)
-    bad("screens.widths", "must be { name: pixels }, e.g. { desktop: 1280, phone: 390 }");
+    bad(
+      "screens.widths",
+      "must be { name: pixels }, e.g. { desktop: 1280, phone: 390 }",
+    );
   else
     for (const [k, v] of Object.entries(widths))
       if (!/^[a-z][a-z0-9]*$/.test(k) || !Number.isInteger(v) || v < 200)
-        bad(`screens.widths.${k}`, "must be a width in pixels, named in lower case");
+        bad(
+          `screens.widths.${k}`,
+          "must be a width in pixels, named in lower case",
+        );
   let checks = null;
   if (screens.checks !== undefined && screens.checks !== null) {
     const c = section("screens.checks", screens.checks);
@@ -232,7 +316,11 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       files: regex("screens.checks.files", c.files, null),
       note: str("screens.checks.note", c.note, "the screen checks"),
     };
-    if (!checks.files) bad("screens.checks.files", "is needed: which files are the screen checks");
+    if (!checks.files)
+      bad(
+        "screens.checks.files",
+        "is needed: which files are the screen checks",
+      );
   }
 
   const guard = section("guard", raw.guard);
@@ -249,7 +337,11 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     home,
     launchd: {
       label: str("launchd.label", launchd.label, `dev.factory.${id}`),
-      log: path("launchd.log", launchd.log, `~/Library/Logs/${id}-factory/watch.log`),
+      log: path(
+        "launchd.log",
+        launchd.log,
+        `~/Library/Logs/${id}-factory/watch.log`,
+      ),
       path: str("launchd.path", launchd.path, null),
     },
     kim: { factory: str("kim.factory", kim.factory, null) },
@@ -259,16 +351,25 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     },
     models: { ids, roles },
     commands,
-    scenarios: { setup: str("scenarios.setup", scenarios.setup, commands.install ?? null), listTests },
+    scenarios: {
+      setup: str("scenarios.setup", scenarios.setup, commands.install ?? null),
+      listTests,
+    },
     browser,
     ports,
     stages,
-    screens: { words: regex("screens.words", screens.words, null), widths, checks },
+    screens: {
+      words: regex("screens.words", screens.words, null),
+      widths,
+      checks,
+    },
     guard: { tests: regex("guard.tests", guard.tests, null) },
     ci: { workflow: str("ci.workflow", ci.workflow, null) },
   };
   if (problems.length)
-    throw new ConfigError(`${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+    throw new ConfigError(
+      `${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`,
+    );
   return config;
 }
 
@@ -284,9 +385,12 @@ export async function loadProject(root) {
   try {
     mod = await import(pathToFileURL(file).href);
   } catch (err) {
-    throw new ConfigError(`${file} doesn't load: ${err.message.split("\n")[0]}`);
+    throw new ConfigError(
+      `${file} doesn't load: ${err.message.split("\n")[0]}`,
+    );
   }
-  if (mod.default === undefined) throw new ConfigError(`${file}: export default the config object`);
+  if (mod.default === undefined)
+    throw new ConfigError(`${file}: export default the config object`);
   return validate(mod.default, { root: dir, file });
 }
 
@@ -316,7 +420,9 @@ export function register(project, { commonDir } = {}) {
           `${project.name}'s launchd label is ${p.name}'s too: each project needs its own (launchd.label)`,
         );
       if (project.kim.factory && p.kim === project.kim.factory)
-        throw new ConfigError(`${project.name}'s kim factory is ${p.name}'s too (kim.factory)`);
+        throw new ConfigError(
+          `${project.name}'s kim factory is ${p.name}'s too (kim.factory)`,
+        );
     }
   r.projects[project.name] = {
     name: project.name,
@@ -337,11 +443,15 @@ export function register(project, { commonDir } = {}) {
 
 export function gitCommonDir(dir) {
   try {
-    return execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd: dir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    return execFileSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim();
   } catch {
     return null;
   }
@@ -365,14 +475,21 @@ export function takeProject(argv) {
   if (at < 0) return { project: null, argv };
   if (!argv[at + 1] || argv[at + 1].startsWith("--"))
     throw new ConfigError("--project needs the project's folder");
-  return { project: argv[at + 1], argv: [...argv.slice(0, at), ...argv.slice(at + 2)] };
+  return {
+    project: argv[at + 1],
+    argv: [...argv.slice(0, at), ...argv.slice(at + 2)],
+  };
 }
 
 // The folder of the project a command runs for: `--project <dir>` (or $FACTORY_PROJECT); else
 // the installed project whose repository holds the working folder (any of its worktrees, so an
 // item's workspace reads its rules from the installed checkout, not from its own branch); else
 // the working folder's repository when it has a config; else the one installed project.
-export function projectRoot({ flag = null, cwd = process.cwd(), env = process.env } = {}) {
+export function projectRoot({
+  flag = null,
+  cwd = process.cwd(),
+  env = process.env,
+} = {}) {
   const given = flag ?? env.FACTORY_PROJECT ?? env.FACTORY_REPO;
   if (given) return resolve(given);
   const { projects } = readRegistry();
@@ -393,10 +510,23 @@ export function projectRoot({ flag = null, cwd = process.cwd(), env = process.en
 }
 
 // The launchd agent that keeps a project's heartbeat running (`factory watch --merge --feed`).
-export function launchAgent(project, { command, path = process.env.PATH ?? "/usr/bin:/bin" }) {
+export function launchAgent(
+  project,
+  { command, path = process.env.PATH ?? "/usr/bin:/bin" },
+) {
   const esc = (s) =>
-    String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const args = [command, "watch", "--merge", "--feed", "--project", project.root];
+    String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  const args = [
+    command,
+    "watch",
+    "--merge",
+    "--feed",
+    "--project",
+    project.root,
+  ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
