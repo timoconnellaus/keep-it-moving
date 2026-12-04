@@ -68,6 +68,23 @@ test("the config's deploy is { run }, and nothing else", () => {
     );
 });
 
+// A deployed item whose merge and deploy are at the given times, so a test can tell them apart.
+const deployedAt = (id, pr, mergedAt, deployedAt) => {
+  const item = apply(apply(atMerge(id, pr), { type: "merged", deploy: true }), {
+    type: "deployed",
+  });
+  return {
+    ...item,
+    history: item.history.map((h) =>
+      h.event === "merged"
+        ? { ...h, at: mergedAt }
+        : h.event === "deployed"
+          ? { ...h, at: deployedAt }
+          : h,
+    ),
+  };
+};
+
 test("measures count an item as merged at its merge, deployed or not", () => {
   const merged = apply(atMerge("i1", 11), { type: "merged", deploy: true });
   const deployed = apply(
@@ -77,6 +94,64 @@ test("measures count an item as merged at its merge, deployed or not", () => {
   const m = measures({ items: [merged, deployed] });
   assert.equal(m.window, 2);
   assert.equal(m.firstPassYield, "100%");
+});
+
+test("an escape's 30 days run from the merge, not the deploy", () => {
+  const day = 864e5;
+  const mergedOn = Date.parse("2026-10-01T00:00:00.000Z");
+  const iso = (t) => new Date(t).toISOString();
+  // Merged on the 1st, deployed 20 days later; a rework PR 35 days after the merge (15 after
+  // the deploy) is outside the window, one 25 days after it is inside.
+  const item = deployedAt("i1", 11, iso(mergedOn), iso(mergedOn + 20 * day));
+  const late = measures({
+    items: [item],
+    reworkPrs: [{ reworks: 11, createdAt: iso(mergedOn + 35 * day) }],
+  });
+  assert.deepEqual(
+    late.escaped,
+    [],
+    "counted from the deploy, it would escape",
+  );
+  const inside = measures({
+    items: [item],
+    reworkPrs: [{ reworks: 11, createdAt: iso(mergedOn + 25 * day) }],
+  });
+  assert.deepEqual(inside.escaped, ["i1"]);
+});
+
+test("the window orders items by their merge, not their deploy", () => {
+  const items = [];
+  // 20 items merged on days 2 to 21 and deployed at once; i0 merged on day 1, deployed on day 30.
+  const iso = (d) => new Date(Date.UTC(2026, 9, d)).toISOString();
+  items.push(deployedAt("i0", 100, iso(1), iso(30)));
+  for (let n = 1; n <= 20; n++)
+    items.push(deployedAt(`i${n}`, 100 + n, iso(n + 1), iso(n + 1)));
+  const m = measures({
+    items,
+    rework: [{ item: "i0", pr: 100, cause: "x", at: iso(31) }],
+  });
+  assert.equal(m.window, 20);
+  assert.deepEqual(
+    m.escaped,
+    [],
+    "i0 merged first, so it is out of the window",
+  );
+});
+
+test("a deployed item's finishedAt in kim's snapshot is its merge, not its deploy", () => {
+  const item = deployedAt(
+    "i1",
+    11,
+    "2026-12-01T00:00:00.000Z",
+    "2026-12-03T00:00:00.000Z",
+  );
+  const snap = toSnapshot(
+    { items: { i1: item } },
+    { plan: { stages: [], ranking: [] } },
+  );
+  const shown = snap.items.find((i) => i.id === "i1");
+  assert.equal(item.station, "done");
+  assert.equal(shown.finishedAt, "2026-12-01T00:00:00.000Z");
 });
 
 test("kim's snapshot has the Deployable station and the deploy, without its log", () => {
@@ -293,4 +368,33 @@ test("a Deploy while one runs is left alone", () => {
   assert.match(r.stdout, /running already/);
   assert.ok(!existsSync(join(p.base, "ran")));
   assert.equal(p.state().items.i1.station, "deployable");
+});
+
+test("a press made while a deploy ran is left when it fails; one after it finishes retries", () => {
+  const p = project('test -f "$OUT/fixed"');
+  const first = p.events(new Date().toISOString());
+  assert.equal(first.status, 0, first.stderr);
+  let s = p.state();
+  assert.equal(s.deploy.last.ok, false);
+  assert.equal(p.logs().length, 1);
+  // Pressed between that deploy's start and its end: it reaches kim in the next batch, with
+  // nothing running and the items still waiting, and is left.
+  const { startedAt, at } = s.deploy.last;
+  const during = new Date(
+    (Date.parse(startedAt) + Date.parse(at)) / 2,
+  ).toISOString();
+  assert.ok(startedAt <= during && during <= at);
+  const pressedDuring = p.events(startedAt === at ? startedAt : during);
+  assert.equal(pressedDuring.status, 0, pressedDuring.stderr);
+  assert.match(pressedDuring.stdout, /before the last deploy finished/);
+  assert.equal(p.logs().length, 1, "no second deploy without a Retry");
+  assert.equal(p.state().items.i1.station, "deployable");
+  // Retry, pressed after it finished.
+  writeFileSync(join(p.base, "fixed"), "");
+  const retry = p.events(new Date(Date.parse(at) + 1).toISOString());
+  assert.equal(retry.status, 0, retry.stderr);
+  s = p.state();
+  assert.equal(p.logs().length, 2);
+  assert.equal(s.deploy.last.ok, true);
+  assert.equal(s.items.i1.station, "done");
 });

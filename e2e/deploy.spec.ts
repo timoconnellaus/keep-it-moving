@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { scene } from "./factory-scene.js";
 import { kim, STATE } from "./helpers.js";
 
 // The owner's Deploy on the factory floor: a banner at the top while merged items wait to deploy,
@@ -69,73 +70,120 @@ test(
     const waiting = { i40: "deployable", i41: "deployable" };
     const banner = page.getByRole("region", { name: "Waiting to deploy" });
 
-    // Nothing merged yet: no banner.
-    push({ i40: "build", i41: "verify" }, { waiting: [] });
-    await page.goto(new URL(factory.url as string).pathname);
-    await expect(
-      page.getByRole("heading", { name: "Factory", level: 1 }),
-    ).toBeVisible();
-    await expect(banner).toHaveCount(0);
-
-    // Two merged: the banner says so, lists them, and offers one Deploy.
-    push(waiting, { waiting: ["i40", "i41"] });
-    await expect(
-      banner.getByRole("heading", { name: "2 merged, waiting to deploy" }),
-    ).toBeVisible();
-    await expect(
-      banner.getByRole("link", { name: "Invoices show the client's address" }),
-    ).toBeVisible();
-    await expect(
-      banner.getByRole("link", { name: "A quote can be copied" }),
-    ).toBeVisible();
-
-    // One press asks the engine for one deploy, and the button says Deploying.
-    await banner.getByRole("button", { name: "Deploy", exact: true }).click();
-    await expect(
-      banner.getByRole("button", { name: "Deploying" }),
-    ).toBeDisabled();
-    const asked = kim("factory", "wait", factory.id, "--timeout", "5000");
-    expect(asked.events.map((event: { type: string }) => event.type)).toEqual([
-      "deploy.requested",
-    ]);
-    expect(asked.events[0].payload.waiting).toEqual(["i40", "i41"]);
-    kim("factory", "ack", factory.id, String(asked.cursor));
-
-    // The engine runs it: still Deploying.
-    push(waiting, { waiting: ["i40", "i41"], running: true });
-    await expect(
-      banner.getByRole("button", { name: "Deploying" }),
-    ).toBeDisabled();
-
-    // It failed: the items still wait, the banner says when, and offers Retry.
-    push(waiting, {
-      waiting: ["i40", "i41"],
-      running: false,
-      last: { at: new Date().toISOString(), ok: false, sha: "abc1234" },
-    });
-    await expect(banner).toContainText("The deploy failed just now");
-    await expect(
-      banner.getByRole("heading", { name: "2 merged, waiting to deploy" }),
-    ).toBeVisible();
-    await banner.getByRole("button", { name: "Retry" }).click();
-    await expect(
-      banner.getByRole("button", { name: "Deploying" }),
-    ).toBeDisabled();
-    const retried = kim("factory", "wait", factory.id, "--timeout", "5000");
-    expect(retried.events.map((event: { type: string }) => event.type)).toEqual(
-      ["deploy.requested"],
-    );
-    kim("factory", "ack", factory.id, String(retried.cursor));
-
-    // Deployed: both are done and the banner is gone.
-    push(
-      { i40: "done", i41: "done" },
-      {
-        waiting: [],
-        running: false,
-        last: { at: new Date().toISOString(), ok: true, sha: "abc1234" },
+    await scene(
+      page,
+      "With nothing merged, the floor has no deploy banner",
+      async () => {
+        push({ i40: "build", i41: "verify" }, { waiting: [] });
+        await page.goto(new URL(factory.url as string).pathname);
+        await expect(
+          page.getByRole("heading", { name: "Factory", level: 1 }),
+        ).toBeVisible();
+        await expect(banner).toHaveCount(0);
       },
     );
-    await expect(banner).toHaveCount(0);
+
+    await scene(
+      page,
+      "Two items merged: a banner lists them, with one Deploy button",
+      async () => {
+        push(waiting, { waiting: ["i40", "i41"] });
+        await expect(
+          banner.getByRole("heading", { name: "2 merged, waiting to deploy" }),
+        ).toBeVisible();
+        await expect(
+          banner.getByRole("link", {
+            name: "Invoices show the client's address",
+          }),
+        ).toBeVisible();
+        await expect(
+          banner.getByRole("link", { name: "A quote can be copied" }),
+        ).toBeVisible();
+        await expect(
+          banner.getByRole("button", { name: "Deploy", exact: true }),
+        ).toBeVisible();
+      },
+    );
+
+    await scene(
+      page,
+      "The owner presses Deploy: one request goes to the engine, and the button says Deploying",
+      async () => {
+        await banner
+          .getByRole("button", { name: "Deploy", exact: true })
+          .click();
+        await expect(
+          banner.getByRole("button", { name: "Deploying" }),
+        ).toBeDisabled();
+        const asked = kim("factory", "wait", factory.id, "--timeout", "5000");
+        expect(
+          asked.events.map((event: { type: string }) => event.type),
+        ).toEqual(["deploy.requested"]);
+        expect(asked.events[0].payload.waiting).toEqual(["i40", "i41"]);
+        kim("factory", "ack", factory.id, String(asked.cursor));
+      },
+    );
+
+    await scene(
+      page,
+      "While the engine runs the deploy, the button still says Deploying",
+      async () => {
+        push(waiting, { waiting: ["i40", "i41"], running: true });
+        await expect(
+          banner.getByRole("button", { name: "Deploying" }),
+        ).toBeDisabled();
+      },
+    );
+
+    await scene(
+      page,
+      "The deploy failed: the items still wait, the banner says when, and offers Retry",
+      async () => {
+        push(waiting, {
+          waiting: ["i40", "i41"],
+          running: false,
+          last: { at: new Date().toISOString(), ok: false, sha: "abc1234" },
+        });
+        await expect(banner).toContainText("The deploy failed just now");
+        await expect(
+          banner.getByRole("heading", { name: "2 merged, waiting to deploy" }),
+        ).toBeVisible();
+        await expect(
+          banner.getByRole("button", { name: "Retry" }),
+        ).toBeVisible();
+      },
+    );
+
+    await scene(
+      page,
+      "The owner presses Retry: another request goes to the engine",
+      async () => {
+        await banner.getByRole("button", { name: "Retry" }).click();
+        await expect(
+          banner.getByRole("button", { name: "Deploying" }),
+        ).toBeDisabled();
+        const retried = kim("factory", "wait", factory.id, "--timeout", "5000");
+        expect(
+          retried.events.map((event: { type: string }) => event.type),
+        ).toEqual(["deploy.requested"]);
+        kim("factory", "ack", factory.id, String(retried.cursor));
+      },
+    );
+
+    await scene(
+      page,
+      "Deployed: both items are done and the banner is gone",
+      async () => {
+        push(
+          { i40: "done", i41: "done" },
+          {
+            waiting: [],
+            running: false,
+            last: { at: new Date().toISOString(), ok: true, sha: "abc1234" },
+          },
+        );
+        await expect(banner).toHaveCount(0);
+      },
+    );
   },
 );

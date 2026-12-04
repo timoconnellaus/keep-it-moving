@@ -769,7 +769,7 @@ function deployRunning(s) {
 // (commits that aren't items too). Every item waiting at deployable when it starts goes to done
 // when it succeeds; when it fails they stay, the line runs on, and the floor says so, with Retry.
 // The log is kept in the hidden home only, since a deploy's output may hold secrets. With nothing
-// waiting, or a deploy running, or a request made before the last deploy began, it does nothing.
+// waiting, or a deploy running, or a request made before the last deploy finished, it does nothing.
 function deploy(s, { askedAt = null } = {}) {
   if (!P.deploy) {
     console.log(`(${P.name} has no deploy in its config: nothing to do)`);
@@ -779,9 +779,12 @@ function deploy(s, { askedAt = null } = {}) {
     console.log("a deploy is running already: this request is left");
     return null;
   }
-  const lastStart = s.deploy?.last?.startedAt ?? s.deploy?.last?.at;
-  if (askedAt && lastStart && askedAt < lastStart) {
-    console.log("asked for before the last deploy began, which covered it");
+  // A press made before the last deploy finished was made while it ran (or before it began), and
+  // is left: a second request while one runs is ignored, even when that deploy then fails. A
+  // Retry pressed after it finished runs.
+  const lastEnd = s.deploy?.last?.at;
+  if (askedAt && lastEnd && askedAt < lastEnd) {
+    console.log("asked for before the last deploy finished: left");
     return null;
   }
   const waiting = deployable(s).map((i) => i.id);

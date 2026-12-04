@@ -403,7 +403,7 @@ the same from the command line). Then the heartbeat (`deploy` in `factory.mjs`):
 - **Takes every waiting item at once:** when the command succeeds, each item that waited when it
   started goes to done (`deployed`).
 - **Does nothing** when no item waits, when a deploy is running already (the button says
-  Deploying, and a second press is left), or for a press made before the last deploy began.
+  Deploying, and a second press is left), or for a press made before the last deploy finished (while it ran).
 - **A failure holds nothing:** the items stay at Deployable, the line runs on, and the floor shows
   when it failed, with Retry (another `deploy.requested`). The output is kept in the hidden home
   only (`deploy/logs/<when>.log`), never on GitHub or in kim, since it may hold secrets; the
