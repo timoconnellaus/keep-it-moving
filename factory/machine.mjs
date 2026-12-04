@@ -479,6 +479,26 @@ function transition(item, e) {
       };
     }
 
+    // The item has cost more than its budget (factory.mjs, budgetHold): held for the coordinator
+    // as a factory problem, never relaunched by itself. Resolving it lets the item carry on to
+    // the next multiple of the budget (budgetHolds counts the holds).
+    case "over-budget":
+      if (item.waiting || FINISHED.includes(item.station))
+        throw new TransitionError(
+          `${item.id} is ${item.waiting ? "already held" : "finished"}`,
+        );
+      return hold(
+        { ...item, budgetHolds: (item.budgetHolds ?? 0) + 1 },
+        e.reason,
+        "over-budget",
+        e.detail,
+        {
+          class: "factory",
+          prevent:
+            "a smaller item, or a builder that explores through a subagent and reads by line range",
+        },
+      );
+
     case "resolve": {
       // Whatever held the item was dealt with; it carries on at its station. Something new came
       // with it when it has words (`detail`, or from a gate, `answered`: the owner's own note) or
@@ -620,6 +640,9 @@ export function troubles(item) {
       : "",
     item.scenariosWrong
       ? `the hidden scenarios were wrong ${item.scenariosWrong} time(s)`
+      : "",
+    item.budgetHolds
+      ? `it went over its budget ${item.budgetHolds} time(s)`
       : "",
     seen("blocked") ? `a session was blocked ${seen("blocked")} time(s)` : "",
     seen("contract-drift") ? "the contract drifted from the spec" : "",

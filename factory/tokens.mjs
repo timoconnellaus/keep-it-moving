@@ -90,3 +90,71 @@ export function workspaceTokens(worktree, { roots = transcriptRoots() } = {}) {
   if (!byName.size) return null;
   return [...byName.values()].reduce((a, b) => a + b, 0);
 }
+
+// List prices in dollars per million tokens (Anthropic's published API rates, 2026-11), by the
+// model a transcript names: input, cache write (5-minute, 1.25 × input), cache read, output. A
+// model not listed is priced as Opus. The per-item budget (README.md, "Budget") is in these
+// dollars: what the sessions would cost at list price, whatever the account actually pays.
+export const PRICES = {
+  "claude-opus-5-5": { input: 4, write: 5, read: 0.2, output: 20 },
+  "claude-fable-5-2": { input: 8, write: 10, read: 0.2, output: 40 },
+  "claude-sonnet-5-5": { input: 2, write: 2.5, read: 0.1, output: 10 },
+  "claude-haiku-5-5": { input: 0.1, write: 0.125, read: 0.01, output: 0.5 },
+};
+const priceOf = (model) =>
+  PRICES[model] ??
+  Object.entries(PRICES).find(([id]) => model?.startsWith(id))?.[1] ??
+  PRICES["claude-opus-5-5"];
+
+// The list dollars of one transcript's text, cache reads included (they are paid for).
+export function countCost(text) {
+  const seen = new Set();
+  let total = 0;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"usage"')) continue;
+    let m;
+    try {
+      m = JSON.parse(line).message;
+    } catch {
+      continue;
+    }
+    const u = m?.usage;
+    if (!u || (m.id && seen.has(m.id))) continue;
+    if (m.id) seen.add(m.id);
+    const p = priceOf(m.model);
+    total +=
+      ((u.input_tokens ?? 0) * p.input +
+        (u.cache_creation_input_tokens ?? 0) * p.write +
+        (u.cache_read_input_tokens ?? 0) * p.read +
+        (u.output_tokens ?? 0) * p.output) /
+      1e6;
+  }
+  return total;
+}
+
+const costCache = new Map();
+function fileCost(path) {
+  const { size, mtimeMs } = statSync(path);
+  const hit = costCache.get(path);
+  if (hit && hit.size === size && hit.mtimeMs === mtimeMs) return hit.cost;
+  const cost = countCost(readFileSync(path, "utf8"));
+  costCache.set(path, { size, mtimeMs, cost });
+  return cost;
+}
+
+// The list dollars every session in a workspace has cost, or null when none is found.
+export function workspaceCost(worktree, { roots = transcriptRoots() } = {}) {
+  if (!worktree) return null;
+  const byName = new Map();
+  for (const root of roots) {
+    const dir = join(root, projectDir(worktree));
+    if (!existsSync(dir)) continue;
+    for (const f of jsonl(dir)) {
+      const rel = f.slice(dir.length);
+      const cost = fileCost(f);
+      if ((byName.get(rel) ?? -1) < cost) byName.set(rel, cost);
+    }
+  }
+  if (!byName.size) return null;
+  return [...byName.values()].reduce((a, b) => a + b, 0);
+}

@@ -90,6 +90,17 @@ export function interfaceText(id) {
   return text || null;
 }
 
+// The contract's map of the work (map.md beside interface.md): the files to change, the pattern to
+// copy (file:line), the tests to run and how, the commands. A hint for the builder, so it needn't
+// explore the code the contract already read; contract-ok goes without it. Null when missing or empty.
+export const mapFile = (id) => join(paths.scenarios(id), "map.md");
+export function mapText(id) {
+  const file = mapFile(id);
+  if (!existsSync(file)) return null;
+  const text = readFileSync(file, "utf8").trim();
+  return text || null;
+}
+
 // Why contract-ok can't go yet for want of the interface, as a sentence for the contract; null when
 // it is written.
 export function interfaceProblem(id) {
