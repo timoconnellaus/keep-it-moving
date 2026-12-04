@@ -254,7 +254,7 @@ built or superseded). A line starting `Depends on stage 89 step 5` counts too, a
 with nothing after it reads the list on the lines below it; the grammar quoted mid-sentence
 doesn't. A `Needs:` line that names a stage or step but can't be read (`Needs: step 5`) holds the
 issue rather than letting it through. Until every step it names is `built` in `stages.read` (on
-the main checkout), the issue waits:
+the main branch, fetched), the issue waits:
 
 - `feed`, `next` and `start` skip it, queued or not; feed says what each waits on whatever it
   starts, and next and start when they have nothing else;
@@ -266,7 +266,10 @@ the main checkout), the issue waits:
 - once they are built, the next feed takes it, with nobody dropping and re-adding it.
 
 `factory add issue` refuses an issue whose `Needs:` line names a step no spec has, or can't be
-read. The needs are read from the issue's body when it is added, and again at each feed, queue
+read. When the stages weren't read (the fetch of the main branch failed, "Stages"), a need is
+never called one no spec has: the issue "waits on 89.5, not checked: the stages weren't read",
+isn't fed or started, and `add issue` refuses it, saying the stages couldn't be read and to try
+again. The needs are read from the issue's body when it is added, and again at each feed, queue
 and start, so an edited line counts. Feed and queue keep the open issues' needs in the state
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
 --no-gh` asks GitHub nothing.

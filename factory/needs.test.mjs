@@ -60,6 +60,7 @@ test("an issue waits on each need not built, and names a step no spec has", () =
     waits: ["89.5"],
     unknown: [],
     unreadable: [],
+    unchecked: [],
   });
   assert.equal(waitsOn([need(89, 5)], stages()), "waits on 89.5");
   assert.equal(waitsOn([need(89, 5)], stages("built")), null);
@@ -158,4 +159,31 @@ test("the plan uses the open issues feed last read when none are given", () => {
     [78],
   );
   assert.deepEqual(added.waits, {});
+});
+
+test("stages not read (null): no need is called unknown, each waits unchecked, and nothing is pulled", () => {
+  const needs = [need(89, 5), need(89, 9), { raw: "stage 89" }];
+  assert.deepEqual(unmetNeeds(needs, null), {
+    waits: [],
+    unknown: [],
+    unreadable: [],
+    unchecked: ["89.5", "89.9", "stage 89"],
+  });
+  assert.equal(
+    waitsOn(needs, null),
+    "waits on 89.5, 89.9, stage 89, not checked: the stages weren't read",
+  );
+  // Read but empty is still read: then the step is one no spec has.
+  assert.equal(waitsOn([need(89, 9)], []), "needs 89.9, which no spec has");
+  const state = {
+    items: {},
+    issueNeeds: [{ issue: 720, needs: [need(89, 5)] }],
+  };
+  const plan = planOf(state, null, [89]);
+  assert.equal(
+    plan.waits.i720,
+    "waits on 89.5, not checked: the stages weren't read",
+  );
+  assert.deepEqual(plan.stages, []);
+  assert.deepEqual(plan.pulls, pulls([], [89], []));
 });

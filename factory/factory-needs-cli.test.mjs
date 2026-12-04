@@ -48,8 +48,16 @@ const ISSUES = [
   },
 ];
 
-// A project with stages (read from a JSON file the test changes), a stand-in `gh` that answers
+// A project with stages, read (as the engine does since #73) from the main branch of its origin:
+// `stages.json` in a bare origin's main, which a second clone moves on ("the step is built" is a
+// push to it). The installed checkout (`root`) is a clone of the origin. A stand-in `gh` answers
 // from the issues given, and a stand-in `orca`.
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: "f",
+  GIT_AUTHOR_EMAIL: "f@x",
+  GIT_COMMITTER_NAME: "f",
+  GIT_COMMITTER_EMAIL: "f@x",
+};
 function setup({
   issues = ISSUES,
   state5 = "not built",
@@ -58,34 +66,39 @@ function setup({
   ranking = [89],
 } = {}) {
   const base = tmp("i48");
+  const origin = join(base, "origin.git");
+  const upstream = join(base, "upstream");
   const root = join(base, "repo");
-  mkdirSync(join(root, ".factory"), { recursive: true });
-  const stagesFile = join(base, "stages.json");
-  writeFileSync(stagesFile, JSON.stringify(stages));
+  const git = (cwd, ...a) =>
+    execFileSync("git", a, {
+      cwd,
+      env: { ...process.env, ...GIT_ENV },
+      stdio: "ignore",
+    });
+  git(base, "init", "-q", "--bare", "-b", "main", origin);
+  git(base, "clone", "-q", origin, upstream);
+  git(upstream, "checkout", "-q", "-B", "main");
+  mkdirSync(join(upstream, ".factory"), { recursive: true });
   writeFileSync(
-    join(root, ".factory", "config.mjs"),
+    join(upstream, ".factory", "config.mjs"),
     `import { readFileSync } from "node:fs";
+import { join } from "node:path";
 export default {
   name: "fortyeight",
   repo: "me/fortyeight",
   paths: { state: ${JSON.stringify(join(base, "state"))}, home: ${JSON.stringify(join(base, "hidden"))} },
-  stages: { read: () => JSON.parse(readFileSync(${JSON.stringify(stagesFile)}, "utf8")) },
+  stages: { read: (root) => JSON.parse(readFileSync(join(root, "stages.json"), "utf8")) },
 };
 `,
   );
-  const git = (...a) => execFileSync("git", a, { cwd: root, stdio: "ignore" });
-  git("init", "-q", "-b", "main");
-  git(
-    "-c",
-    "user.email=f@x",
-    "-c",
-    "user.name=f",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "start",
-  );
+  const push = (x, message) => {
+    writeFileSync(join(upstream, "stages.json"), JSON.stringify(x));
+    git(upstream, "add", "-A");
+    git(upstream, "commit", "-q", "-m", message);
+    git(upstream, "push", "-q", "origin", "main");
+  };
+  push(stages, "the stages");
+  git(base, "clone", "-q", origin, root);
   mkdirSync(join(base, "state"), { recursive: true });
   const stateFile = join(base, "state", "state.json");
   writeFileSync(
@@ -135,10 +148,13 @@ else process.exit(1);
       encoding: "utf8",
     });
   const state = () => JSON.parse(readFileSync(stateFile, "utf8"));
-  const build5 = () =>
-    writeFileSync(stagesFile, JSON.stringify(STAGES("built")));
+  // Built on main: a merged PR moves origin/main; the installed checkout is never touched.
+  const build5 = () => push(STAGES("built"), "step 5 built");
+  // The origin can't be reached: every fetch fails, so the stages aren't read.
+  const offline = () =>
+    git(root, "remote", "set-url", "origin", join(base, "gone.git"));
   const ghCalls = () => readFileSync(ghLog, "utf8").split("\n").filter(Boolean);
-  return { factory, state, build5, ghCalls };
+  return { factory, state, build5, offline, ghCalls };
 }
 
 const queued720 = (extra = {}) => ({
@@ -341,4 +357,72 @@ test("feed --no-gh asks GitHub nothing", () => {
   const r = p.factory("feed", "--no-gh", "--dry-run");
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(p.ghCalls(), []);
+});
+
+// The same Needs: line, once with origin unreachable and once with a spec that lacks the step: only
+// the second is a step no spec has. Unread stages hold the issue and refuse add, and say why.
+const NEEDS_89_9 = [
+  {
+    number: 721,
+    title: "Something else",
+    labels: [{ name: "factory" }],
+    body: "Needs: stage 89 step 9",
+  },
+];
+
+test("when the stages can't be read, an issue's needs aren't called unknown: it waits and isn't added", () => {
+  const p = setup({ issues: [...ISSUES, ...NEEDS_89_9] });
+  p.offline();
+  const feed = p.factory("feed", "--dry-run");
+  assert.equal(feed.status, 0, feed.stderr);
+  assert.match(feed.stderr, /the stages weren't read/);
+  assert.doesNotMatch(feed.stdout, /which no spec has/);
+  assert.doesNotMatch(feed.stdout, /would add and start i72[01]/);
+  assert.match(
+    feed.stdout,
+    /i720 waits on 89\.5, not checked: the stages weren't read/,
+  );
+  assert.match(
+    feed.stdout,
+    /i721 waits on 89\.9, not checked: the stages weren't read/,
+  );
+  for (const n of ["720", "721"]) {
+    const add = p.factory("add", "issue", n);
+    assert.notEqual(add.status, 0);
+    assert.doesNotMatch(add.stderr, /which no spec has|fix its Needs: line/);
+    assert.match(
+      add.stderr,
+      new RegExp(
+        `issue ${n} can't be added yet: .*the stages weren't read from origin/main.*Try again`,
+      ),
+    );
+  }
+  assert.deepEqual(p.state().items, {});
+});
+
+test("with the stages read, the same Needs: line naming a step the spec lacks is one no spec has", () => {
+  const p = setup({ issues: NEEDS_89_9 });
+  const feed = p.factory("feed", "--dry-run");
+  assert.equal(feed.status, 0, feed.stderr);
+  assert.match(feed.stdout, /i721 needs 89\.9, which no spec has/);
+  const add = p.factory("add", "issue", "721");
+  assert.notEqual(add.status, 0);
+  assert.match(
+    add.stderr,
+    /needs 89\.9, which no spec has: fix its Needs: line/,
+  );
+});
+
+test("a queued issue item isn't started while the stages can't be read", () => {
+  const p = setup({ items: queued720() });
+  p.build5();
+  p.offline();
+  const start = p.factory("start", "i720", "--dry-run");
+  assert.notEqual(start.status, 0);
+  assert.match(start.stderr, /i720 waits on 89\.5, not checked/);
+  assert.equal(p.state().items.i720.station, "queued");
+  assert.doesNotMatch(
+    p.factory("feed", "--dry-run").stdout,
+    /would start i720/,
+  );
 });

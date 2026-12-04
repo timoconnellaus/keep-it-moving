@@ -200,15 +200,21 @@ export function parseNeeds(body) {
 // Which of an issue's needs aren't built yet (`waits`), which name a step or stage no spec has
 // (`unknown`), and which are lines that can't be read (`unreadable`), against the stages as
 // `stages.read` reports them on the main branch. A whole stage waits while any step of it is
-// neither built nor superseded.
+// neither built nor superseded. `stages` null means they weren't read (the fetch failed): then no
+// need is called unknown, each is `unchecked`, and the issue waits until they can be read.
 export function unmetNeeds(needs, stages) {
   const byStage = new Map((stages ?? []).map((s) => [s.stage, s]));
   const waits = [];
   const unknown = [];
   const unreadable = [];
+  const unchecked = [];
   for (const n of needs ?? []) {
     if (n.unreadable) {
       unreadable.push(n.raw);
+      continue;
+    }
+    if (stages === null) {
+      unchecked.push(n.raw);
       continue;
     }
     if (n.stage === undefined) {
@@ -227,18 +233,21 @@ export function unmetNeeds(needs, stages) {
     if (!st) unknown.push(n.raw);
     else if (st.state !== "built") waits.push(n.raw);
   }
-  return { waits, unknown, unreadable };
+  return { waits, unknown, unreadable, unchecked };
 }
 
 // What an item waits on, in the owner's words ("waits on 89.5"), or null when it can start.
 export function waitsOn(needs, stages) {
-  const { waits, unknown, unreadable } = unmetNeeds(needs, stages);
+  const { waits, unknown, unreadable, unchecked } = unmetNeeds(needs, stages);
   return (
     [
       unreadable.length
         ? `has a Needs: line the factory can't read (${unreadable.map((x) => `"${x}"`).join(", ")})`
         : null,
       unknown.length ? `needs ${unknown.join(", ")}, which no spec has` : null,
+      unchecked.length
+        ? `waits on ${unchecked.join(", ")}, not checked: the stages weren't read`
+        : null,
       waits.length ? `waits on ${waits.join(", ")}` : null,
     ]
       .filter(Boolean)
@@ -250,7 +259,8 @@ export function waitsOn(needs, stages) {
 // step not yet built (`waits`, by item id, in words), and the pulls with the steps they wait on
 // pulled forward for them. `issues` are the open factory issues not yet items, as
 // { issue, needs }: by default the ones feed or queue last read (the state's `issueNeeds`), so
-// next, status and kim plan as feed does without asking GitHub.
+// next, status and kim plan as feed does without asking GitHub. `stages` null means they weren't
+// read: every issue with needs waits (unmetNeeds), and there is nothing to pull.
 export function planOf(
   state,
   stages,
@@ -277,7 +287,8 @@ export function planOf(
     waits[x.id] = w;
     waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
   }
-  return { stages, ranking, pulls: pulls(stages, ranking, waiting), waits };
+  const read = stages ?? [];
+  return { stages: read, ranking, pulls: pulls(read, ranking, waiting), waits };
 }
 
 // Who a step is pulled forward for, in words: a stage (a number) or an issue ("#720").

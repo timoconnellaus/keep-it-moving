@@ -179,6 +179,12 @@ function stagesFromMain() {
   return mainStages;
 }
 const readStages = () => stagesFromMain().stages;
+// The stages to check an issue's needs against: null when they weren't read, so a need is never
+// called one no spec has because the fetch failed (unmetNeeds: it waits, unchecked).
+const needsStages = () => {
+  const { stages, error } = stagesFromMain();
+  return error ? null : stages;
+};
 
 // The first absolute "path" in Orca's JSON reply, wherever its shape puts it.
 function findPath(v) {
@@ -233,7 +239,10 @@ function stagePlan(s, issues) {
     s.ranking.filter((x) => !finished.has(x)),
     started,
   );
-  return { ...planOf(s, stages, ranking, issues), ready: readySteps(stages) };
+  return {
+    ...planOf(s, needsStages(), ranking, issues),
+    ready: readySteps(stages),
+  };
 }
 
 // The steps an issue needs (its body's `Needs:` line, plan.mjs), read from GitHub; null when it
@@ -1398,10 +1407,18 @@ const commands = {
       );
       // What it needs built first (its `Needs:` line): a step no spec has is refused here.
       const needs = parseNeeds(body);
-      const { unknown, unreadable } = unmetNeeds(needs, readStages());
+      const { unknown, unreadable, unchecked } = unmetNeeds(
+        needs,
+        needsStages(),
+      );
       if (unreadable.length)
         throw new Error(
           `issue ${issue} has a Needs: line the factory can't read (${unreadable.map((x) => `"${x}"`).join(", ")}): write it as "Needs: stage 89 step 5" (or "stage 89" for a whole stage)`,
+        );
+      // Its needs can't be checked while the stages can't be read: not added, and not blamed.
+      if (unchecked.length)
+        throw new Error(
+          `issue ${issue} can't be added yet: it needs ${unchecked.join(", ")}, and the stages weren't read from origin/${P.mainBranch} (${stagesFromMain().error}). Try again once they can be read`,
         );
       if (unknown.length)
         throw new Error(
@@ -1627,7 +1644,7 @@ const commands = {
     if (item.station === "queued" && item.source?.issue !== undefined) {
       const needs = issueNeeds(item.source.issue);
       if (needs) item.needs = needs;
-      const waits = waitsOn(item.needs, readStages());
+      const waits = waitsOn(item.needs, needsStages());
       if (waits)
         throw new TransitionError(
           `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
