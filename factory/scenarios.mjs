@@ -170,8 +170,18 @@ export function failureReport(failure) {
     output || "(it printed nothing)",
   ].join("\n");
 }
-// Some Node versions print a frame without its `at`, so it is optional.
-const NODE_FRAME = /^(\s*)(?:at )?(?:.*\()?node:[\w/:.-]+\)?( \{)?\s*$/;
+// A frame inside Node ends in its location, `node:PATH:LINE` with an optional `:COL`. Some Node
+// versions print a frame without its `at`: then it is `Name (LOCATION)`, or the bare location
+// indented. A line that only mentions a module, as `Error: Cannot find module (node:fs)`, or a
+// bare location at the start of a line (an uncaught error's header) is not a frame, and stays.
+const NODE_LOCATION = String.raw`node:[\w/.-]+:\d+(?::\d+)?`;
+const NODE_FRAME = new RegExp(
+  String.raw`^(\s*)(?:` +
+    String.raw`at (?:async )?(?:[^()]*\()?${NODE_LOCATION}\)?` +
+    String.raw`|(?:async )?[^\s()][^()]* \(${NODE_LOCATION}\)` +
+    String.raw`|(?<=\s)${NODE_LOCATION}` +
+    String.raw`)( \{)?\s*$`,
+);
 
 // Walkthroughs are uploaded for the owner to watch, so each is made small first: H.264 at most
 // 960 wide, 10 frames a second, no sound, and clips under 2 seconds dropped. App screens are

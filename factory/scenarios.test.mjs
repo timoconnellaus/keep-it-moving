@@ -154,6 +154,37 @@ describe("failureReport", () => {
     );
   });
 
+  test("tells Node's frames, with or without their `at`, from lines that mention node:", () => {
+    const kept = [
+      " FAIL  a.test.ts > reads a file (node:fs)",
+      "Error: Cannot find module (node:fs)",
+      "node:internal/modules/cjs/loader:1228",
+      "  throw err;",
+    ];
+    const dropped = [
+      "Test.run (node:internal/test_runner/test:1109:25)",
+      "    Test.run (node:internal/test_runner/test:1109:25)",
+      "    async Suite.run (node:internal/test_runner/test:1524:7)",
+      "    node:internal/process/task_queues:105:5",
+      "    at Module._load (node:internal/modules/cjs/loader:1051:27)",
+      "    at node:internal/main/run_main_module:28:49",
+    ];
+    const report = failureReport({
+      command: "npm test",
+      exit: 1,
+      output: [...kept, ...dropped].join("\n"),
+    });
+    assert.equal(
+      report,
+      [
+        "The step that failed: npm test (exit 1)",
+        "Its whole output:",
+        "",
+        ...kept,
+      ].join("\n"),
+    );
+  });
+
   test("says so when the step printed nothing", () => {
     assert.match(
       failureReport({ command: "false", exit: 1, output: "" }),
