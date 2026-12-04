@@ -29,6 +29,27 @@ import { first, type Row, type Sql } from "./sql.js";
 import { LIMIT_REACHED, type InterviewStore } from "./store.js";
 
 const now = () => new Date().toISOString();
+/** A factory's columns but its snapshot, which `state` reads and keeps parsed. */
+const ROW = [
+  "id",
+  "project_id",
+  "title",
+  "kid",
+  "summary",
+  "pushed_at",
+  "ranking",
+  "ranking_at",
+  "line",
+  "hook_id",
+  "hook_secret",
+  "hook_seen_at",
+  "hook_event",
+  "acked_through",
+  "notified",
+  "engine_seen_at",
+  "created_at",
+  "updated_at",
+].join(", ");
 const json = <T>(value: unknown): T => JSON.parse(String(value)) as T;
 const optional = (value: unknown) =>
   value === null || value === undefined ? null : String(value);
@@ -130,9 +151,24 @@ export class FactoryStore {
         size INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (factory_id, id)
       );
       CREATE INDEX IF NOT EXISTS factory_events_factory ON factory_events(factory_id, id);
+      CREATE TABLE IF NOT EXISTS factory_versions (
+        factory_id TEXT PRIMARY KEY, version INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS factory_comments_gate ON factory_comments(factory_id, gate_id, round);
+      CREATE INDEX IF NOT EXISTS factory_events_delivery ON factory_events(factory_id, delivery);
     `);
   }
+
+  /**
+   * Each factory's last snapshot, parsed, by when it was pushed: a snapshot
+   * is up to 2 MB, so a push is parsed once, not by every read after it.
+   */
+  private readonly snapshots = new Map<
+    string,
+    { pushedAt: string; state: FactorySnapshot }
+  >();
+  /** Factories whose home-list summary changed since the hub last asked. */
+  private readonly moved = new Set<string>();
 
   // ------------------------------------------------------------ factories
 
@@ -196,8 +232,13 @@ export class FactoryStore {
       .map((row) => String(row.id));
   }
 
+  /** A factory's row, without its snapshot (`state` reads that). */
   private row(id: string): Row {
-    const row = first(this.sql, "SELECT * FROM factories WHERE id = ?", id);
+    const row = first(
+      this.sql,
+      `SELECT ${ROW} FROM factories WHERE id = ?`,
+      id,
+    );
     if (!row) throw new Error("Factory not found");
     return row;
   }
@@ -208,8 +249,50 @@ export class FactoryStore {
 
   /** What the engine pushed last, or null before its first push. */
   state(id: string): FactorySnapshot | null {
-    const row = this.row(id);
-    return row.state ? json<FactorySnapshot>(row.state) : null;
+    const at = first(
+      this.sql,
+      "SELECT pushed_at FROM factories WHERE id = ?",
+      id,
+    );
+    if (!at) throw new Error("Factory not found");
+    const pushedAt = optional(at.pushed_at);
+    if (!pushedAt) return null;
+    const known = this.snapshots.get(id);
+    if (known?.pushedAt === pushedAt) return known.state;
+    const row = first(this.sql, "SELECT state FROM factories WHERE id = ?", id);
+    if (!row?.state) return null;
+    const state = json<FactorySnapshot>(row.state);
+    this.snapshots.set(id, { pushedAt, state });
+    return state;
+  }
+
+  /**
+   * Counts a change to a factory, for its pages: they refetch the view when
+   * theirs is older than this. Kept apart from the factory's big row.
+   */
+  bump(id: string): number {
+    const row = first(
+      this.sql,
+      `INSERT INTO factory_versions (factory_id, version) VALUES (?, 1)
+       ON CONFLICT(factory_id) DO UPDATE SET version = version + 1 RETURNING version`,
+      id,
+    )!;
+    return Number(row.version);
+  }
+
+  /** The factory's version, as its last change left it (0 before any). */
+  version(id: string): number {
+    const row = first(
+      this.sql,
+      "SELECT version FROM factory_versions WHERE factory_id = ?",
+      id,
+    );
+    return row ? Number(row.version) : 0;
+  }
+
+  /** Whether the summary the home list shows changed since this was last asked. */
+  summaryMoved(id: string): boolean {
+    return this.moved.delete(id);
   }
 
   /** Every factory's summary, for the home page and notifications. */
@@ -234,10 +317,11 @@ export class FactoryStore {
     sessions: FactorySession[] = [],
   ): FactoryView {
     const row = this.row(id);
-    const state = row.state ? json<FactorySnapshot>(row.state) : null;
+    const state = this.state(id);
     const summary = this.refresh(id);
     return {
       ...withUrl(summary, baseUrl),
+      version: this.version(id),
       state,
       order: stageOrder(state, this.ranking(id)),
       owner: {
@@ -273,10 +357,13 @@ export class FactoryStore {
         "factory_comments",
         "factory_decisions",
         "factory_blobs",
+        "factory_versions",
       ])
         this.sql.all(`DELETE FROM ${table} WHERE factory_id = ?`, id);
       this.sql.all("DELETE FROM factories WHERE id = ?", id);
     });
+    this.snapshots.delete(id);
+    this.moved.delete(id);
     return { hookId: optional(row.hook_id), blobs };
   }
 
@@ -295,7 +382,10 @@ export class FactoryStore {
    * The engine's whole state, replacing the last. Returns whether something
    * newly waits for the owner, so the hub can notify them.
    */
-  push(id: string, input: unknown): { pushedAt: string; notify: boolean } {
+  push(
+    id: string,
+    input: unknown,
+  ): { pushedAt: string; notify: boolean; waiting: number } {
     const owned = this.owned(id);
     const state = snapshotSchema(Boolean(owned.kid)).parse(input);
     this.sealedUnder(owned, state);
@@ -315,8 +405,13 @@ export class FactoryStore {
       time,
       id,
     );
+    this.snapshots.set(id, { pushedAt: time, state });
     const summary = this.refresh(id);
-    return { pushedAt: time, notify: this.newlyWaiting(id, summary) };
+    return {
+      pushedAt: time,
+      notify: this.newlyWaiting(id, summary),
+      waiting: summary.waiting.length,
+    };
   }
 
   /** One gate, added or replaced in the last snapshot (`kim factory gate`). */
@@ -798,7 +893,7 @@ export class FactoryStore {
    */
   refresh(id: string): FactorySummary {
     const row = this.row(id);
-    const state = row.state ? json<FactorySnapshot>(row.state) : null;
+    const state = this.state(id);
     const decided = new Set(
       this.sql
         .all(
@@ -898,11 +993,11 @@ export class FactoryStore {
       pushedAt: optional(row.pushed_at),
       lastActivity: String(row.updated_at),
     };
-    this.sql.all(
-      "UPDATE factories SET summary = ? WHERE id = ?",
-      JSON.stringify(summary),
-      id,
-    );
+    const text = JSON.stringify(summary);
+    if (text !== optional(row.summary)) {
+      this.sql.all("UPDATE factories SET summary = ? WHERE id = ?", text, id);
+      this.moved.add(id);
+    }
     return summary;
   }
 

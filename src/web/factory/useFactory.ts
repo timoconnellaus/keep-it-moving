@@ -22,9 +22,13 @@ const STOPS: Record<LiveStop, string> = {
   "signed-out": "You're signed out. Reload to sign in again.",
 };
 
+/** A view's version; 0 from a service that doesn't count them. */
+const versionOf = (view: FactoryView | null) => view?.version ?? 0;
+
 /**
- * A factory, kept current: loaded once, then replaced whenever the service
- * sends a newer one (a push, an input from any tab, a decision or its undo).
+ * A factory, kept current: loaded once, then fetched again whenever the
+ * service says it changed (a push, an input from any tab, a decision or its
+ * undo) and this page's view is older.
  */
 export function useFactory(id: string): FactoryPage {
   const keys = useEncryption();
@@ -36,6 +40,8 @@ export function useFactory(id: string): FactoryPage {
   // Opening takes a moment: only the newest to arrive lands.
   const arrivals = useRef(0);
   const land = useCallback(async (next: FactoryView) => {
+    // A view fetched before a newer one came stays unused.
+    if (sealed.current && versionOf(next) < versionOf(sealed.current)) return;
     const ticket = ++arrivals.current;
     sealed.current = next;
     const opened = await encryption.unseal(next);
@@ -48,6 +54,29 @@ export function useFactory(id: string): FactoryPage {
     let opened = false;
     encryption.noteFactory(id);
     const path = `/api/browser/factories/${encodeURIComponent(id)}`;
+    // One fetch at a time; a change meanwhile fetches once more after it.
+    let fetching = false;
+    let again = false;
+    const refetch = async () => {
+      if (fetching) {
+        again = true;
+        return;
+      }
+      fetching = true;
+      try {
+        const response = await fetch(path);
+        if (live && response.ok)
+          await land((await response.json()) as FactoryView);
+      } catch {
+        // The socket's next change, or a reconnect, tries again.
+      } finally {
+        fetching = false;
+      }
+      if (again && live) {
+        again = false;
+        void refetch();
+      }
+    };
     void fetch(path)
       .then(async (response) => {
         if (!live) return;
@@ -81,9 +110,15 @@ export function useFactory(id: string): FactoryPage {
           const message = JSON.parse(data) as {
             type?: string;
             factory?: FactoryView;
+            version?: number;
           };
-          if (message.type === "factory" && message.factory)
-            void land(message.factory);
+          if (message.type !== "factory") return;
+          if (message.factory) void land(message.factory);
+          else if (
+            typeof message.version === "number" &&
+            message.version > versionOf(sealed.current)
+          )
+            void refetch();
         } catch {
           // Not for this page.
         }
