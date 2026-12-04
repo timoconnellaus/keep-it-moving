@@ -434,3 +434,62 @@ test("noteLast adds facts to the event just logged, leaving out empty ones", () 
   assert.equal(noteLast(i, { summary: "" }), i);
   assert.deepEqual(NEEDS_SUMMARY, ["verify-fail", "design-fail", "blocked"]);
 });
+
+test("contract-ok keeps the contract's tag of the work; a return from scenarios-wrong keeps it unless it gives a new one", () => {
+  const work = { kind: "routine", size: "normal" };
+  const i = run(step(), "start", { type: "contract-ok", work });
+  assert.deepEqual(i.work, work);
+  assert.equal(i.station, "build");
+  const back = run(
+    i,
+    "built",
+    { type: "scenarios-wrong", detail: "scenario 2" },
+    "contract-ok",
+  );
+  assert.equal(back.station, "verify");
+  assert.deepEqual(back.work, work);
+  assert.equal(run(step(), "start", "contract-ok").work, undefined);
+});
+
+test("CI fix rounds: after the limit without CI passing, no next fixer; CI passing starts the count again; a resolve allows another set", () => {
+  assert.equal(LIMITS.ciFixes, 2);
+  const fail = { type: "ci-failed", fixRounds: 2 };
+  let i = run(toVerify(), { type: "verify-pass", sha: SHA });
+  for (let n = 1; n <= 2; n++) {
+    i = run(
+      i,
+      fail,
+      { type: "fixed", sha: `${SHA2}${n}` },
+      {
+        type: "verify-pass",
+        sha: `${SHA2}${n}`,
+      },
+    );
+    assert.equal(i.ciRounds, n);
+  }
+  const held = run(i, fail);
+  assert.equal(held.station, "ci");
+  assert.equal(held.waiting.reason, "stuck: CI failed after 2 fix rounds");
+  assert.equal(held.waiting.class, "factory");
+  // A project's own limit comes on the event.
+  assert.equal(run(i, { ...fail, fixRounds: 3 }).station, "ci-fix");
+  // Resolved: another set of rounds.
+  const again = run(
+    held,
+    { type: "resolve", detail: "main fixed the flake" },
+    fail,
+  );
+  assert.equal(again.station, "ci-fix");
+  assert.equal(again.ciRounds, 1);
+  // CI passing (on any commit) resets the rounds, not the item's total.
+  const passed = run(
+    toVerify(),
+    { type: "verify-pass", sha: SHA },
+    fail,
+    { type: "fixed", sha: SHA2 },
+    { type: "verify-pass", sha: SHA2 },
+    { type: "ci-passed", sha: "0000000" },
+  );
+  assert.equal(passed.ciRounds, 0);
+  assert.equal(passed.ciFixes, 1);
+});

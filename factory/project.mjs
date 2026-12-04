@@ -20,7 +20,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { FINISHED } from "./machine.mjs";
+import { FINISHED, LIMITS } from "./machine.mjs";
+import { validateWork } from "./models.mjs";
 import { engineHome, POOL_NAME } from "./store.mjs";
 
 export const CONFIG = ".factory/config.mjs";
@@ -29,7 +30,8 @@ export class ConfigError extends Error {}
 
 // The models a role may name, and what each role runs on unless the config says otherwise. The
 // verifier is the other model from the builder (machine.mjs, verifierModel) unless the config's
-// `models.roles.verifier` names one.
+// `models.roles.verifier` names one. `judge` is the verifier's short session on a failed scenario
+// run, and `reverify` its session on a CI fix after a reviewed build (README.md, "Verify").
 export const MODEL_IDS = {
   opus: "claude-opus-5-5",
   fable: "claude-fable-5-2",
@@ -43,12 +45,24 @@ export const ROLE_MODELS = {
   design: "fable",
   "ci-fixer": "sonnet",
   retro: "opus",
+  judge: "opus",
+  reverify: "sonnet",
 };
 
 // The commands a project names for its sessions (they go in every session's prompt). Any other
 // name is allowed too; these are the ones the engine itself may run.
 //   install  sets up a fresh checkout (the scenario runner runs it, unless scenarios.setup is set)
 //   format   formats files, given as arguments (the scenarios' commit is formatted with it)
+// What one item may cost, in list dollars of its sessions (tokens.mjs, workspaceCost), before the
+// factory holds it for the coordinator: about three times the median merged item (README.md,
+// "Budget"; $7.56 for kim and $9.64 for Composable OS on 2026-12-04).
+export const ITEM_BUDGET = 30;
+
+// Each role's reasoning effort, passed to `orca agent launch --effort` (unset: Orca's default,
+// medium). The short, mechanical stations run low.
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const ROLE_EFFORT = { "ci-fixer": "low", retro: "low", reverify: "low" };
+
 export const COMMAND_NAMES = [
   "install",
   "test",
@@ -81,12 +95,14 @@ const KNOWN = {
     "ci",
     "deploy",
     "checks",
+    "budget",
+    "sessions",
   ],
   paths: ["state", "home"],
   launchd: ["label", "log", "path"],
   kim: ["factory"],
   docs: ["readme", "roles"],
-  models: ["ids", "roles"],
+  models: ["ids", "roles", "effort", "byWork", "bySize"],
   scenarios: ["setup", "listTests"],
   "scenarios.listTests": ["script", "pattern"],
   ports: ["env", "browser", "scenarios"],
@@ -94,9 +110,11 @@ const KNOWN = {
   screens: ["words", "widths", "checks"],
   "screens.checks": ["files", "note"],
   guard: ["tests"],
-  ci: ["workflow"],
+  ci: ["workflow", "fixRounds"],
   deploy: ["run"],
   checks: ["built"],
+  budget: ["item"],
+  sessions: ["skills", "codeMode"],
 };
 
 const isObj = (v) =>
@@ -454,7 +472,7 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       readme: docsReadme && root ? resolve(root, docsReadme) : docsReadme,
       roles: root ? resolve(root, docsRoles) : docsRoles,
     },
-    models: { ids, roles },
+    models: { ids, roles, ...validateWork(models, ids, bad) },
     commands,
     scenarios: {
       setup: str("scenarios.setup", scenarios.setup, commands.install ?? null),
@@ -470,10 +488,57 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       checks,
     },
     guard: { tests: regex("guard.tests", guard.tests, null) },
-    ci: { workflow: str("ci.workflow", ci.workflow, null) },
+    ci: {
+      workflow: str("ci.workflow", ci.workflow, null),
+      fixRounds: LIMITS.ciFixes,
+    },
     deploy,
     checks: { built },
   };
+  const budgetSection = section("budget", raw.budget);
+  let itemBudget = ITEM_BUDGET;
+  if (budgetSection.item !== undefined) {
+    if (
+      typeof budgetSection.item !== "number" ||
+      !Number.isFinite(budgetSection.item) ||
+      budgetSection.item <= 0
+    )
+      bad("budget.item", "must be a number of dollars above 0, e.g. 30");
+    else itemBudget = budgetSection.item;
+  }
+  config.budget = { item: itemBudget };
+  // How many CI fix rounds an item gets before it is held for the coordinator (machine.mjs).
+  if (ci.fixRounds !== undefined) {
+    if (!Number.isInteger(ci.fixRounds) || ci.fixRounds < 0)
+      bad("ci.fixRounds", "must be a whole number of rounds, e.g. 2");
+    else config.ci.fixRounds = ci.fixRounds;
+  }
+  const effort = { ...ROLE_EFFORT };
+  const rawEffort = section("models.effort", models.effort);
+  for (const [r, e] of Object.entries(rawEffort)) {
+    if (!(r in ROLE_MODELS) && r !== "verifier")
+      bad(`models.effort.${r}`, "is not a role");
+    else if (e === null) delete effort[r];
+    else if (!EFFORTS.includes(e))
+      bad(`models.effort.${r}`, `must be one of ${EFFORTS.join(", ")}`);
+    else effort[r] = e;
+  }
+  config.models.effort = effort;
+  // Factory sessions (session.mjs): the project's own skills they may see (null: all of them;
+  // no one else's ever), and Claude Code's experimental code mode (off).
+  const sessions = section("sessions", raw.sessions);
+  let skills = null;
+  if (sessions.skills !== undefined && sessions.skills !== null) {
+    if (
+      !Array.isArray(sessions.skills) ||
+      !sessions.skills.every((n) => isStr(n))
+    )
+      bad("sessions.skills", "must be a list of skill names, or null for all");
+    else skills = sessions.skills;
+  }
+  if (sessions.codeMode !== undefined && typeof sessions.codeMode !== "boolean")
+    bad("sessions.codeMode", "must be true or false");
+  config.sessions = { skills, codeMode: sessions.codeMode === true };
   if (problems.length)
     throw new ConfigError(
       `${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`,

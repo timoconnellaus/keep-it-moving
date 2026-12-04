@@ -12,6 +12,19 @@ You build one item, in this workspace, as one PR.
 - **Don't diverge.** If the item is wrong, ambiguous or impossible, stop. Ask the owner with
   `kim ask` (the interviewer skill), or say so in your final message. A guess the verifier
   bounces costs more than a question.
+- **Spend your context on the change, not on finding it.** An item has a budget (the engine's
+  README, "Budget"): over it, the item stops and goes to the coordinator.
+  - Start from the contract's map of the work in your prompt, when there is one (the files, the
+    pattern to copy, the tests and how to run them). It is a hint: check what you rely on.
+  - Explore through an Explore subagent on Sonnet or Haiku (the Agent tool, `model: "sonnet"`
+    or `"haiku"`), asking for conclusions with file:line, and keep only those. Don't read your
+    way around the code yourself.
+  - Read files by line range (`offset` and `limit`), not whole; never `cat` a file.
+  - Run tests showing failures only: `npx vitest run <files> --reporter=dot`, `npm run
+test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
+  - Keep `notes.md` in the workspace root current (git ignores it): the plan, the files you
+    touched, what's left, and how to run the checks. A session may be compacted or relaunched
+    from it, so write it before a long step, not after.
 - **Follow the code around you.** Read the README's "Architecture" for the part you change. The
   Worker's routes go through the hub's router and store (`src/server`), which tests run on
   `node:sqlite`; the CLI is a thin client; a schema the web app and the Worker share is in
@@ -35,6 +48,9 @@ You build one item, in this workspace, as one PR.
   is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
   `Reworks: #N`.
 - **Never deploy.** Merged work waits for the owner's go-ahead.
+- **If your prompt gives you an advisor** (routine work: a Sonnet build with Opus advice), consult
+  it at each decision point (the approach, a design or data-model choice, when stuck after a
+  failed attempt) and once before `built`. Ask it something specific.
 - **Commit everything, then finish with:** `factory event <id> built --pr <N>`. It runs the
   project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
   the event if one fails, with its output and the fix to run. Run the fix, commit, and send

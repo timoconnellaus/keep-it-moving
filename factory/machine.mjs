@@ -5,10 +5,12 @@
 
 // The checks' returns are many (the owner's budget, 2026-12-04), since each return is a fix; what
 // can't be fixed is caught by `repeat` instead (a check's finding back unfixed, twice in a row).
+// CI fixes are the exception: two rounds without CI passing, then the coordinator looks (the
+// owner, 2026-12-04; a project may set its own, `ci.fixRounds`, which comes in on the event).
 export const LIMITS = {
   bounces: 10,
   designBounces: 10,
-  ciFixes: 3,
+  ciFixes: 2,
   conflicts: 3,
   repeats: 2,
 };
@@ -189,6 +191,7 @@ export function newItem({
   source,
   screens = false,
   builderModel = "opus",
+  builderPinned = false,
   mockupAgreed = false,
 }) {
   if (!id || !kind || !title)
@@ -201,6 +204,8 @@ export function newItem({
     screens,
     mockupAgreed, // true when the owner agreed a mockup at intake
     builderModel,
+    // The item named its builder (--builder): the work's table doesn't change it (models.mjs).
+    ...(builderPinned ? { builderPinned: true } : {}),
     urgent: false,
     station: "queued",
     waiting: null,
@@ -223,12 +228,52 @@ export function verifierModel(item) {
 // One event, one transition. Events that need the owner leave the item `waiting` at its station.
 // An event with a commit (other than the merge's) records it as the item's `head`, so a hold knows
 // whether a new commit came since the last one.
+// A transition that clears the verdict keeps its commit as `verified`: the last commit a verifier
+// reviewed, so the engine can tell a build it already reviewed (README.md, "Verify").
 export function apply(item, e) {
   const head =
     isSha(e.sha) && e.type !== "merged" && item.head !== e.sha
       ? { ...item, head: e.sha }
       : item;
-  return transition(head, e);
+  const next = transition(head, e);
+  return item.verdict?.sha && !next.verdict
+    ? { ...next, verified: item.verdict.sha }
+    : next;
+}
+
+// The event that last brought the item to verify (built, fixed, contract-ok, head-moved,
+// ci-passed-unverified), or null. A hold and its resolve at verify don't count.
+export function verifyEntry(item) {
+  const h = item.history ?? [];
+  for (let k = h.length - 1; k >= 0; k--) {
+    if (h[k].station !== "verify") return null;
+    if (k === 0 || h[k - 1].station !== "verify") return h[k].event;
+  }
+  return null;
+}
+
+// What follows a scenario run the engine made at verify (README.md, "Verify"):
+// - "judge": it failed; a short session judges the failure (verify-fail or scenarios-wrong).
+// - "pass": it passed, back from the contract (scenarios-wrong) with the build a verifier already
+//   reviewed: verify-pass with no session.
+// - "reverify": it passed on a new commit after a reviewed one (a CI fix): a cheap session reads
+//   only the diff since the reviewed commit.
+// - "review": it passed on a new build: the verifier reviews the diff against the item.
+export function verifyMode(item, run) {
+  if (!run.passed) return "judge";
+  const entry = verifyEntry(item);
+  // A verdict may name its commit short.
+  const reviewed =
+    !!item.verified &&
+    (run.sha.startsWith(item.verified) || item.verified.startsWith(run.sha));
+  if (entry === "contract-ok" && reviewed) return "pass";
+  if (
+    ["fixed", "head-moved", "ci-passed-unverified"].includes(entry) &&
+    item.verified &&
+    !reviewed
+  )
+    return "reverify";
+  return "review";
 }
 
 function transition(item, e) {
@@ -240,11 +285,15 @@ function transition(item, e) {
         worktree: e.worktree ?? item.worktree,
       });
 
-    case "contract-ok":
+    // The contract tags the work (`work`: { kind, size }), which picks each station's model
+    // (models.mjs); the engine resolves the builder's when it applies the event.
+    case "contract-ok": {
       expect(item, "contract");
+      const work = e.work ? { work: { ...e.work } } : {};
       // Back from a scenarios-wrong: the build stands, so the fixed scenarios go straight to verify.
       if (item.contractReturn)
         return move(item, item.contractReturn, "contract-ok", {
+          ...work,
           contractReturn: null,
           detail: e.detail,
         });
@@ -253,9 +302,11 @@ function transition(item, e) {
         item.screens && !item.mockupAgreed ? "mockup" : "build",
         "contract-ok",
         {
+          ...work,
           detail: e.detail,
         },
       );
+    }
 
     // The verifier or the CI fixer found the hidden scenarios themselves wrong (they assert what
     // the examples never agreed, or don't typecheck): back to the contract with the finding. The
@@ -369,22 +420,37 @@ function transition(item, e) {
         // CI passed on a commit the verifier never saw: verify that commit first.
         return move(item, "verify", "ci-passed-unverified", {
           verdict: null,
+          ciRounds: 0,
           detail: e.sha,
         });
-      return move(item, "merge", "ci-passed", { detail: e.sha });
+      return move(item, "merge", "ci-passed", { ciRounds: 0, detail: e.sha });
 
+    // A CI failure starts a fix round. `ciRounds` counts the rounds since CI last passed
+    // (`ciFixes`, all of them, for the retro); past the limit (`e.fixRounds`, the config's
+    // `ci.fixRounds`) no third fixer starts: the coordinator looks.
     case "ci-failed": {
       expect(item, "ci");
-      const ciFixes = item.ciFixes + 1;
-      if (ciFixes > LIMITS.ciFixes)
+      const limit = Number.isInteger(e.fixRounds)
+        ? e.fixRounds
+        : LIMITS.ciFixes;
+      const ciFixes = (item.ciFixes ?? 0) + 1;
+      const ciRounds = (item.ciRounds ?? item.ciFixes ?? 0) + 1;
+      if (ciRounds > limit)
         return hold(
-          { ...item, ciFixes },
-          `stuck: CI failed after ${LIMITS.ciFixes} fixes`,
+          { ...item, ciFixes, ciRounds },
+          `stuck: CI failed after ${limit} fix round${limit === 1 ? "" : "s"}`,
           "ci-failed",
           e.detail,
-          { class: "factory" },
+          {
+            class: "factory",
+            prevent: "a build that runs the project's CI checks before built",
+          },
         );
-      return move(item, "ci-fix", "ci-failed", { ciFixes, detail: e.detail });
+      return move(item, "ci-fix", "ci-failed", {
+        ciFixes,
+        ciRounds,
+        detail: e.detail,
+      });
     }
 
     // The PR conflicts with main, so GitHub runs no CI on it: the CI fixer merges main and
@@ -479,6 +545,26 @@ function transition(item, e) {
       };
     }
 
+    // The item has cost more than its budget (factory.mjs, budgetHold): held for the coordinator
+    // as a factory problem, never relaunched by itself. Resolving it lets the item carry on to
+    // the next multiple of the budget (budgetHolds counts the holds).
+    case "over-budget":
+      if (item.waiting || FINISHED.includes(item.station))
+        throw new TransitionError(
+          `${item.id} is ${item.waiting ? "already held" : "finished"}`,
+        );
+      return hold(
+        { ...item, budgetHolds: (item.budgetHolds ?? 0) + 1 },
+        e.reason,
+        "over-budget",
+        e.detail,
+        {
+          class: "factory",
+          prevent:
+            "a smaller item, or a builder that explores through a subagent and reads by line range",
+        },
+      );
+
     case "resolve": {
       // Whatever held the item was dealt with; it carries on at its station. Something new came
       // with it when it has words (`detail`, or from a gate, `answered`: the owner's own note) or
@@ -490,8 +576,13 @@ function transition(item, e) {
         throw new TransitionError(
           `${item.id} is held the same way as last time, with nothing new since (no new commit, no merged fix, no answer): resolve it with --detail saying what changed, or deal with what holds it`,
         );
+      // A hold for CI's fix rounds, resolved, allows another set of rounds.
+      const rounds = /^stuck: CI failed after/.test(item.waiting.reason ?? "")
+        ? { ciRounds: 0 }
+        : {};
       return {
         ...item,
+        ...rounds,
         waiting: null,
         history: log(
           item,
@@ -623,6 +714,9 @@ export function troubles(item) {
       : "",
     item.scenariosWrong
       ? `the hidden scenarios were wrong ${item.scenariosWrong} time(s)`
+      : "",
+    item.budgetHolds
+      ? `it went over its budget ${item.budgetHolds} time(s)`
       : "",
     seen("blocked") ? `a session was blocked ${seen("blocked")} time(s)` : "",
     seen("contract-drift") ? "the contract drifted from the spec" : "",

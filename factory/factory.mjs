@@ -6,11 +6,16 @@
 //   add <stage>.<step> | issue <n> | brief <id> --title <t> --file <md>   [--kind bug|change|factory] [--screens] [--mockup-agreed] [--builder opus|fable] [--urgent]
 //   next                  the item to start next (respects the stopped line and parallelism)
 //   start <id>            create the item's Orca workspace and launch its contract session
-//   launch <id>           launch the session for the item's current station
+//   launch <id> [--mode review|judge|reverify]   launch the session for the item's current
+//                         station; at verify, the engine's scenario run first (verify-run)
 //   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
+//                         contract-ok tags the work: --kind screens|risky|routine|docs
+//                         --size small|normal|large (models.mjs picks each station's model)
 //                         built and fixed run the project's checks first ([--skip-checks], not
 //                         from an item's workspace)
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
+//   verify-run <id> [--sha <sha>]   the engine's own scenario run at verify, before any verifier
+//                         session (launch starts it in the background; README, "Verify")
 //   reconcile             check every open item against GitHub
 //   watch [--merge] [--feed] [--poll [--every <s>]]   the heartbeat: waits on kim's events (the
 //                         owner's decisions, ranking and line, GitHub's CI and merges) and
@@ -46,7 +51,7 @@
 //   where <path>          the item and role for a path
 //   config                the project's config, checked, as the engine reads it
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -63,6 +68,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { flags } from "./args.mjs";
+import { overBudget } from "./budget.mjs";
 import { browserCommand } from "./browser.mjs";
 import { checkRefusal, runChecks } from "./checks.mjs";
 import {
@@ -88,11 +94,13 @@ import {
   TransitionError,
   troubles,
   verifierModel,
+  verifyMode,
   HOLD_CLASSES,
   waitingBehind,
   behindLine,
   decisionOptions,
 } from "./machine.mjs";
+import { builderFor, pick, workLine, workProblem } from "./models.mjs";
 import { measures, reworkLinks } from "./measures.mjs";
 import {
   effectiveRanking,
@@ -107,11 +115,13 @@ import {
   failureReport,
   interfaceProblem,
   interfaceText,
+  mapText,
   overwriteRefusal,
   overwrites,
   readManifest,
   registerScriptTests,
   runScenarios,
+  serverDidNotStart,
   targetProblem,
   unregisterScriptTests,
   walkthroughProblem,
@@ -129,7 +139,21 @@ import {
   takeProject,
 } from "./project.mjs";
 import { standIn } from "./session.mjs";
+import {
+  ancestors,
+  forget,
+  isLive,
+  writeLaunch,
+  lastContext,
+  readRecords,
+  recordedItems,
+  resumable,
+  sessionLine,
+  stopSession,
+  transcriptOf,
+} from "./sessions.mjs";
 import { readMainStages } from "./stages.mjs";
+import { workspaceCost } from "./tokens.mjs";
 import { poolStatus, takePoolSlot } from "./slots.mjs";
 import {
   engineHome,
@@ -677,6 +701,9 @@ function cleanUp(item) {
       return item;
     }
   }
+  for (const rec of readRecords(shared(), item.id).filter((r) => isLive(r)))
+    stopSession(rec);
+  forget(shared(), item.id);
   rmSync(paths.scenarios(item.id), { recursive: true, force: true });
   rmSync(join(shared(), "gates", item.id), { recursive: true, force: true });
   rmSync(join(shared(), "gates", `${item.id}.html`), { force: true });
@@ -743,7 +770,7 @@ function launchRetro(s, item) {
   const record = { ...item, troubles: troubles(item) };
   const prompt = [
     `You are the retro for factory item ${item.id}: ${item.title}. Do the quick retro ("After an item") in your role below.`,
-    `Read ${readmes()} first. \`factory\` is a command on your PATH; run it as a plain command.`,
+    `${readFirst()} \`factory\` is a command on your PATH; run it as a plain command.`,
     `Its workspace was ${item.worktree ?? item.workspaceWas}; its sessions' transcripts are under $CLAUDE_CONFIG_DIR/projects/ (or ~/.claude/projects/), in the folder named from that path with every / and . turned into -.`,
     `When you finish, run \`factory retro ${item.id} --cause <class> [--issue <n>]\` and stop.`,
     "",
@@ -752,8 +779,16 @@ function launchRetro(s, item) {
     JSON.stringify(record, null, 2),
     "```",
     "",
+    digest("retro"),
+    "",
     existsSync(file) ? readFileSync(file, "utf8") : "",
   ].join("\n");
+  writeLaunch(shared(), "retro", {
+    role: "retro",
+    at: new Date().toISOString(),
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+  });
   sh("orca", [
     "agent",
     "launch",
@@ -763,6 +798,7 @@ function launchRetro(s, item) {
     `path:${worktree}`,
     "--model",
     modelFor("retro"),
+    ...effortArgs("retro"),
     "--prompt",
     prompt,
     "--json",
@@ -1035,6 +1071,22 @@ function deploy(s, { askedAt = null } = {}) {
 // How long the heartbeat waits on kim before it reconciles anyway (the owner's choice, 2026-12-03).
 const WAIT_MS = 30 * 60_000;
 
+// The per-item budget (README.md, "Budget"; budget.mjs), checked when an item moves to a station
+// with a session: an item whose sessions have cost more than its limit is held for the
+// coordinator as a factory problem; its retro follows (below, after the command). Returns the held item, or null.
+function budgetHold(s, item) {
+  let cost = null;
+  try {
+    cost = workspaceCost(item.worktree);
+  } catch {
+    // Transcripts that can't be read: no cost, no hold.
+  }
+  const e = overBudget(item, cost, P.budget.item);
+  if (!e) return null;
+  console.log(`${item.id} ${e.reason}: held for the coordinator`);
+  return apply(item, e);
+}
+
 // Each open item that moved to a station with a session (a CI fix, a build after the owner's
 // comments, another round of mockups) gets its session, as `event` does. `before` maps ids to the
 // items as they were; `again` names items to launch even at the same station.
@@ -1044,6 +1096,12 @@ function launchMoved(s, before, again = new Set()) {
     if (!was || item.waiting) continue;
     if (was.station === item.station && !again.has(item.id)) continue;
     if (["idle", null].includes(role(item))) continue;
+    const held = budgetHold(s, item);
+    if (held) {
+      s.items[item.id] = held;
+      save(s);
+      continue;
+    }
     try {
       const l = launch(item);
       console.log(`launched ${l.role} for ${item.id} on ${l.model}`);
@@ -1086,19 +1144,37 @@ function print(item, waits = null) {
   const wait = item.waiting ? `  ⏸ ${item.waiting.reason}` : "";
   const pr = item.pr ? ` #${item.pr}` : "";
   const station = (item.station === "queued" && waits) || item.station;
-  return `${item.id.padEnd(8)} ${station.padEnd(11)} ${item.title}${pr}${wait}`;
+  const work = workLine(item);
+  return `${item.id.padEnd(8)} ${station.padEnd(11)} ${item.title}${pr}${wait}${work && !FINISHED.includes(item.station) ? `\n         ${work}` : ""}`;
 }
 
-// What every session reads first: how the factory works (the engine's README), then the
-// project's own rules (its config's `docs.readme`).
-const readmes = () =>
-  [ENGINE_README, P.docs.readme].filter(Boolean).join(" and ");
+// How the factory works, for one role: the engine's digest (digests/common.md and the role's
+// own), in the prompt in place of the whole engine README (about 13k tokens, written for the
+// coordinator). The README is named for anything the digest doesn't cover.
+const DIGESTS = join(import.meta.dirname, "digests");
+function digest(r) {
+  const read = (f) =>
+    existsSync(join(DIGESTS, f))
+      ? readFileSync(join(DIGESTS, f), "utf8").trim()
+      : "";
+  return [read("common.md"), read(`${r}.md`)].filter(Boolean).join("\n\n");
+}
+
+// What a session reads before anything else: the project's own rules (its config's
+// `docs.readme`, short), and the engine's README only for what the digest leaves out.
+const readFirst = () =>
+  [
+    P.docs.readme
+      ? `Read this project's factory rules (${P.docs.readme}) and your role below before anything else; the digest below stands in for the engine's README they point to.`
+      : "Read your role below before anything else.",
+    `The engine's README (${ENGINE_README}) has the rest of how the factory works: read only the section you need, when the digest doesn't cover it.`,
+  ].join(" ");
 
 // The project's commands (its config's `commands`), for the sessions.
 const commandLines = () =>
   Object.entries(P.commands).map(([name, line]) => `${name} \`${line}\``);
 
-function rolePrompt(item, r) {
+function rolePrompt(item, r, mode = null) {
   const file = join(P.docs.roles, `${r}.md`);
   const brief = existsSync(file) ? readFileSync(file, "utf8") : "";
   const src = item.source?.stage
@@ -1142,10 +1218,20 @@ function rolePrompt(item, r) {
         iface,
       ]
     : [];
+  // The contract's map of the work (map.md): a hint for the builder, not a rule.
+  const map = r === "builder" && mapText(item.id);
+  const mapped = map
+    ? [
+        "",
+        "The contract's map of the work (a hint, not a rule: the contract read the code before you; check what you rely on, and go your own way where it is wrong):",
+        "",
+        map,
+      ]
+    : [];
   return [
     `You are the ${r} for factory item ${item.id}: ${item.title}. ${src}`,
-    `Read ${readmes()} and your role below before anything else. When you`,
-    `finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
+    readFirst(),
+    `When you finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
     `can't finish your station, don't just stop: run factory event ${item.id} blocked --class factory|spec|product --summary "<one plain sentence>" --prevent "<what would have prevented this>" --detail "<why, and what you need>" (factory: the factory's own tools broke, add --issue <n> for a fix already filed; spec: the spec contradicts the code or itself; product: a real choice for the owner).`,
     `\`factory\` is a command on your PATH; this workspace's branch may not have the factory's files. Run it as a plain command (no cd, pipe, redirect or $(...)): only a plain call runs outside the sandbox. It takes your commit from HEAD, and \`--sha main\` for ${P.mainBranch}.`,
     ...(commandLines().length
@@ -1154,9 +1240,11 @@ function rolePrompt(item, r) {
     ...request,
     ...design,
     ...assumed,
+    ...mapped,
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
+    ...(r === "verifier" ? verifyBrief(item, mode ?? "review") : []),
     ...(r === "contract" && last?.event === "scenarios-wrong"
       ? [
           "",
@@ -1164,8 +1252,102 @@ function rolePrompt(item, r) {
           "Fix the scenarios and their manifest where the finding is right, keeping to the agreed examples, and don't change the build: they should pass on the PR's commit wherever the build meets the examples. Then send contract-ok, which sends the item straight back to verify. If the finding is wrong, or fixing it needs examples the owner never agreed, send contract-drift instead.",
         ]
       : []),
+    ...(r === "builder" && item.advisorModel ? ["", advisorLine(item)] : []),
+    // A builder after another one (a bounce, CI comments) starts from its notes.
+    ...(r === "builder" &&
+    item.worktree &&
+    existsSync(join(item.worktree, NOTES))
+      ? [
+          "",
+          `A builder worked on this item before you: read its ${NOTES} in the workspace first (its plan, the files it touched, what was left and how to run the checks), then the reason you were called, and keep ${NOTES} current as you go.`,
+        ]
+      : []),
+    "",
+    digest(r),
     "",
     brief,
+  ].join("\n");
+}
+
+// The engine has run the hidden scenarios before the verifier's session (verify-run), so the
+// session starts from the result: what it is there to do in each mode (machine.mjs, verifyMode).
+// This goes before the role's brief and replaces its step that runs the scenarios.
+function verifyBrief(item, mode) {
+  const run = item.scenarioRun ?? null;
+  const sha = run?.sha ?? item.head ?? "<the PR's head>";
+  const when = run?.at ? ` (${run.at})` : "";
+  const took =
+    run?.started && run?.at
+      ? `, in ${Math.round((Date.parse(run.at) - Date.parse(run.started)) / 1000)}s`
+      : "";
+  const noRerun = `The engine already ran the hidden scenarios from a clean checkout: don't run \`factory scenarios ${item.id}\` yourself (it is this brief's answer to your role's step that runs them) unless you have a reason to run them again, such as a run you think was flaky.`;
+  if (mode === "judge") {
+    const report =
+      run?.report && existsSync(run.report)
+        ? readFileSync(run.report, "utf8").slice(0, REPORT_MAX)
+        : "(the failure report is missing: run factory scenarios to see it)";
+    return [
+      "",
+      `## The hidden scenarios failed at ${sha}${when}`,
+      "",
+      noRerun,
+      "",
+      "You are a short judge, not the full review: decide what the failure means and stop. Don't review the rest of the diff for quality; that happens once the scenarios pass.",
+      `- The build is wrong (it doesn't do what the examples say, or doesn't have the interface they assume): \`factory event ${item.id} verify-fail --summary ... --detail ...\`, naming every failing example and what the builder must change.`,
+      `- A scenario is wrong (it asserts what the agreed examples never said, calls what the interface doesn't name, or doesn't typecheck): \`factory event ${item.id} scenarios-wrong --summary ... --detail ...\`.`,
+      `- The run itself broke (the machine, a port, a tool, not the item): \`factory event ${item.id} blocked --class factory ...\`.`,
+      "",
+      "The failure report (the step that failed, its test runner's failures first):",
+      "",
+      "```",
+      report,
+      "```",
+    ];
+  }
+  if (mode === "reverify") {
+    const from = item.verified ?? "<the verified commit>";
+    return [
+      "",
+      `## A CI fix after a reviewed build: the hidden scenarios passed at ${sha}${when}${took}`,
+      "",
+      noRerun,
+      "",
+      `A verifier already reviewed the build at ${from}. Read only what changed since: \`git log --oneline ${from}..${sha}\` and \`git diff ${from}..${sha}\` (a merge of ${P.mainBranch} brings ${P.mainBranch}'s changes too: judge the fix and how it resolved any conflict, \`git show --remerge-diff <merge>\`). Don't review the rest of the PR again.`,
+      `- The fix is sound, and no test was weakened, skipped or deleted to pass (the CI fixer may not edit tests): \`factory event ${item.id} verify-pass --sha ${sha}\`.`,
+      `- Otherwise: \`factory event ${item.id} verify-fail --summary ... --detail ...\`.`,
+    ];
+  }
+  return [
+    "",
+    `## The hidden scenarios passed at ${sha}${when}${took}`,
+    "",
+    noRerun,
+    "",
+    `Your job is the review: the diff against the item, its spec and its examples; tests missing for the new behaviour or unable to tell its cases apart; and quality, by your role's checklist. Then \`factory event ${item.id} verify-pass --sha ${sha}\` or verify-fail.`,
+  ];
+}
+
+// A builder with an advisor (Claude Code's advisor tool, a stronger model that reads the whole
+// conversation) is told when to consult it: the builder digest has the rest.
+const advisorLine = (item) =>
+  `You have an advisor (${item.advisorModel}, Claude Code's advisor tool): consult it at each decision point (choosing an approach, a design or data-model choice, when stuck after a failed attempt) and once before you send built.`;
+
+// The builder's working notes, in its workspace root, never committed (guardWorkspace).
+const NOTES = "notes.md";
+
+// The prompt for a builder session that resumes its last one: the conversation already holds
+// its role, the item and the rules, so it gets only why it was called again.
+function resumePrompt(item, r) {
+  const last = item.history.at(-1);
+  return [
+    `You are the ${r} for factory item ${item.id} again, in the same conversation: it came back to your station (${last?.event ?? "again"}).`,
+    ...(last?.summary ? [`In short: ${last.summary}`] : []),
+    ...(last?.detail
+      ? ["", `Why you were called: ${last.event}: ${last.detail}`]
+      : []),
+    ...(r === "builder" && item.advisorModel ? ["", advisorLine(item)] : []),
+    "",
+    `The item's history is in \`factory status ${item.id}\`. Fix it, keep ${NOTES} current, and finish as your role says (factory event ${item.id} <type> ...).`,
   ].join("\n");
 }
 
@@ -1178,22 +1360,88 @@ const ROLE_EVENTS = {
   "ci-fixer": ["fixed", "scenarios-wrong", "blocked"],
 };
 
-// A role's model: the project's (its config's `models.roles`), but the builder's is the item's
-// own and the verifier's is the config's, or else the other model from the builder's.
-const ROLE_MODEL = (item, r) =>
+// A role's model: the project's (its config's `models.roles`), by the item's work when the
+// contract has tagged it (`models.byWork`, `models.bySize`; models.mjs). The builder's is the
+// item's own, set from the table at contract-ok unless the item named one (--builder). The
+// verifier's is the table's, the config's, or else the other model from the builder's. The
+// verifier's judge and re-verify sessions have their own (`judge`, `reverify`).
+const ROLE_MODEL = (item, r, mode = null) =>
   r === "builder"
     ? (item.builderModel ?? P.models.roles.builder)
-    : r === "verifier"
-      ? (P.models.roles.verifier ?? verifierModel(item))
-      : P.models.roles[r];
+    : r === "verifier" && ["judge", "reverify"].includes(mode)
+      ? pick(P.models, item.work, mode, P.models.roles[mode])
+      : r === "verifier"
+        ? pick(
+            P.models,
+            item.work,
+            "verifier",
+            P.models.roles.verifier ?? verifierModel(item),
+          )
+        : pick(P.models, item.work, r, P.models.roles[r]);
 
-function launch(item, { dryRun } = {}) {
+// The builder's advisor (Claude Code's advisor tool), when its work has one (models.mjs).
+const advisorOf = (item, r) =>
+  r === "builder" && item.advisorModel
+    ? (P.models.ids[item.advisorModel] ?? null)
+    : null;
+
+// A role's reasoning effort: the config's `models.effort`, else Orca's default.
+const effortArgs = (r) =>
+  P.models.effort?.[r] ? ["--effort", P.models.effort[r]] : [];
+
+// One session per item and station (issue #93): every live session of the item (any role) is
+// stopped before the next starts. One that is this process's own ancestor (it sent the event that
+// launches the next) is stopped a little later, so its command can finish.
+function stopItemSessions(id, { why = "a new session starts" } = {}) {
+  const live = readRecords(shared(), id).filter((r) => isLive(r));
+  const mine = live.length ? ancestors() : new Set();
+  const stopped = [];
+  for (const rec of live) {
+    const how = stopSession(rec, { later: mine.has(rec.pid) });
+    stopped.push({ ...rec, how });
+    console.log(
+      `stopped ${id}'s ${rec.role} session (pid ${rec.pid})${how === "later" ? " in 90s, once its command finishes" : ""}: ${why}`,
+    );
+  }
+  return stopped;
+}
+
+// The builder's last session, and whether it may be resumed (sessions.mjs, resumable).
+function lastBuilder(item) {
+  const prev = readRecords(shared(), item.id)
+    .filter((r) => r.role === "builder" && r.sessionId)
+    .at(-1);
+  if (!prev) return null;
+  let context = null;
+  try {
+    context = lastContext(transcriptOf(prev));
+  } catch {
+    // No transcript to read: start fresh.
+  }
+  return { record: prev, context, resume: resumable(context) };
+}
+
+// The station's session. At verify the engine runs the scenarios first (verify-run, in the
+// background), and that run launches the verifier in the mode its result calls for; `mode` is
+// that launch. A dry run shows the session's launch (the review, unless `mode` says otherwise).
+function launch(item, { dryRun, mode = null } = {}) {
   const r = role(item);
   if (!r || r === "idle")
     throw new Error(`${item.id} at ${item.station} has no session to launch`);
   if (!item.worktree)
     throw new Error(`${item.id} has no workspace yet: run start`);
-  const model = P.models.ids[ROLE_MODEL(item, r)];
+  if (mode && !["review", "judge", "reverify"].includes(mode))
+    throw new Error(`--mode is review, judge or reverify, not ${mode}`);
+  // Its scenario run comes first; any session still live for the item stops now, not when the
+  // run's verifier starts.
+  if (r === "verifier" && !mode && !dryRun) {
+    stopItemSessions(item.id, { why: `${item.id} is at verify` });
+    return startVerifyRun(item);
+  }
+  if (r === "verifier") mode ??= "review";
+  const model = P.models.ids[ROLE_MODEL(item, r, mode)];
+  const prev = r === "builder" ? lastBuilder(item) : null;
+  const resume = prev?.resume ? prev.record.sessionId : null;
   const args = [
     "agent",
     "launch",
@@ -1203,15 +1451,181 @@ function launch(item, { dryRun } = {}) {
     `path:${item.worktree}`,
     "--model",
     model,
+    ...effortArgs(mode && mode !== "review" ? mode : r),
     "--prompt",
-    rolePrompt(item, r),
+    resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
     "--json",
   ];
-  if (dryRun) return { role: r, model, args };
+  const advisor = advisorOf(item, r);
+  if (dryRun)
+    return {
+      role: r,
+      model,
+      args,
+      resume,
+      ...(advisor ? { advisor } : {}),
+      ...(mode ? { mode } : {}),
+    };
   guardWorkspace(item.worktree, { role: r, id: item.id });
+  const stopped = stopItemSessions(item.id, {
+    why: `${item.id} launches its ${r}`,
+  });
+  // What the stand-in reads when the chat starts (session.mjs): which session to resume and the
+  // skills sessions may see, beside the item's session records (not in state.json: the
+  // command that launches holds its own copy of the state, and saves it after).
+  writeLaunch(shared(), item.id, {
+    role: r,
+    station: item.station,
+    at: new Date().toISOString(),
+    resume,
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+    advisor: advisorOf(item, r),
+    previous: prev
+      ? {
+          id: prev.record.sessionId,
+          station: prev.record.station,
+          context: prev.context?.tokens ?? null,
+        }
+      : null,
+  });
   sh("orca", args);
-  return { role: r, model };
+  if (prev)
+    console.log(
+      resume
+        ? `${item.id}'s builder resumes its last session (${prev.record.sessionId}, ${Math.round(prev.context.tokens / 1000)}k context)`
+        : `${item.id}'s builder starts fresh from ${NOTES}${prev.context ? ` (its last session was ${Math.round(prev.context.tokens / 1000)}k, last spoke ${prev.context.at})` : ""}`,
+    );
+  return {
+    role: r,
+    model: advisor ? `${model} (advisor ${advisor})` : model,
+    resume,
+    stopped: stopped.length,
+  };
 }
+
+// The heartbeat's sweep: a live session whose item has finished, or has left the station the
+// session was started for, is stopped; so is any but the newest live one of the item's current
+// role. The retro's sessions are left alone.
+function sweepSessions(s) {
+  for (const id of recordedItems(shared())) {
+    if (id === "retro") continue;
+    const item = s.items[id];
+    const live = readRecords(shared(), id).filter((r) => isLive(r));
+    if (!live.length) continue;
+    const current =
+      item && !FINISHED.includes(item.station) ? role(item) : null;
+    const keep = live.filter((r) => r.role === current).at(-1);
+    for (const rec of live) {
+      if (rec === keep) continue;
+      stopSession(rec);
+      console.log(
+        `stopped ${id}'s ${rec.role} session (pid ${rec.pid}): ${!item ? "no such item" : rec.role === current ? "a newer one runs" : `the item is at ${item.station}`}`,
+      );
+    }
+  }
+}
+
+// The engine's scenario run at verify (README.md, "Verify"). Every verifier launch starts it
+// instead of a session: the run goes in the background (a scenario run takes minutes, longer than
+// the command that moved the item to verify may wait), and launches the session its result calls
+// for. FACTORY_VERIFY_INLINE runs it before returning, for tests.
+const verifyMark = (id) => join(home(), "runs", `${id}.verify-run.json`);
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+};
+// A failure report goes into the judge's prompt whole, up to this many characters.
+const REPORT_MAX = 40_000;
+
+function startVerifyRun(item) {
+  const mark = verifyMark(item.id);
+  try {
+    const m = JSON.parse(readFileSync(mark, "utf8"));
+    if (m.pid && alive(m.pid))
+      return { role: "scenario run (already running)", model: "the engine" };
+  } catch {
+    // No run going.
+  }
+  mkdirSync(dirname(mark), { recursive: true });
+  const args = [import.meta.filename, "verify-run", item.id, "--project", ROOT];
+  if (process.env.FACTORY_VERIFY_INLINE) {
+    const r = spawnSync(process.execPath, args, {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    process.stdout.write(r.stdout ?? "");
+    process.stderr.write(r.stderr ?? "");
+    return { role: "scenario run", model: "the engine" };
+  }
+  const out = openSync(join(home(), "runs", `${item.id}.verify-run.log`), "a");
+  try {
+    const child = spawn(process.execPath, args, {
+      cwd: ROOT,
+      detached: true,
+      stdio: ["ignore", out, out],
+    });
+    writeFileSync(
+      mark,
+      JSON.stringify({ pid: child.pid, at: new Date().toISOString() }),
+    );
+    child.unref();
+  } finally {
+    closeSync(out);
+  }
+  return { role: "scenario run", model: "the engine" };
+}
+
+// One scenario run at `sha`, for the item: its result, or the error that kept it from running.
+// The failing step's report is written beside the run's log.
+function scenarioRun(item, sha) {
+  const started = new Date().toISOString();
+  try {
+    const { failure, ...result } = runScenarios({
+      id: item.id,
+      sha,
+      repoRoot: ROOT,
+      setup: P.scenarios.setup,
+      ports: P.ports,
+      own: item.scenarioFiles ?? [],
+      run: P.run,
+    });
+    const run = { ...result, started };
+    if (failure) {
+      run.failed = failure.command;
+      run.report = join(
+        home(),
+        "runs",
+        `${item.id}-${sha.slice(0, 12)}.report.txt`,
+      );
+      writeFileSync(run.report, failureReport(failure));
+    }
+    return { run, failure, error: null };
+  } catch (err) {
+    return { run: null, failure: null, error: err };
+  }
+}
+
+// Why a run couldn't start (the checkout, its setup, the web server), or null when it ran.
+function notStarted({ run, failure, error }) {
+  if (error) return String(error.stderr || error.message).trim();
+  if (failure && failure.command === P.scenarios.setup)
+    return `the checkout's setup failed: ${failure.command} (exit ${failure.exit})`;
+  if (failure && serverDidNotStart(failure.output))
+    return `the web server didn't start: ${failure.command} (exit ${failure.exit})`;
+  return run ? null : "the run gave no result";
+}
+
+const tail = (text, n = 40) =>
+  String(text ?? "")
+    .trimEnd()
+    .split("\n")
+    .slice(-n)
+    .join("\n");
 
 // After the verdict, the verified scenarios join the PR as regression tests. That commit adds only
 // the scenario files, exactly as run, so the verdict moves to it; anything else means verifying again.
@@ -1363,11 +1777,35 @@ const STANDING = (repo) => [
 
 // Every session in an item's workspace runs the guard (guard.mjs) before each tool call. It goes in the workspace's local Claude settings, which git ignores, so it needs nothing on
 // the branch and no change to the repo's shared settings.
+// The builder's notes.md is never committed: git ignores it in every workspace of the repository
+// (its info/exclude), whatever the project's own .gitignore says.
+function ignoreNotes(worktree) {
+  try {
+    const common = sh(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd: worktree },
+    ).trim();
+    const exclude = join(common, "info", "exclude");
+    const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+    if (!text.split("\n").includes(`/${NOTES}`)) {
+      mkdirSync(dirname(exclude), { recursive: true });
+      writeFileSync(
+        exclude,
+        `${text}${text && !text.endsWith("\n") ? "\n" : ""}# a factory builder's working notes\n/${NOTES}\n`,
+      );
+    }
+  } catch {
+    // Not a checkout (a test's folder): nothing to ignore.
+  }
+}
+
 function guardWorkspace(worktree, { role: r, id } = {}) {
   const guard = join(engineHome(), "bin", "guard.mjs");
   if (!existsSync(guard))
     throw new Error("the guard isn't installed: run factory install");
   const file = join(worktree, ".claude", "settings.local.json");
+  ignoreNotes(worktree);
   const current = existsSync(file)
     ? JSON.parse(readFileSync(file, "utf8"))
     : {};
@@ -1499,6 +1937,7 @@ const commands = {
         screens: !!f.screens,
         mockupAgreed: !!f["mockup-agreed"],
         builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
       });
     } else if (what === "issue") {
       const issue = Number(n);
@@ -1535,6 +1974,7 @@ const commands = {
         screens: !!f.screens || has("screens"),
         mockupAgreed: !!f["mockup-agreed"] || has("mockup-agreed"),
         builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
       });
       item.needs = needs;
     } else {
@@ -1561,6 +2001,7 @@ const commands = {
         screens: !!f.screens,
         mockupAgreed: !!f["mockup-agreed"],
         builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
       });
     }
     if (s.items[item.id]) throw new Error(`${item.id} is already an item`);
@@ -1873,7 +2314,10 @@ const commands = {
   launch(f) {
     const item = load().items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
-    const l = launch(item, { dryRun: f["dry-run"] });
+    const l = launch(item, {
+      dryRun: f["dry-run"],
+      mode: typeof f.mode === "string" ? f.mode : null,
+    });
     console.log(
       f["dry-run"]
         ? JSON.stringify(l, null, 2)
@@ -1929,6 +2373,21 @@ const commands = {
       const missing = interfaceProblem(id);
       if (missing) throw new TransitionError(`not yet: ${missing}`);
     }
+    // The contract tags the work (models.mjs): needed from its session the first time, optional
+    // on a return from scenarios-wrong (the tag stands unless it gives a new one) and from the
+    // coordinator.
+    let work;
+    if (type === "contract-ok") {
+      const given = f.kind !== undefined || f.size !== undefined;
+      if (given || (caller && !item.work && !item.contractReturn)) {
+        const problem = workProblem({ kind: f.kind, size: f.size });
+        if (problem)
+          throw new TransitionError(
+            `contract-ok tags the work, which picks each station's model: ${problem} (screens: the item has screens; risky: migrations, auth, audiences or permissions, money, the factory's guard or crypto; routine: everything else; docs: words only)`,
+          );
+        work = { kind: f.kind, size: f.size };
+      }
+    }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
       if (!ran || ran.sha !== f.sha || !ran.passed)
@@ -1979,7 +2438,12 @@ const commands = {
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
     let next = apply(item, {
       type,
-      model: type === "verify-pass" ? ROLE_MODEL(item, "verifier") : undefined,
+      model:
+        type !== "verify-pass"
+          ? undefined
+          : !caller && typeof f.model === "string"
+            ? f.model
+            : ROLE_MODEL(item, "verifier"),
       sha: f.sha,
       pr: f.pr ? Number(f.pr) : undefined,
       detail: words(f.detail),
@@ -1989,7 +2453,18 @@ const commands = {
       prevent,
       issues,
       deploy: !!P.deploy,
+      work,
+      fixRounds: P.ci.fixRounds,
     });
+    // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
+    if (work) {
+      const m = builderFor(
+        P.models,
+        work,
+        next.builderPinned ? next.builderModel : null,
+      );
+      next = { ...next, builderModel: m.builder, advisorModel: m.advisor };
+    }
     // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
     // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
     // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,
@@ -2024,6 +2499,13 @@ const commands = {
       next = { ...next, gate: openWalkthroughGate(s, next) };
     if (type === "mockup-ready")
       next = { ...next, gate: openMockupGate(s, next, round) };
+    // A move to a station with a session first checks the item's budget.
+    if (
+      !next.waiting &&
+      next.station !== item.station &&
+      !["idle", null].includes(role(next))
+    )
+      next = budgetHold(s, next) ?? next;
     s.items[id] = next;
     save(s);
     console.log(print(next));
@@ -2087,8 +2569,133 @@ const commands = {
     if (!result.passed) process.exitCode = 1;
   },
 
+  // The engine's scenario run at verify, before any verifier session (README.md, "Verify"): it
+  // runs the scenarios at the PR's head, retrying once a run that couldn't start, records the run,
+  // then passes the item with no session, or launches the verifier to judge the failure, to
+  // re-verify a CI fix, or to review the build. A run that couldn't start twice holds the item as
+  // a factory problem, with no session.
+  "verify-run"(f) {
+    const id = f._[0];
+    const first = load().items[id];
+    if (!first) throw new Error(`no item ${id}`);
+    if (first.station !== "verify" || first.waiting) {
+      console.log(`${id} is no longer waiting for its scenario run`);
+      return;
+    }
+    const mark = verifyMark(id);
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(
+      mark,
+      JSON.stringify({ pid: process.pid, at: new Date().toISOString() }),
+    );
+    try {
+      let sha = f.sha ?? null;
+      if (!sha && first.pr)
+        try {
+          sha = JSON.parse(
+            gh(["pr", "view", String(first.pr), "--json", "headRefOid"]),
+          ).headRefOid;
+        } catch (err) {
+          console.error(
+            `(couldn't read PR #${first.pr}'s head: ${err.message.split("\n")[0]})`,
+          );
+        }
+      sha ??= first.head ?? null;
+      let out = null;
+      let why = sha ? null : "the item has no PR and no commit to run";
+      for (let attempt = 1; sha && attempt <= 2; attempt++) {
+        console.log(
+          `running ${id}'s scenarios at ${sha} from a clean checkout${attempt > 1 ? " (again)" : ""}`,
+        );
+        out = scenarioRun(first, sha);
+        why = notStarted(out);
+        if (!why) break;
+        console.log(`the run couldn't start: ${why.split("\n")[0]}`);
+      }
+      // The state as it is now: the item may have moved on while the scenarios ran.
+      const s = load();
+      const item = s.items[id];
+      if (!item || item.station !== "verify" || item.waiting) {
+        console.log(
+          `${id} moved on while its scenarios ran: nothing more to do`,
+        );
+        return;
+      }
+      if (why) {
+        const detail = [
+          `The engine's scenario run${sha ? ` at ${sha}` : ""} couldn't start, twice: ${why.split("\n")[0]}`,
+          "",
+          "```",
+          tail(out?.failure ? failureReport(out.failure) : why),
+          "```",
+          "",
+          ...(out?.run?.log ? [`The run's whole log: ${out.run.log}`] : []),
+          "If the build itself broke the setup or the web server, send it back to the builder with that finding; otherwise fix the machine and resolve the hold.",
+        ].join("\n");
+        const summary = "The checks on the owner's examples couldn't start.";
+        s.items[id] = noteLast(
+          apply(item, {
+            type: "blocked",
+            class: "factory",
+            sha: sha ?? undefined,
+            summary: `the scenario run couldn't start (${why.split("\n")[0].slice(0, 200)})`,
+            prevent: "a scenario run that starts every time on this machine",
+            detail,
+          }),
+          { summary, factory: true },
+        );
+        save(s);
+        console.log(print(s.items[id]));
+        return;
+      }
+      const run = { ...out.run, by: "engine" };
+      const mode = verifyMode(item, run);
+      s.items[id] = { ...item, scenarioRun: run };
+      save(s);
+      console.log(
+        `${run.passed ? "PASS" : `FAIL (${run.failed})`} at ${sha}: ${
+          {
+            judge: "the verifier judges the failure",
+            pass: "the build a verifier reviewed is unchanged: verify-pass, no session",
+            reverify:
+              "a CI fix: the re-verify reads the diff since the reviewed commit",
+            review: "the verifier reviews the build",
+          }[mode]
+        }`,
+      );
+      if (mode === "pass")
+        try {
+          commands.event({
+            _: [id, "verify-pass"],
+            sha,
+            model: "engine",
+            detail: `the hidden scenarios passed at ${sha}, and the build is the one verified before`,
+          });
+          return;
+        } catch (err) {
+          // The pass couldn't be recorded (the adoption refused, say): a verifier looks instead.
+          console.error(
+            `(couldn't pass ${id} with no session: ${err.message.split("\n")[0]}; the verifier reviews it)`,
+          );
+        }
+      const l = launch(load().items[id], {
+        mode: mode === "pass" ? "review" : mode,
+      });
+      console.log(`launched ${l.role} (${mode}) for ${id} on ${l.model}`);
+    } finally {
+      rmSync(mark, { force: true });
+    }
+  },
+
   reconcile() {
     const s = load();
+    try {
+      sweepSessions(s);
+    } catch (err) {
+      console.error(
+        `(couldn't sweep the sessions: ${err.message.split("\n")[0]})`,
+      );
+    }
     const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
     for (const item of open(s).filter((i) => i.pr)) {
       const pr = JSON.parse(
@@ -2137,7 +2744,11 @@ const commands = {
               detail: `no check started in ${Math.round(since / 60_000)} min`,
             });
           else if (done && failed)
-            next = apply(next, { type: "ci-failed", sha: pr.headRefOid });
+            next = apply(next, {
+              type: "ci-failed",
+              sha: pr.headRefOid,
+              fixRounds: P.ci.fixRounds,
+            });
           else if (done)
             next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
         }
@@ -2510,6 +3121,12 @@ returns ${m.returns.total}${Object.entries(m.returns.byStation)
       if (!item) throw new Error(`no item ${f._[0]}`);
       console.log(print(item, stagePlan(s).waits[item.id]));
       if (item.waiting) console.log(holdLines(s, item).join("\n"));
+      const live = readRecords(shared(), item.id).filter((r) => isLive(r));
+      console.log(
+        live.length
+          ? live.map((r) => `live session: ${sessionLine(r)}`).join("\n")
+          : "no live session",
+      );
       for (const h of item.history ?? []) {
         console.log(
           `\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`,
@@ -2567,6 +3184,11 @@ returns ${m.returns.total}${Object.entries(m.returns.byStation)
     ))
       if (resolve(import.meta.dirname) !== resolve(bin))
         copyFileSync(join(import.meta.dirname, x), join(bin, x));
+    // The roles' digests (rolePrompt), beside the engine.
+    if (resolve(import.meta.dirname) !== resolve(bin))
+      cpSync(join(import.meta.dirname, "digests"), join(bin, "digests"), {
+        recursive: true,
+      });
     const command = resolve(
       process.env.FACTORY_COMMAND ?? join(homedir(), ".local/bin/factory"),
     );
@@ -2768,9 +3390,12 @@ try {
     }
     save(after);
   }
-  // An item that finished with trouble gets its quick retro, once.
+  // An item that finished with trouble gets its quick retro, once; so does one held over budget.
   const needRetro = Object.values(after.items).filter(
-    (i) => FINISHED.includes(i.station) && !i.retro && troubles(i).length,
+    (i) =>
+      !i.retro &&
+      ((FINISHED.includes(i.station) && troubles(i).length) ||
+        (i.waiting && i.budgetHolds)),
   );
   if (
     needRetro.length &&

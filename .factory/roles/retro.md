@@ -8,7 +8,10 @@ the owner asks.
 
 The factory launches this by itself when an item finishes (merged or dropped) with trouble: a
 verifier bounce, a CI fix, changes the owner asked for, a design check failure, a blocked
-session, or contract drift. A clean item gets none. Your prompt holds the item's record and its
+session, or contract drift. A clean item gets none. It also launches one for an item held over
+its budget (the engine's README, "Budget"), while it waits: find where the money went (which
+session, which turns: whole-file reads, long test output, exploring without a subagent) and fix
+that. Your prompt holds the item's record and its
 troubles.
 
 1. **Find each trouble's root cause,** from the record's history, the PR (`gh pr view <N> --comments`, its CI runs) and the sessions' transcripts. Use Haiku subagents to read

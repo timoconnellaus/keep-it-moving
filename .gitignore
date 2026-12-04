@@ -13,3 +13,6 @@ coverage/
 /test-results/
 /playwright-report/
 /blob-report/
+
+# A factory session's working notes (its role brief), never committed.
+/notes.md

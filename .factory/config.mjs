@@ -24,11 +24,25 @@ export default {
       builder: "opus",
       design: "fable",
       "ci-fixer": "sonnet",
-      retro: "opus",
+      // The retro classifies from a record and its transcripts: Sonnet is enough (cost, 2026-12-04).
+      retro: "sonnet",
       // The verifier runs on Opus too, for cost (owner, 2026-12-04), rather than the other model.
       verifier: "opus",
     },
+    // Model by the work (owner, 2026-12-04; the engine's README, "Models"): the contract tags each
+    // item at contract-ok. Routine work builds on Sonnet with Opus advice; large work on Opus.
+    byWork: {
+      screens: { designer: "fable", design: "fable", builder: "opus" },
+      risky: { builder: "opus" },
+      routine: { builder: "sonnet", advisor: "opus" },
+      docs: { builder: "sonnet" },
+    },
+    bySize: { large: { builder: "opus" } },
   },
+  // What one item's sessions may cost, in list dollars, before it is held (owner, 2026-12-04).
+  budget: { item: 40 },
+  // Claude Code's code mode in every factory session (owner, 2026-12-04).
+  sessions: { codeMode: true },
 
   commands: {
     install: "npm ci",
@@ -81,5 +95,6 @@ export default {
   guard: {
     tests: /(^|\/)(tests|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$/,
   },
-  ci: { workflow: "ci.yml" },
+  // Two CI fix rounds without CI passing, then the coordinator looks (owner, 2026-12-04).
+  ci: { workflow: "ci.yml", fixRounds: 2 },
 };
