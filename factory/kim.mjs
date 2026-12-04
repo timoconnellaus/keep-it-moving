@@ -1,0 +1,424 @@
+// The factory as kim sees it (README.md, "Where the owner sees it"). The engine
+// pushes its whole state to kim's Factories after every change (`kim factory push`); this turns
+// the state file into kim's snapshot (this repo's docs/factory.md and
+// src/shared/factory.ts). Pure: the caller gathers the stage plan and the measures. Nothing hidden
+// (scenarios, private briefs) goes in it.
+
+import { order, role, STATIONS } from "./machine.mjs";
+import { workspaceTokens } from "./tokens.mjs";
+
+export const LABELS = {
+  queued: "Queued",
+  contract: "Contract",
+  mockup: "Mockup",
+  build: "Build",
+  verify: "Verify",
+  design: "Design check",
+  walkthrough: "Walkthrough",
+  ci: "CI",
+  "ci-fix": "CI fix",
+  merge: "Merge",
+  done: "Done",
+  dropped: "Dropped",
+};
+const TERMINAL = new Set(["done", "dropped"]);
+
+// An item's tokens, or null when they can't be read (no transcripts, or a test's made-up path).
+function tokens(worktree) {
+  try {
+    return workspaceTokens(worktree);
+  } catch {
+    return null;
+  }
+}
+
+// Each machine event as a line of history: its title, who did it, and whether it went wrong.
+const EVENTS = {
+  queued: ["Queued", "engine"],
+  start: ["Started", "engine"],
+  "contract-ok": ["Contract agreed", "agent", "ok"],
+  "contract-drift": ["Spec drift", "agent", "fail"],
+  "mockup-ready": ["Mockups ready", "agent"],
+  "mockup-approve": ["Mockup picked", "owner", "ok"],
+  "mockup-change": ["Another round of mockups asked", "owner"],
+  built: ["Built", "agent", "ok"],
+  "verify-pass": ["Verified", "agent", "ok"],
+  "verify-fail": ["Verify failed", "agent", "fail"],
+  "design-pass": ["Design check passed", "agent", "ok"],
+  "design-fail": ["Design check failed", "agent", "fail"],
+  "walkthrough-ready": ["Walkthrough recorded", "engine"],
+  "walkthrough-approve": ["Walkthrough approved", "owner", "ok"],
+  "walkthrough-comment": ["Changes asked on the walkthrough", "owner", "fail"],
+  "ci-passed": ["CI passed", "github", "ok"],
+  "ci-passed-unverified": ["CI passed on a commit not verified", "github"],
+  "ci-failed": ["CI failed", "github", "fail"],
+  conflict: ["Conflicts with main", "github", "fail"],
+  "ci-silent": ["No CI ran on the PR", "github", "fail"],
+  fixed: ["CI fix pushed", "agent"],
+  "head-moved": ["New commit after the verdict", "github"],
+  merged: ["Merged", "github", "ok"],
+  blocked: ["Blocked", "agent", "fail"],
+  resolve: ["Dealt with", "owner"],
+  drop: ["Dropped", "owner"],
+};
+
+const MAX_HISTORY = 200;
+const MAX_FINISHED = 100;
+
+const cap = (s) => (s ? `${s[0].toUpperCase()}${s.slice(1)}` : s);
+const cut = (s, n) => (s == null ? null : String(s).slice(0, n));
+const isSha = (s) => /^[0-9a-f]{7,40}$/.test(String(s ?? ""));
+
+function source(item) {
+  const src = item.source ?? {};
+  if (src.stage !== undefined) return `Stage ${src.stage}, step ${src.step}`;
+  if (src.issue !== undefined) return `Issue #${src.issue}`;
+  if (src.brief) return "Private brief";
+  return null;
+}
+
+// The open gate an item waits at, if the engine keeps one for it.
+const gateOf = (item, gates) =>
+  typeof item.gate === "string" && gates[item.gate] ? gates[item.gate] : null;
+
+function history(item, gates, repo) {
+  // Each check's returns are counted on their own, as the machine counts them.
+  const sent = { "verify-fail": 0, "design-fail": 0 };
+  let ciFixes = 0;
+  const all = (item.history ?? []).map((h) => {
+    let [title, actor, outcome] = EVENTS[h.event] ?? [cap(h.event), "engine"];
+    if (h.event === "blocked" && h.factory) title = "Factory problem";
+    let tag = null;
+    if (h.event in sent) tag = `Sent back ${++sent[h.event]}`;
+    if (h.event === "ci-failed") tag = `CI fix ${++ciFixes}`;
+    const links = [];
+    if (h.issue && repo)
+      links.push({
+        label: `Issue #${h.issue}`,
+        url: `https://github.com/${repo}/issues/${h.issue}`,
+        gate: null,
+      });
+    const kind = { "mockup-ready": "mockup", "walkthrough-ready": "walkthrough" }[h.event] ?? null;
+    if (kind && gates[`${item.id}-${kind}`])
+      links.push({
+        label: kind === "mockup" ? "See the options" : "Open the recording",
+        url: null,
+        gate: `${item.id}-${kind}`,
+      });
+    if (h.event === "built" && item.pr && repo)
+      links.push({
+        label: `PR #${item.pr}`,
+        url: `https://github.com/${repo}/pull/${item.pr}`,
+        gate: null,
+      });
+    return {
+      at: h.at,
+      type: h.event,
+      title,
+      station: h.station ?? null,
+      summary: h.summary ? cut(h.summary, 500) : null,
+      detail: h.detail
+        ? cut(isSha(h.detail) ? `Commit ${h.detail.slice(0, 12)}` : h.detail, 10_000)
+        : null,
+      actor,
+      outcome: outcome ?? null,
+      tag,
+      sessions: [],
+      links,
+    };
+  });
+  return all.slice(-MAX_HISTORY);
+}
+
+// The line under the item's title: what happens to it now.
+function activity(item) {
+  if (item.waiting) return cut(cap(item.waiting.reason), 500);
+  const last = item.history?.at(-1);
+  const title = EVENTS[last?.event]?.[0] ?? cap(last?.event ?? "");
+  const r = role(item);
+  const working = r && r !== "idle" && !TERMINAL.has(item.station) && item.station !== "queued";
+  return cut(working ? `${title} · the ${r} is working` : title, 500);
+}
+
+function prOf(item, repo) {
+  if (!item.pr) return null;
+  return {
+    number: Number(item.pr),
+    url: repo ? `https://github.com/${repo}/pull/${item.pr}` : null,
+    state: item.station === "done" ? "merged" : item.station === "dropped" ? "closed" : "open",
+  };
+}
+
+function toItem(item, { gates, repo, pulls }) {
+  const pulledFor =
+    item.source?.stage === undefined
+      ? undefined
+      : pulls[`${item.source.stage}.${item.source.step}`];
+  const tags = [
+    pulledFor === undefined ? null : `Pulled forward for Stage ${pulledFor}`,
+    item.screens ? "Screens" : null,
+    item.urgent ? "Urgent" : null,
+  ].filter(Boolean);
+  const links = [
+    item.pr && repo
+      ? { label: `PR #${item.pr}`, url: `https://github.com/${repo}/pull/${item.pr}`, gate: null }
+      : null,
+    item.source?.issue && repo
+      ? {
+          label: `Issue #${item.source.issue}`,
+          url: `https://github.com/${repo}/issues/${item.source.issue}`,
+          gate: null,
+        }
+      : null,
+  ].filter(Boolean);
+  const summary = [
+    { label: "Builder", value: item.builderModel ?? "opus", detail: null },
+    item.verdict?.sha
+      ? {
+          label: "Verified",
+          value: item.verdict.sha.slice(0, 12),
+          detail: `by ${item.verdict.model}`,
+        }
+      : null,
+    item.mockup?.option
+      ? {
+          label: "Agreed mockup",
+          value: `${item.mockup.label ?? item.mockup.option}: ${item.mockup.title ?? ""}`.slice(
+            0,
+            200,
+          ),
+          detail: `round ${item.mockup.round}`,
+        }
+      : null,
+  ].filter(Boolean);
+  const gate = gateOf(item, gates);
+  return {
+    id: item.id,
+    title: cut(item.title, 300),
+    kind: cut(item.kind, 50),
+    station: item.station,
+    activity: activity(item),
+    updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
+    // How long it has run and what its sessions used, for its card.
+    startedAt: item.history?.[0]?.at ?? null,
+    finishedAt: TERMINAL.has(item.station) ? (item.history?.at(-1)?.at ?? null) : null,
+    tokens: tokens(item.worktree),
+    waiting: item.waiting
+      ? {
+          reason: cut(cap(item.waiting.reason), 1000),
+          since: item.waiting.since,
+          gate: gate && gate.status === "open" ? gate.id : null,
+        }
+      : null,
+    source: source(item),
+    stage: item.source?.stage !== undefined ? String(item.source.stage) : null,
+    pr: prOf(item, repo),
+    counts: {
+      bounces: (item.bounces ?? 0) + (item.designBounces ?? 0),
+      ciFixes: item.ciFixes ?? 0,
+      changesAsked: (item.ownerRework ?? 0) + (item.designRework ?? 0) + (item.ownerSendBacks ?? 0),
+    },
+    tags,
+    history: history(item, gates, repo),
+    links,
+    summary,
+  };
+}
+
+// A step's title: its first sentence.
+const stepTitle = (text) => {
+  const first = String(text ?? "")
+    .split(/(?<=[.:;])\s/)[0]
+    .replace(/[.:;]$/, "");
+  return first.length > 300 ? `${first.slice(0, 299)}…` : first;
+};
+
+// Every unfinished stage, in the order the factory works them: the ranking (started stages
+// first, plan.mjs), then the rest by number. Each step is built, building (an open item),
+// pulled (forward, for a better-ranked stage) or not built.
+function toStages(state, { stages, ranking, pulls }) {
+  const open = new Set(
+    Object.values(state.items ?? {})
+      .filter((i) => !TERMINAL.has(i.station) && i.source?.stage !== undefined)
+      .map((i) => `${i.source.stage}.${i.source.step}`),
+  );
+  const unfinished = stages.filter((s) => s.built < s.total);
+  const pos = (s) => (ranking.includes(s.stage) ? ranking.indexOf(s.stage) : 1000 + s.stage);
+  const sorted = [...unfinished].sort((a, b) => pos(a) - pos(b));
+  const byStage = new Map(stages.map((s) => [s.stage, s]));
+  const title = (stage, step) =>
+    stepTitle(byStage.get(stage)?.steps.find((x) => String(x.id) === String(step))?.text);
+  return sorted.slice(0, 200).map((s) => {
+    const steps = s.steps
+      .filter((st) => st.state !== "superseded")
+      .map((st) => {
+        const k = `${s.stage}.${st.id}`;
+        const state =
+          st.state === "built"
+            ? "built"
+            : open.has(k) || st.state === "in progress"
+              ? "building"
+              : pulls[k] !== undefined
+                ? "pulled"
+                : "not-built";
+        const note =
+          pulls[k] !== undefined && state !== "built"
+            ? `Pulled forward for Stage ${pulls[k]}`
+            : st.state === "unclear"
+              ? "Its state in the spec is unclear"
+              : null;
+        return { id: String(st.id), title: stepTitle(st.text) || `Step ${st.id}`, state, note };
+      })
+      .slice(0, 100);
+    // A note for each step pulled from this stage, and each step this stage waits on elsewhere.
+    const notes = [
+      ...Object.entries(pulls)
+        .filter(([k]) => Number(k.split(".")[0]) === s.stage)
+        .map(([k, forStage]) => {
+          const step = k.split(".").slice(1).join(".");
+          return {
+            label: `Step ${step} pulled forward`,
+            title: cut(title(s.stage, step), 300),
+            detail: `built now, for Stage ${forStage}`,
+          };
+        }),
+      ...Object.entries(pulls)
+        .filter(([, forStage]) => forStage === s.stage)
+        .map(([k]) => {
+          const [stage, ...rest] = k.split(".");
+          const step = rest.join(".");
+          return {
+            label: `Needs Stage ${stage}, step ${step}`,
+            title: cut(title(Number(stage), step), 300),
+            detail: null,
+          };
+        }),
+    ].slice(0, 20);
+    const started = s.built > 0 || steps.some((st) => st.state === "building");
+    return {
+      id: String(s.stage),
+      title: cut(`Stage ${s.stage}: ${s.name}`, 200),
+      state: started ? "in-progress" : "not-started",
+      finishedAt: null,
+      steps,
+      notes,
+    };
+  });
+}
+
+function toMeasures(m) {
+  if (!m) return { window: null, list: [] };
+  return {
+    window: `last ${m.window} merged item${m.window === 1 ? "" : "s"}`,
+    list: [
+      {
+        id: "escape",
+        label: "Escape rate",
+        value: m.escapeRate,
+        detail: m.escaped.length
+          ? `Needed a fix after: ${m.escaped.join(", ")}`.slice(0, 500)
+          : "None needed a fix after",
+      },
+      {
+        id: "first-pass",
+        label: "First-pass yield",
+        value: m.firstPassYield,
+        detail: `${m.bounces} bounces · ${m.ciFixes} CI fixes · ${m.contractStops} drift stops`,
+      },
+      {
+        id: "repeat",
+        label: "Repeat causes",
+        value: m.repeatCauseRate,
+        detail: "Rework whose cause a retro had already fixed",
+      },
+      {
+        id: "main",
+        label: "Main",
+        value: m.mainGreen,
+        detail: "of the last finished CI runs on main green",
+      },
+    ],
+  };
+}
+
+// The line as kim shows it. The state file keeps "running" or "stopped: <reason>".
+function toLine(state) {
+  const running = state.line === "running";
+  const working = Object.values(state.items ?? {}).filter((i) => {
+    const r = role(i);
+    return !TERMINAL.has(i.station) && i.station !== "queued" && !i.waiting && r && r !== "idle";
+  }).length;
+  return {
+    state: running ? "running" : "stopped",
+    reason: running
+      ? null
+      : cut(String(state.line).replace(/^stopped:?\s*/, "") || "Stopped", 2000),
+    since: state.lineSince ?? null,
+    parallel: state.parallel ?? 1,
+    working,
+  };
+}
+
+// The whole snapshot. `plan` is { stages (stage-status's summarise), ranking, pulls } from the
+// factory's stagePlan; `measures` is measures.mjs's result, or null when it couldn't be read.
+export function toSnapshot(state, { plan, measures = null, repo = null }) {
+  const gates = state.gates ?? {};
+  const pulls = plan.pulls ?? {};
+  const items = Object.values(state.items ?? {});
+  const live = order(
+    items.filter((i) => !TERMINAL.has(i.station)),
+    plan.ranking,
+    pulls,
+  );
+  const last = (i) => i.history?.at(-1)?.at ?? "";
+  const finished = items
+    .filter((i) => TERMINAL.has(i.station))
+    .sort((a, b) => last(b).localeCompare(last(a)))
+    .slice(0, MAX_FINISHED);
+  const kept = [...live, ...finished].slice(0, 500);
+  const ids = new Set(kept.map((i) => i.id));
+  return {
+    stations: STATIONS.map((id) => ({
+      id,
+      label: LABELS[id] ?? cap(id),
+      terminal: TERMINAL.has(id),
+    })),
+    line: toLine(state),
+    measures: toMeasures(measures),
+    items: kept.map((i) => toItem(i, { gates, repo, pulls })),
+    stages: toStages(state, { stages: plan.stages ?? [], ranking: plan.ranking ?? [], pulls }),
+    gates: Object.values(gates)
+      .filter((g) => ids.has(g.item))
+      .sort((a, b) => a.openedAt.localeCompare(b.openedAt))
+      .slice(-200),
+  };
+}
+
+// The files a snapshot names (videos, mockups), so the engine can leave out a gate whose files
+// are gone rather than fail the whole push.
+export function gateFiles(gate) {
+  const files = [];
+  for (const p of gate.video?.parts ?? []) for (const v of p.videos) if (v.file) files.push(v.file);
+  for (const r of gate.mockup?.rounds ?? [])
+    for (const o of r.options) if (o.file) files.push(o.file);
+  return files;
+}
+
+// The owner's changes in kim, as changes to the state: the ranking and the line. Gate decisions
+// need the machine and a session launched, so factory.mjs applies those (gates.mjs, gateEvent).
+export function ownerEvent(state, event, now = new Date().toISOString()) {
+  const p = event.payload ?? {};
+  if (event.type === "ranking.changed") {
+    const ranking = (p.ranked ?? []).map((x) => Number(x)).filter((x) => Number.isInteger(x));
+    return { ...state, ranking };
+  }
+  if (event.type === "line.stopped")
+    return {
+      ...state,
+      line: `stopped: ${p.reason || "stopped in kim"}`,
+      lineSince: event.at ?? now,
+    };
+  if (event.type === "line.running")
+    return { ...state, line: "running", lineSince: event.at ?? now };
+  return state;
+}

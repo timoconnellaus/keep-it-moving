@@ -1,0 +1,70 @@
+// The factory's measures (README.md, "Measures"), computed from the state file and
+// GitHub, over the last 20 merged items. Pure functions here; the CLI gathers the inputs.
+//
+// Rework is recorded with `factory rework <item> --by <PR or issue> --cause <class>`, and a
+// retro's fix with `factory action <class> --fix <what>`. A corrective PR also carries a
+// `Reworks: #N` line, which `found` reads, so rework is counted even if nobody records it.
+
+export const WINDOW = 20;
+export const ESCAPE_DAYS = 30;
+
+const pct = (n, d) => (d ? `${Math.round((100 * n) / d)}%` : "-");
+
+export function measures({ items, rework = [], actions = [], reworkPrs = [], mainRuns = [] }) {
+  const merged = items
+    .filter((i) => i.station === "done" && i.pr)
+    .sort((a, b) => (a.history.at(-1)?.at ?? "").localeCompare(b.history.at(-1)?.at ?? ""))
+    .slice(-WINDOW);
+  const mergedAt = (i) => new Date(i.history.findLast((h) => h.event === "merged")?.at ?? 0);
+  const byPr = new Map(merged.map((i) => [i.pr, i]));
+
+  // An escape: rework recorded against the item, or a PR saying `Reworks: #N` for its PR, within
+  // 30 days of its merge, or a change the owner asked for in its walkthrough.
+  const escaped = new Set();
+  for (const r of rework)
+    if (byPr.has(r.pr) || merged.some((i) => i.id === r.item))
+      escaped.add(r.item ?? byPr.get(r.pr)?.id);
+  for (const p of reworkPrs) {
+    const item = byPr.get(p.reworks);
+    if (item && new Date(p.createdAt) - mergedAt(item) <= ESCAPE_DAYS * 864e5) escaped.add(item.id);
+  }
+  for (const i of merged) if ((i.ownerRework ?? 0) > 0) escaped.add(i.id);
+
+  // A repeat: rework whose cause a retro had already acted on before it happened.
+  const repeats = rework.filter((r) => actions.some((a) => a.cause === r.cause && a.at < r.at));
+
+  const firstPass = merged.filter(
+    (i) =>
+      !i.bounces &&
+      !i.designBounces &&
+      !i.ciFixes &&
+      !i.ownerRework &&
+      !i.ownerSendBacks &&
+      !i.history.some((h) => h.event === "contract-drift"),
+  );
+  const finished = mainRuns.filter((r) => ["success", "failure"].includes(r.conclusion));
+  const green = finished.filter((r) => r.conclusion === "success");
+
+  return {
+    window: merged.length,
+    escapeRate: pct(escaped.size, merged.length),
+    escaped: [...escaped].filter(Boolean),
+    repeatCauseRate: pct(repeats.length, rework.length),
+    firstPassYield: pct(firstPass.length, merged.length),
+    bounces: merged.reduce((n, i) => n + (i.bounces ?? 0) + (i.designBounces ?? 0), 0),
+    ciFixes: merged.reduce((n, i) => n + (i.ciFixes ?? 0), 0),
+    contractStops: merged.filter((i) => i.history.some((h) => h.event === "contract-drift")).length,
+    mainGreen: pct(green.length, finished.length),
+  };
+}
+
+// `Reworks: #N` lines in PR bodies.
+export function reworkLinks(prs) {
+  return prs.flatMap((p) =>
+    [...(p.body ?? "").matchAll(/^Reworks:\s*#(\d+)/gim)].map((m) => ({
+      pr: p.number,
+      reworks: Number(m[1]),
+      createdAt: p.createdAt,
+    })),
+  );
+}
