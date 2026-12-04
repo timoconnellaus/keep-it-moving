@@ -3,6 +3,7 @@ import { kidsIn } from "../shared/crypto.js";
 import {
   commentInputSchema,
   decisionInputSchema,
+  FixInputSchema,
   gateSchema,
   lineInputSchema,
   RankingInputSchema,
@@ -693,6 +694,19 @@ export class FactoryStore {
     this.queue(id, "deploy.requested", { waiting });
     this.refresh(id);
     return { at, waiting };
+  }
+
+  // The owner's apply of an item's retro fix: queued for the engine, which
+  // applies a slots action once (a second press changes nothing there).
+  requestFix(id: string, input: unknown): { at: string; item: string } {
+    this.row(id);
+    const { item } = FixInputSchema.parse(input ?? {});
+    if (!this.state(id)?.items.some((known) => known.id === item))
+      throw new Error("Item not found");
+    const at = now();
+    this.queue(id, "fix.requested", { item });
+    this.refresh(id);
+    return { at, item };
   }
 
   /** An open gate of the last snapshot, and the round the owner decides. */

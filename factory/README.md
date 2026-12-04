@@ -163,6 +163,7 @@ export default {
 | `sessions.codeMode`                            | Claude Code's experimental code mode for factory sessions: each tool its REPL calls reaches the guard and the permissions as that tool, so the guard holds (measured 2026-12-04)                                                                                                                                                                                                                                                                                                                                                           | false                                                                                          |
 | `ci.fixRounds`                                 | how many CI fix rounds an item gets without CI passing before it is held for the coordinator as a factory problem ("Stations")                                                                                                                                                                                                                                                                                                                                                                                                             | 2                                                                                              |
 | `budget.item`                                  | what one item's sessions may cost, in list dollars, before the item is held for the coordinator ("Budget")                                                                                                                                                                                                                                                                                                                                                                                                                                 | 30                                                                                             |
+| `plan.factor`                                  | what the account pays per list dollar on its plan: the measures' token costs are list dollars × this ("Measures")                                                                                                                                                                                                                                                                                                                                                                                                                          | 0.045                                                                                          |
 
 ### Stages
 
@@ -290,6 +291,16 @@ again. The needs are read from the issue's body when it is added, and again at e
 and start, so an edited line counts. Feed and queue keep the open issues' needs in the state
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
 --no-gh` asks GitHub nothing.
+
+`factory add issue` also refuses an engine item (`--kind factory`, or the `factory-fix` label
+with no `--kind`) whose title shares a word with the title of an unfinished item that came from an
+issue (`queued` through `merge`; not `deployable`, `done` or `dropped`), unless its body names that
+item's issue as `#N`: work another item is already doing. Words of four letters or more count,
+lower-cased and split on anything not a letter, a plural matching its singular, leaving out
+factory, item, session, issue, when, only, with, that, from and into. It says, on one line:
+`overlaps i49 (#49, at verify): shares "slot". Check each example against that item and
+origin/main, drop what it covers, then name #49 in the body.` It catches only overlaps that show
+in titles.
 
 **A screens issue says where its data is** (`plan.mjs`, `parseData` and `dataProblem`; issue
 #136). An issue labelled `screens` has a `## Data` section (to the next `## ` heading): one list
@@ -423,7 +434,8 @@ Each item has a budget: what its sessions may cost, in list dollars (`budget.ite
 about three times the median merged item on 2026-12-04: $7.56 for kim, $9.64 for Composable OS).
 The cost is read from the transcripts of every session in the item's workspace, subagents included
 (`tokens.mjs`, `workspaceCost`), priced at the published API rates in `PRICES`, cache reads
-included; it is what the work would cost at list price, not what the account pays.
+included; it is what the work would cost at list price, not what the account pays. The
+measures ("Measures") price the same tokens at plan rates instead: list dollars × `plan.factor`.
 
 - **Checked on every station change** to a station with a session (`budget.mjs`; `event`, and
   `launchMoved` after the heartbeat's events and reconcile), before the session is launched.
@@ -563,6 +575,32 @@ slots browser <n>`. A run with no free slot waits, saying so once (`waiting for 
   bar reads "Sessions 18 of 20 on this machine · heavy: 3 running, 1 waiting". `factory status`
   prints the same.
 
+### The change log
+
+Each change to how the factory runs is logged, numbered, with when it took effect, so the owner
+can see what changed before a measure moved (`changes.mjs`; the machine's one log,
+`changes.json` in the engine's home, beside `settings.json`). Exactly one change is logged for:
+
+- `factory parallel <n>` that changes the project's `parallel` (`parallel 3 → 5`);
+- `factory slots <pool> <n>` or `factory browsers <n>` that changes a pool's size
+  (`slots browser 2 → 3`; from the pool's default when never set), and `factory sessions <n>`
+  that changes the cap (`sessions 20 → 24`);
+- `factory install` from an engine whose folder's last commit (`git log -1 -- .` in the folder
+  installed from) differs from the one the last install recorded (`engine 1a2b3c4 → 5d6e7f8`;
+  the first install logs it from `(none)`). A reinstall of the same commit, or a commit that
+  touches only files outside the engine's folder, logs nothing;
+- a project's config `models` table that differs from the one last seen for that project, seen
+  at every read of the config (install, the heartbeat's commands, any other). The first sighting
+  is only recorded;
+- the owner's apply of a retro's slots fix from kim (below), as `factory slots`.
+
+The same value, a refused one, or a command that only shows (`factory slots`, `factory
+sessions`) logs nothing. `parallel` and `models` changes carry the project's name; the rest are
+the machine's. `factory changes [--json]` lists the machine's and this project's, oldest first;
+the coordinator writes each change's one-line verdict with `factory change verdict <n> "<text>"`
+(again to replace it). A change has no verdict until then: nothing invents one. Every push
+carries the log to kim (the snapshot's `changes`).
+
 ## Design
 
 Screens should be well designed, not just free of broken rules. That work happens before the
@@ -605,7 +643,16 @@ Replay the fix against the commit that failed, to show it would have caught it. 
   check failure, a blocked session, contract drift), the factory launches a quick retro by
   itself, in a standing `factory-retro` workspace on main. It finds the root cause, opens the fix
   as an issue labelled `factory` and `factory-fix` (which the line takes before the next step),
-  and records `factory retro <id> --cause <class> --issue <n>`. A clean item gets none.
+  and records `factory retro <id> --cause <class> --issue <n> --fix "<the fix in words>"
+--action '<json>'`. A clean item gets none.
+- **A fix the owner can apply:** `--action` is a structured fix, JSON: `{"kind":"slots",
+"pool":"browser","to":3}` when more slots would have helped, or `{"kind":"issue","number":140}`
+  naming the factory-fix issue it filed. Anything else is refused and the retro isn't recorded;
+  without `--action` the retro has none (nothing infers one from `--issue`). kim shows each
+  item's retro (`items[].retro`: cause, issue, fix, action, applied); an issue fix links to its
+  issue, and a slots fix has a button that queues `fix.requested`. The heartbeat applies it as
+  `factory slots <pool> <to>` (which logs the change) and records the retro's
+  `applied: { at, change }`, once: a second press, an issue action or no action changes nothing.
 - **At the end of a stage**, a fuller retro across its items, looking for patterns one item can't
   show, walked through with the owner in kim.
 
@@ -649,6 +696,16 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **Holds and returns:** every item's holds, per station and class, and its returns, per station
   (over every item in the state, since a held item isn't merged), so changes to the factory can be
   judged by them.
+- **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, over every item in the
+  state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
+  kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
+  `haiku`; an advisor's turns on its own model), role, and rework or first-time work
+  (`measures.mjs`, `isRework`: a builder after a verify or design failure, a walkthrough comment
+  or the owner's send-back; every CI fix round; a contract after a drift stop). Each is costed at
+  plan rates (`tokens.mjs`, `planCost`): the list rates in `PRICES` × `plan.factor` (default
+  0.045, `PLAN_FACTOR`: what a subscription pays per list dollar), not the budget's list dollars.
+  In `factory measures --json` as `tokens` (`total`, `byItem`, `byModel`, `byRole`, `byRework`,
+  each `{ input, cacheWrite, cacheRead, output, cost }`); the plain print has a tokens line.
 
 ## Commands
 
@@ -663,6 +720,8 @@ factory status           # the items on the line, and the machine's sessions and
 factory run e2e <spec>   # from an item's workspace: a command the config names, in its slot
 factory slots heavy 3    # the machine's pools: how many heavy runs at once, every project
 factory sessions 20      # how many items every project on the machine works at once
+factory changes          # the log of factory changes, with their verdicts (--json)
+factory change verdict 7 "more merged per day"   # the coordinator's verdict on change 7
 factory kim              # the floor's link in kim
 factory kim --init       # make the factory in kim and its GitHub webhook (once)
 factory kim push --dry-run     # the snapshot a push would send, sending nothing
@@ -765,9 +824,11 @@ truth:
   the critic's scores and pick), and a decision gate for any other item held for the owner (why
   it is held, what held it, and its choices, from `machine.mjs`'s `decisionOptions`). A push
   replaces everything in kim, so the engine keeps its gates in its state.
+- **The change log and the retros** go with it: the snapshot's `changes` (the machine's and the
+  project's, with their verdicts) and each item's `retro` (null when it has had none).
 - **The owner's inputs come back as events** (`kim factory wait`, in `factory watch`): a decision
-  on a gate becomes the item's event, the stage order becomes the ranking, and a stop or run
-  becomes the line's state.
+  on a gate becomes the item's event, the stage order becomes the ranking, a stop or run becomes
+  the line's state, and an applied retro fix (`fix.requested`) sets the pool its action names.
 
 Hidden scenarios and private briefs never go to kim.
 
@@ -787,6 +848,7 @@ Hidden scenarios and private briefs never go to kim.
 | `deploy.mjs`, `bot.mjs`      | the owner's Deploy, and the Factory bot's issues and automations                                             |
 | `project.mjs`                | a project's config and its checks, the installed projects, which project a command is for, the launchd agent |
 | `store.mjs`                  | where things are, and the state file                                                                         |
+| `changes.mjs`                | the machine's change log (`changes.json`), the verdicts, and the retro fixes the owner applies from kim      |
 | `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
 | `plan.mjs`                   | the stage ranking's rules                                                                                    |
 | `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                  |

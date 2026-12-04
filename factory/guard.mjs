@@ -60,6 +60,41 @@ export function globsInto(text, factoryHome) {
   );
 }
 
+// The text whose wildcards could be expanded (#116). A file tool's content is never a path, so
+// only its path fields count: a doc comment's opener (a slash and two stars) read as a glob
+// reached every home. In a shell command, a heredoc's body is data the shell never expands, so
+// it is dropped; quoted strings stay, since a script may glob them.
+function globText(input) {
+  if (WRITE_TOOLS.has(input.tool_name))
+    return [input.tool_input?.file_path, input.tool_input?.notebook_path]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\/{2,}/g, "/");
+  const shell = isShell(input) ? (shellText(input) ?? "") : null;
+  if (shell === null)
+    return JSON.stringify(input.tool_input ?? {}).replace(/\/{2,}/g, "/");
+  return withoutHeredocs(shell).replace(/\/{2,}/g, "/");
+}
+
+// A shell command without its heredoc bodies: from the line after `<<WORD` (or `<<-`, quoted or
+// not) to the line that is that word alone.
+export function withoutHeredocs(command) {
+  const lines = command.split("\n");
+  const out = [];
+  const ends = [];
+  for (const line of lines) {
+    if (ends.length) {
+      const word = ends[0];
+      if (line.replace(/^\t+/, "") === word) ends.shift();
+      continue;
+    }
+    out.push(line);
+    for (const m of line.matchAll(/<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/g))
+      ends.push(m[2]);
+  }
+  return out.join("\n");
+}
+
 // Whether an absolute glob could match the home or anything in it. `**` can reach anywhere.
 function reaches(pattern, home) {
   if (!pattern.startsWith("/")) return false;
@@ -153,7 +188,8 @@ export function decide(
   if (name.startsWith(".") && name.length > 4) homeRefs.push(name);
   if (
     r !== "contract" &&
-    (homeRefs.some((h) => text.includes(h)) || globsInto(text, factoryHome))
+    (homeRefs.some((h) => text.includes(h)) ||
+      globsInto(globText(input), factoryHome))
   )
     return `The factory's home (hidden scenarios and state) is closed to the ${r} of ${item.id}.`;
   const path =

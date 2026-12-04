@@ -62,6 +62,15 @@ rules there are the factory's. If they conflict with anything in your memory, th
   history), and only when the owner says so: for a check that is itself broken, not a failing
   build.
 
+## The change log
+
+Every change to how the factory runs is logged and numbered (`factory changes`): engine installs,
+`parallel`, `sessions` and slots, the config's `models` table, and retro fixes the owner applied
+from kim. Once a change has had time to show its effect (a few merged items), read the measures
+against it and write one line on whether it helped:
+`factory change verdict <n> "<what it did, plainly>"` (again to replace it). Never invent one
+for a change you can't judge yet; a change without a verdict says so.
+
 ## Deploys
 
 Merged work is not live until it is deployed. Tell the owner what has merged since the last

@@ -168,6 +168,55 @@ function needsIn(text) {
   return out;
 }
 
+// An engine item's title set against the unfinished items' (issue #130): work another item is
+// already doing shows in a shared word, and the filer says they checked by naming its issue.
+const STOP_WORDS = new Set(
+  "factory item session issue when only with that from into".split(" "),
+);
+
+// The singulars a word may be the plural of, itself included.
+const forms = (w) => [
+  w,
+  ...(/[^s]s$/.test(w) ? [w.slice(0, -1)] : []),
+  ...(/(s|x|z|ch|sh|o)es$/.test(w) ? [w.slice(0, -2)] : []),
+  ...(/ies$/.test(w) ? [`${w.slice(0, -3)}y`] : []),
+];
+
+// The singular to say, when both titles have the same plural.
+function singular(w) {
+  if (/ies$/.test(w) && w.length > 4) return `${w.slice(0, -3)}y`;
+  if (/(ss|x|ch|sh)es$/.test(w)) return w.slice(0, -2);
+  return /[^siu]s$/.test(w) ? w.slice(0, -1) : w;
+}
+
+export function titleWords(title) {
+  return String(title ?? "")
+    .toLowerCase()
+    .split(/[^\p{L}]+/u)
+    .filter((w) => w.length >= 4 && !forms(w).some((x) => STOP_WORDS.has(x)));
+}
+
+function sharedWord(a, b) {
+  for (const x of titleWords(a))
+    for (const y of titleWords(b)) {
+      if (x === y) return singular(x);
+      if (forms(x).includes(y)) return y;
+      if (forms(y).includes(x)) return x;
+    }
+  return null;
+}
+
+// The first of `items` (unfinished ones, from issues) whose title shares a word with `title` and
+// whose issue the body doesn't name as #N: { item, word }, or null.
+export function unnamedOverlap(title, body, items) {
+  for (const item of items) {
+    if (new RegExp(`#${item.source.issue}(?!\\d)`).test(body ?? "")) continue;
+    const word = sharedWord(title, item.title);
+    if (word) return { item, word };
+  }
+  return null;
+}
+
 export function parseNeeds(body) {
   const out = new Map();
   const lines = String(body ?? "").split(/\r?\n/);

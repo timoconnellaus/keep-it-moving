@@ -33,7 +33,12 @@
 //                         merged item waiting at deployable, as kim's Deploy button asks
 //   rework <id> --by <#> --cause <class>   record rework on a merged item (a bug, a follow-up, a revert)
 //   action <class> --fix <text>             record a retro's fix for a cause
-//   retro <id> --cause <class> [--issue <n>]   the quick retro's verdict on an item
+//   retro <id> --cause <class> [--issue <n>] [--fix <text>] [--action <json>]   the quick
+//                         retro's verdict on an item; --action a fix kim's owner can apply:
+//                         {"kind":"slots","pool":"browser","to":3} or {"kind":"issue","number":12}
+//   changes [--json]      the machine's log of factory changes (engine installs, parallel,
+//                         sessions, slots, models), numbered, with their verdicts
+//   change verdict <n> <text>   the coordinator's one-line verdict on change n
 //   measures [--json]     escape rate, repeat-cause rate, first-pass yield, main health
 //   rank <stage> ...      set the owner's stage ranking
 //   line stop|run         stop or restart the whole line (a red main stops it)
@@ -62,6 +67,7 @@ import { recordCommands } from "./cmd-records.mjs";
 import { setupCommands } from "./cmd-setup.mjs";
 import { slotCommands } from "./cmd-slots.mjs";
 import { verifyCommands } from "./cmd-verify.mjs";
+import { seeModels } from "./changes.mjs";
 import { pushKim } from "./floor.mjs";
 import { launchRetro } from "./launch.mjs";
 import { FINISHED, role, TransitionError, troubles } from "./machine.mjs";
@@ -125,6 +131,12 @@ const ROLE_COMMANDS = {
 try {
   setProject(await loadProject(projectRoot({ flag: taken.project })));
   useProject(P);
+  // The config's models table, as read now: a change from the one last seen is logged.
+  try {
+    seeModels(P.name, P.models);
+  } catch (err) {
+    console.error(`(the change log wasn't updated: ${err.message})`);
+  }
 } catch (err) {
   if (!(cmd === "install" && err instanceof ConfigError && !taken.project)) {
     console.error(`factory ${cmd}: ${err.message}`);
