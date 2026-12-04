@@ -8,10 +8,12 @@ import { mock, test } from "node:test";
 import { apply, holdsOf, newItem } from "./machine.mjs";
 import { measures } from "./measures.mjs";
 import {
+  keepSessions,
   noteNoRoom,
   readTimes,
   recordAtStation,
   recordTime,
+  sessionsFor,
   stationTimes,
 } from "./times.mjs";
 
@@ -257,4 +259,23 @@ test("the next item's wait for room is a slot span at queued, closed when there 
   assert.deepEqual([c.from, c.to], [t(8), t(9)]);
   noteNoRoom(dir, null, { now: T0 + 20 * MIN });
   assert.equal(readTimes(dir, "c").length, 1);
+});
+
+test("kept sessions are read back with the records still there, each session once", () => {
+  const dir = mkdtempSync(join(tmpdir(), "times-kept-"));
+  const a = { station: "build", pid: 1, startedAt: t(0), endedAt: t(10) };
+  const b = { station: "verify", pid: 2, startedAt: t(20) };
+  assert.deepEqual(sessionsFor(dir, "i1", [b]), [b]);
+  const kept = keepSessions(dir, "i1", [a, b], { now: T0 + 30 * MIN });
+  assert.equal(kept[1].endedAt, t(30));
+  const read = sessionsFor(dir, "i1", [a]);
+  assert.equal(read.length, 2);
+  assert.deepEqual(
+    read.map((r) => [r.station, r.startedAt, r.endedAt]),
+    [
+      ["build", t(0), t(10)],
+      ["verify", t(20), t(30)],
+    ],
+  );
+  assert.deepEqual(sessionsFor(dir, "i2"), []);
 });

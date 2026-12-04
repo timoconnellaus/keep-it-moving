@@ -694,7 +694,9 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   - **idle:** the rest, never below 0 (a `factory` or `spec` hold's time is idle).
 
   Time at a finished station isn't counted. The spans are in the state folder,
-  `times/<item>.jsonl` (`times.mjs`), one line each, appended. The entry of the event that answers
+  `times/<item>.jsonl` (`times.mjs`), one line each, appended. A finished item's cleanup removes
+  its session records, so it keeps their station, `startedAt` and `endedAt` in
+  `times/<item>.sessions.json` first, and its sessions still count as working. The entry of the event that answers
   a `product` hold (anything but `reclass`) carries `answerMs`, how long the owner took, and
   `holdsOf` gives it on each answered hold.
 

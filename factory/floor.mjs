@@ -36,7 +36,7 @@ import { MAIN_CHECKOUT, stagePlan } from "./queue.mjs";
 import { poolStatus } from "./slots.mjs";
 import { readRecords } from "./sessions.mjs";
 import { save, sessionsCap, shared } from "./store.mjs";
-import { readTimes } from "./times.mjs";
+import { readTimes, sessionsFor } from "./times.mjs";
 
 // The measures for kim's floor, read from GitHub at most every 15 minutes (a push follows every
 // change). Best effort: without gh, the last measures read, or none.
@@ -348,7 +348,7 @@ export function gatherMeasures(s) {
   const sessions = {};
   for (const i of items) {
     times[i.id] = readTimes(shared(), i.id);
-    sessions[i.id] = readRecords(shared(), i.id);
+    sessions[i.id] = sessionsFor(shared(), i.id, readRecords(shared(), i.id));
   }
   return measures({
     items,

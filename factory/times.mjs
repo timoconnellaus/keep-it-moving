@@ -61,6 +61,51 @@ export function readTimes(stateDir, id) {
   return out.sort((a, b) => (ms(a.from) ?? 0) - (ms(b.from) ?? 0));
 }
 
+// A finished item's session records go when it is cleaned up (workspace.mjs, cleanUp), but its
+// sessions' time stays: `keepSessions` copies what `stationTimes` needs (station, startedAt,
+// endedAt) to `times/<item>.sessions.json` first, and `sessionsFor` reads those back with the
+// records still there, each session once.
+export const keptFile = (stateDir, id) =>
+  join(stateDir, "times", `${id}.sessions.json`);
+
+const sessionKey = (r) => `${r.startedAt}|${r.station ?? ""}|${r.pid ?? ""}`;
+
+function readKept(stateDir, id) {
+  try {
+    const kept = JSON.parse(readFileSync(keptFile(stateDir, id), "utf8"));
+    return Array.isArray(kept) ? kept : [];
+  } catch {
+    return [];
+  }
+}
+
+export function sessionsFor(stateDir, id, records = []) {
+  const seen = new Map();
+  for (const r of [...readKept(stateDir, id), ...records])
+    if (r && typeof r.startedAt === "string") seen.set(sessionKey(r), r);
+  return [...seen.values()].sort((a, b) =>
+    a.startedAt.localeCompare(b.startedAt),
+  );
+}
+
+// `endedAt` for a session still running when it is kept (cleanUp stops it): `now`.
+export function keepSessions(stateDir, id, records, { now = Date.now() } = {}) {
+  try {
+    const kept = sessionsFor(stateDir, id, records).map((r) => ({
+      ...(r.role ? { role: r.role } : {}),
+      station: r.station ?? null,
+      startedAt: r.startedAt,
+      endedAt: r.endedAt ?? iso(ms(now) ?? Date.now()),
+      ...(r.pid ? { pid: r.pid } : {}),
+    }));
+    mkdirSync(join(stateDir, "times"), { recursive: true });
+    writeFileSync(keptFile(stateDir, id), JSON.stringify(kept, null, 2));
+    return kept;
+  } catch {
+    return [];
+  }
+}
+
 // The item's station now, read from the state file as it is (not store.load(), which would move
 // the calling process's baseline for its own save), or null.
 export function stationNow(stateDir, id) {

@@ -409,3 +409,63 @@ test("a queued item that waits for a full line, then starts, has that wait as wa
   assert.ok(Math.abs(q.slot - 10 * MIN) < MIN, JSON.stringify(q));
   assert.ok(Math.abs(q.idle - 10 * MIN) < MIN, JSON.stringify(q));
 });
+
+test("a finished item's sessions still count as working after its cleanup removes their records", () => {
+  const now = Date.now();
+  const t = (m) => new Date(now - m * MIN).toISOString();
+  const p = project({
+    station: "build",
+    history: [
+      { at: t(60), event: "start", station: "contract" },
+      { at: t(50), event: "contract-ok", station: "build" },
+    ],
+  });
+  // `orca worktree rm` removes the workspace, as the real one does.
+  writeFileSync(
+    join(p.dir, "bin", "orca"),
+    `#!${process.execPath}
+const { rmSync } = require("node:fs");
+const a = process.argv.find((x) => x.startsWith("path:"));
+if (a) rmSync(a.slice(5), { recursive: true, force: true });
+process.stdout.write("{}\\n");
+`,
+  );
+  chmodSync(join(p.dir, "bin", "orca"), 0o755);
+  writeRecord(p.state, {
+    item: ID,
+    role: "contract",
+    station: "contract",
+    pid: 1,
+    startedAt: t(58),
+    endedAt: t(52),
+  });
+  writeRecord(p.state, {
+    item: ID,
+    role: "builder",
+    station: "build",
+    pid: 2,
+    startedAt: t(45),
+    endedAt: t(25),
+  });
+
+  const r = p.factory(p.root, "event", ID, "drop", "--detail", "not needed");
+  assert.equal(r.status, 0, r.output);
+  const s = JSON.parse(readFileSync(join(p.state, "state.json"), "utf8"));
+  assert.equal(s.items[ID].station, "dropped");
+  assert.equal(s.items[ID].worktree, null, r.output);
+  assert.deepEqual(readRecords(p.state, ID), []);
+
+  const j = p.factory(p.root, "measures", "--json");
+  assert.equal(j.status, 0, j.output);
+  const m = JSON.parse(j.stdout);
+  assert.equal(m.time.byItem[ID].contract.working, 6 * MIN);
+  assert.equal(m.time.byItem[ID].build.working, 20 * MIN);
+  assert.equal(m.time.byStation.build.working, 20 * MIN);
+
+  // Cleaning up again (or reading with the records back) counts each session once.
+  const again = p.factory(p.root, "measures", "--json");
+  assert.equal(
+    JSON.parse(again.stdout).time.byItem[ID].build.working,
+    20 * MIN,
+  );
+});
