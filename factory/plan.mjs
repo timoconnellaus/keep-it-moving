@@ -114,70 +114,170 @@ export function looksLikeScreens(text, words = SCREEN_WORDS) {
 
 // What a `factory` issue needs built first (issue #48): a line in its body that starts with
 // `Needs:` (or `Depends on`, the wording an issue split from a step tends to use), naming steps
-// in the specs' grammar: `Needs: stage 89 step 5, stage 78 step 2`, `steps 5 and 6`, or `89.5`.
-// Only a line that starts with it counts, so prose that quotes the grammar mid-sentence doesn't.
-// Each need is in a stage step's shape: { stage, step, raw }.
+// in the specs' grammar: `Needs: stage 89 step 5, stage 78 step 2`, `steps 5 and 6`, `89.5`,
+// `step 5 of stage 89`, or a whole stage (`stage 89`: every step of it not yet built). A `Needs:`
+// with nothing after it reads the list on the lines below it (`- stage 89 step 5`). Only a line
+// that starts with it counts, so prose that quotes the grammar mid-sentence doesn't.
+// Each need is in a stage step's shape: { stage, step, raw }; a whole stage is { raw: "stage 89" }
+// (as in the specs), and a line that names a stage or step but can't be read is
+// { raw: <the line>, unreadable: true }, so the issue is held rather than fed at once.
 const NEEDS_LINE =
   /^[\s>*_-]*(?:\d+\.\s+)?[*_]*\s*(?:needs|depends on)\b[*_]*\s*:?[*_]*\s*(.*)$/i;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/;
+const NAMES_A_STEP = /\bstages?\b|\bsteps?\b|\b\d+\.\d+\b/i;
 const NEED_TOKENS =
   /\bstage\s+(\d+)|\bsteps?\s+(\d+)\b|\b(\d+)\.(\d+)\b|(?:,|\band\b|&)\s*(\d+)\b(?!\.\d)/gi;
+// `step 5 of stage 89`, `steps 5 and 6 in stage 89` → `stage 89 steps 5 and 6`.
+const STEPS_OF_STAGE =
+  /\b(steps?\s+\d+(?:\s*(?:,|\band\b|&)\s*\d+)*)\s+(?:of|in|from)\s+(stage\s+\d+)/gi;
+
+// The needs one piece of text names.
+function needsIn(text) {
+  const out = [];
+  let stage = null;
+  let inSteps = false;
+  let whole = null; // a `stage N` with no step after it yet
+  const add = (st, step) =>
+    out.push({
+      stage: Number(st),
+      step: String(Number(step)),
+      raw: `${Number(st)}.${Number(step)}`,
+    });
+  const endWhole = () => {
+    if (whole !== null) out.push({ raw: `stage ${Number(whole)}` });
+    whole = null;
+  };
+  for (const t of text.replace(STEPS_OF_STAGE, "$2 $1").matchAll(NEED_TOKENS)) {
+    if (t[1] !== undefined) {
+      endWhole();
+      stage = t[1];
+      whole = t[1];
+      inSteps = false;
+    } else if (t[2] !== undefined) {
+      if (stage !== null) add(stage, t[2]);
+      if (stage === whole) whole = null;
+      inSteps = stage !== null;
+    } else if (t[3] !== undefined) {
+      endWhole();
+      add(t[3], t[4]);
+      stage = t[3];
+      inSteps = false;
+    } else if (inSteps && t[5] !== undefined) add(stage, t[5]);
+  }
+  endWhole();
+  return out;
+}
+
 export function parseNeeds(body) {
   const out = new Map();
-  for (const line of String(body ?? "").split(/\r?\n/)) {
-    const m = NEEDS_LINE.exec(line);
+  const lines = String(body ?? "").split(/\r?\n/);
+  const read = (text) => {
+    const found = needsIn(text);
+    if (!found.length && NAMES_A_STEP.test(text))
+      found.push({ raw: text.trim(), unreadable: true });
+    for (const n of found) out.set(n.raw, n);
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const m = NEEDS_LINE.exec(lines[i]);
     if (!m) continue;
-    let stage = null;
-    let inSteps = false;
-    const add = (st, step) =>
-      out.set(`${st}.${step}`, {
-        stage: Number(st),
-        step: String(Number(step)),
-        raw: `${Number(st)}.${Number(step)}`,
-      });
-    for (const t of m[1].matchAll(NEED_TOKENS)) {
-      if (t[1] !== undefined) {
-        stage = t[1];
-        inSteps = false;
-      } else if (t[2] !== undefined) {
-        if (stage !== null) add(stage, t[2]);
-        inSteps = stage !== null;
-      } else if (t[3] !== undefined) {
-        add(t[3], t[4]);
-        stage = t[3];
-        inSteps = false;
-      } else if (inSteps && t[5] !== undefined) add(stage, t[5]);
+    if (m[1].trim()) {
+      read(m[1]);
+      continue;
     }
+    // `Needs:` alone: the list below it.
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    for (; j < lines.length; j++) {
+      const li = LIST_ITEM.exec(lines[j]);
+      if (!li) break;
+      read(li[1]);
+    }
+    i = j - 1;
   }
   return [...out.values()];
 }
 
-// Which of an issue's needs aren't built yet (`waits`), and which name a step no spec has
-// (`unknown`), against the stages as `stages.read` reports them on the main branch.
+// Which of an issue's needs aren't built yet (`waits`), which name a step or stage no spec has
+// (`unknown`), and which are lines that can't be read (`unreadable`), against the stages as
+// `stages.read` reports them on the main branch. A whole stage waits while any step of it is
+// neither built nor superseded.
 export function unmetNeeds(needs, stages) {
   const byStage = new Map((stages ?? []).map((s) => [s.stage, s]));
   const waits = [];
   const unknown = [];
+  const unreadable = [];
   for (const n of needs ?? []) {
+    if (n.unreadable) {
+      unreadable.push(n.raw);
+      continue;
+    }
+    if (n.stage === undefined) {
+      const m = /stage (\d+)/i.exec(n.raw ?? "");
+      const s = m && byStage.get(Number(m[1]));
+      if (!s) unknown.push(n.raw);
+      else if (
+        (s.steps ?? []).some((x) => !["built", "superseded"].includes(x.state))
+      )
+        waits.push(n.raw);
+      continue;
+    }
     const st = byStage
       .get(Number(n.stage))
       ?.steps?.find((x) => String(x.id) === String(n.step));
     if (!st) unknown.push(n.raw);
     else if (st.state !== "built") waits.push(n.raw);
   }
-  return { waits, unknown };
+  return { waits, unknown, unreadable };
 }
 
 // What an item waits on, in the owner's words ("waits on 89.5"), or null when it can start.
 export function waitsOn(needs, stages) {
-  const { waits, unknown } = unmetNeeds(needs, stages);
+  const { waits, unknown, unreadable } = unmetNeeds(needs, stages);
   return (
     [
+      unreadable.length
+        ? `has a Needs: line the factory can't read (${unreadable.map((x) => `"${x}"`).join(", ")})`
+        : null,
       unknown.length ? `needs ${unknown.join(", ")}, which no spec has` : null,
       waits.length ? `waits on ${waits.join(", ")}` : null,
     ]
       .filter(Boolean)
       .join("; ") || null
   );
+}
+
+// The factory's plan (issue #48 adds the waits): which queued items and open issues wait on a
+// step not yet built (`waits`, by item id, in words), and the pulls with the steps they wait on
+// pulled forward for them. `issues` are the open factory issues not yet items, as
+// { issue, needs }: by default the ones feed or queue last read (the state's `issueNeeds`), so
+// next, status and kim plan as feed does without asking GitHub.
+export function planOf(
+  state,
+  stages,
+  ranking,
+  issues = state.issueNeeds ?? [],
+) {
+  const waits = {};
+  const waiting = [];
+  const queued = Object.values(state.items ?? {}).filter(
+    (i) => i.station === "queued",
+  );
+  for (const x of [
+    ...queued.map((i) => ({
+      id: i.id,
+      issue: i.source?.issue,
+      needs: i.needs,
+    })),
+    ...issues
+      .filter((x) => !state.items?.[`i${x.issue}`])
+      .map((x) => ({ id: `i${x.issue}`, issue: x.issue, needs: x.needs })),
+  ]) {
+    const w = waitsOn(x.needs, stages);
+    if (!w) continue;
+    waits[x.id] = w;
+    waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
+  }
+  return { stages, ranking, pulls: pulls(stages, ranking, waiting), waits };
 }
 
 // Who a step is pulled forward for, in words: a stage (a number) or an issue ("#720").

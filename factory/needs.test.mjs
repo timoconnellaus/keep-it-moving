@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { order } from "./machine.mjs";
-import { parseNeeds, pulls, unmetNeeds, waitsOn } from "./plan.mjs";
+import { parseNeeds, planOf, pulls, unmetNeeds, waitsOn } from "./plan.mjs";
 
 const need = (stage, step) => ({
   stage,
@@ -59,6 +59,7 @@ test("an issue waits on each need not built, and names a step no spec has", () =
   assert.deepEqual(unmetNeeds([need(89, 5), need(89, 4)], stages()), {
     waits: ["89.5"],
     unknown: [],
+    unreadable: [],
   });
   assert.equal(waitsOn([need(89, 5)], stages()), "waits on 89.5");
   assert.equal(waitsOn([need(89, 5)], stages("built")), null);
@@ -91,4 +92,70 @@ test("a step a waiting issue needs is pulled forward for it, through steps in be
   );
   // Without the waiting issue, nothing is pulled.
   assert.deepEqual(pulls(s, [91]), {});
+});
+
+test("a whole stage, step N of stage M, and a list under Needs: are read too", () => {
+  assert.deepEqual(parseNeeds("Needs: stage 89"), [{ raw: "stage 89" }]);
+  assert.deepEqual(parseNeeds("Needs: stage 89 step 5, stage 78"), [
+    need(89, 5),
+    { raw: "stage 78" },
+  ]);
+  assert.deepEqual(parseNeeds("Depends on step 5 of stage 89"), [need(89, 5)]);
+  assert.deepEqual(parseNeeds("Depends on steps 5 and 6 of stage 89."), [
+    need(89, 5),
+    need(89, 6),
+  ]);
+  assert.deepEqual(
+    parseNeeds(
+      "Needs:\n\n- stage 89 step 5\n* 78.2\n1. stage 91\n\nMore prose, step 7.",
+    ),
+    [need(89, 5), need(78, 2), { raw: "stage 91" }],
+  );
+});
+
+test("a Needs: line that names a step but can't be read is kept, so the issue is held", () => {
+  assert.deepEqual(parseNeeds("Needs: step 5"), [
+    { raw: "step 5", unreadable: true },
+  ]);
+  assert.equal(
+    waitsOn(parseNeeds("Needs: the next stage"), stages()),
+    `has a Needs: line the factory can't read ("the next stage")`,
+  );
+  // A Needs: line about something else needs nothing.
+  assert.deepEqual(parseNeeds("Needs: the owner's approval"), []);
+});
+
+test("a whole-stage need waits until every step of it is built or superseded, and pulls them", () => {
+  const whole = [{ raw: "stage 89" }];
+  assert.equal(waitsOn(whole, stages()), "waits on stage 89");
+  const done = [{ stage: 89, steps: [st(4, "built"), st(5, "superseded")] }];
+  assert.equal(waitsOn(whole, done), null);
+  assert.equal(
+    waitsOn([{ raw: "stage 12" }], stages()),
+    "needs stage 12, which no spec has",
+  );
+  assert.deepEqual(pulls(stages(), [78], [{ for: "#720", needs: whole }]), {
+    89.5: "#720",
+    89.6: "#720",
+  });
+});
+
+test("the plan uses the open issues feed last read when none are given", () => {
+  const state = {
+    items: {},
+    issueNeeds: [{ issue: 720, needs: [need(89, 5)] }],
+  };
+  const p = planOf(state, stages(), [78]);
+  assert.deepEqual(p.waits, { i720: "waits on 89.5" });
+  assert.equal(p.pulls["89.5"], "#720");
+  // An issue that is an item is planned from the item, not twice.
+  const added = planOf(
+    {
+      ...state,
+      items: { i720: { id: "i720", station: "build", source: { issue: 720 } } },
+    },
+    stages(),
+    [78],
+  );
+  assert.deepEqual(added.waits, {});
 });

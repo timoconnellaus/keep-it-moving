@@ -50,12 +50,18 @@ const ISSUES = [
 
 // A project with stages (read from a JSON file the test changes), a stand-in `gh` that answers
 // from the issues given, and a stand-in `orca`.
-function setup({ issues = ISSUES, state5 = "not built", items = {} } = {}) {
+function setup({
+  issues = ISSUES,
+  state5 = "not built",
+  items = {},
+  stages = STAGES(state5),
+  ranking = [89],
+} = {}) {
   const base = tmp("i48");
   const root = join(base, "repo");
   mkdirSync(join(root, ".factory"), { recursive: true });
   const stagesFile = join(base, "stages.json");
-  writeFileSync(stagesFile, JSON.stringify(STAGES(state5)));
+  writeFileSync(stagesFile, JSON.stringify(stages));
   writeFileSync(
     join(root, ".factory", "config.mjs"),
     `import { readFileSync } from "node:fs";
@@ -87,7 +93,7 @@ export default {
     JSON.stringify({
       version: 1,
       items,
-      ranking: [89],
+      ranking,
       line: "running",
       parallel: 2,
     }),
@@ -95,11 +101,14 @@ export default {
   const bin = join(base, "bin");
   mkdirSync(bin);
   const issuesFile = join(base, "issues.json");
+  const ghLog = join(base, "gh.log");
+  writeFileSync(ghLog, "");
   writeFileSync(issuesFile, JSON.stringify(issues));
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env node
 const issues = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(issuesFile)}, "utf8"));
+require("node:fs").appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(" ") + "\\n");
 const [a, b, ...rest] = process.argv.slice(2);
 const n = rest.find((x) => /^\\d+$/.test(x));
 if (a === "issue" && b === "list") console.log(JSON.stringify(issues));
@@ -128,7 +137,8 @@ else process.exit(1);
   const state = () => JSON.parse(readFileSync(stateFile, "utf8"));
   const build5 = () =>
     writeFileSync(stagesFile, JSON.stringify(STAGES("built")));
-  return { factory, state, build5 };
+  const ghCalls = () => readFileSync(ghLog, "utf8").split("\n").filter(Boolean);
+  return { factory, state, build5, ghCalls };
 }
 
 const queued720 = (extra = {}) => ({
@@ -218,4 +228,117 @@ test("adding an issue keeps its needs; one naming a step no spec has is refused"
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /needs 89\.9, which no spec has/);
   assert.equal(p.state().items.i721, undefined);
+});
+
+// Stage 89 unranked, its step 5 ready; stage 91 ranked, its step 1 ready. Issue #720 (open, not
+// an item) waits on 89.5, so 89.5 is pulled forward for it, before the ranked stage.
+const TWO_STAGES = [
+  {
+    ...STAGES("not built")[0],
+    next: [{ id: "5", text: "Step 5." }],
+  },
+  {
+    stage: 91,
+    name: "Parties",
+    file: "docs/stages/91-parties.md",
+    built: 0,
+    total: 2,
+    inProgress: 0,
+    next: [{ id: "1", text: "Step 1." }],
+    steps: [step(1, "not built"), step(2, "not built")],
+  },
+];
+const stepItem = (stage, n) =>
+  newItem({
+    id: `s${stage}-${n}`,
+    kind: "step",
+    title: `Step ${stage}.${n}`,
+    source: { stage, step: n },
+  });
+
+test("next, status and feed work in feed's order: a step an un-added issue waits on goes first", () => {
+  const p = setup({
+    stages: TWO_STAGES,
+    ranking: [91],
+    items: { "s91-1": stepItem(91, 1), "s89-5": stepItem(89, 5) },
+  });
+  const feed = p.factory("feed", "--dry-run");
+  assert.equal(feed.status, 0, feed.stderr);
+  assert.match(feed.stdout, /would start s89-5/);
+  // feed read the open issues and kept their needs, so next and status plan as it does.
+  assert.deepEqual(p.state().issueNeeds, [
+    {
+      issue: 720,
+      title: "Parties' screens",
+      needs: [{ stage: 89, step: "5", raw: "89.5" }],
+    },
+  ]);
+  const calls = p.ghCalls().length;
+  assert.match(p.factory("next").stdout, /^s89-5 /);
+  const status = p.factory("status").stdout;
+  assert.ok(status.indexOf("s89-5") < status.indexOf("s91-1"), status);
+  assert.match(
+    status,
+    /i720 +waits on 89\.5 +Parties' screens \(open issue, not added yet\)/,
+  );
+  assert.equal(p.ghCalls().length, calls, "next and status asked GitHub");
+});
+
+test("feed says what waits whatever it starts", () => {
+  const p = setup({
+    stages: TWO_STAGES,
+    ranking: [91],
+  });
+  const add = p.factory("feed", "--dry-run");
+  assert.equal(add.status, 0, add.stderr);
+  assert.match(add.stdout, /i720 waits on 89\.5/);
+  assert.match(add.stdout, /would add and start s89-5/);
+  // And when it starts a queued item.
+  const q = setup({
+    stages: TWO_STAGES,
+    ranking: [91],
+    items: { "s91-1": stepItem(91, 1) },
+  });
+  const start = q.factory("feed", "--dry-run");
+  assert.match(start.stdout, /i720 waits on 89\.5/);
+  assert.match(start.stdout, /would start s91-1/);
+});
+
+test("an issue whose Needs: line can't be read is held at feed and refused at add", () => {
+  const p = setup({
+    stages: TWO_STAGES,
+    ranking: [91],
+    issues: [
+      {
+        number: 722,
+        title: "Vague",
+        labels: [{ name: "factory" }],
+        body: "Needs: step 5",
+      },
+    ],
+  });
+  const feed = p.factory("feed", "--dry-run");
+  assert.equal(feed.status, 0, feed.stderr);
+  assert.match(
+    feed.stdout,
+    /i722 has a Needs: line the factory can't read \("step 5"\)/,
+  );
+  assert.match(feed.stdout, /would add and start s91-1/);
+  const add = p.factory("add", "issue", "722");
+  assert.notEqual(add.status, 0);
+  assert.match(add.stderr, /can't read/);
+});
+
+test("an issue that needs a whole stage waits until every step of it is built", () => {
+  const p = setup({
+    issues: [{ ...ISSUES[0], body: "Needs: stage 89" }],
+  });
+  assert.match(p.factory("feed", "--dry-run").stdout, /i720 waits on stage 89/);
+});
+
+test("feed --no-gh asks GitHub nothing", () => {
+  const p = setup({ items: queued720() });
+  const r = p.factory("feed", "--no-gh", "--dry-run");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(p.ghCalls(), []);
 });

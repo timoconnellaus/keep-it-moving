@@ -271,8 +271,8 @@ const stepTitle = (text) => {
   return first.length > 300 ? `${first.slice(0, 299)}…` : first;
 };
 
-// Every unfinished stage, in the order the factory works them: the ranking (started stages
-// first, plan.mjs), then the rest by number. Each step is built, building (an open item),
+// Every unfinished stage, in the order the factory works them: a stage with a step pulled for
+// an issue, the ranking (started stages first, plan.mjs), then the rest by number. Each step is built, building (an open item),
 // pulled (forward, for a better-ranked stage) or not built.
 function toStages(state, { stages, ranking, pulls }) {
   const open = new Set(
@@ -281,8 +281,18 @@ function toStages(state, { stages, ranking, pulls }) {
       .map((i) => `${i.source.stage}.${i.source.step}`),
   );
   const unfinished = stages.filter((s) => s.built < s.total);
+  // A stage with a step pulled for an issue (issue #48: "#720") goes first, as feed works it.
+  const forIssue = new Set(
+    Object.entries(pulls)
+      .filter(([, v]) => typeof v === "string")
+      .map(([k]) => Number(k.split(".")[0])),
+  );
   const pos = (s) =>
-    ranking.includes(s.stage) ? ranking.indexOf(s.stage) : 1000 + s.stage;
+    forIssue.has(s.stage)
+      ? -1
+      : ranking.includes(s.stage)
+        ? ranking.indexOf(s.stage)
+        : 1000 + s.stage;
   const sorted = [...unfinished].sort((a, b) => pos(a) - pos(b));
   const byStage = new Map(stages.map((s) => [s.stage, s]));
   const title = (stage, step) =>

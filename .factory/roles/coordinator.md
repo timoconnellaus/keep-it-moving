@@ -35,8 +35,9 @@ rules there are the factory's. If they conflict with anything in your memory, th
      `factory add brief <id>`.
    - **An issue that needs a stage step built first** (split from a step, or built on its model)
      gets a line of its own in its body when you create it: `Needs: stage 89 step 5` (several
-     comma-separated). The factory holds it until those steps are built and feeds it then, so
-     never drop and re-add it by hand. `factory add issue` refuses a step no spec has.
+     comma-separated; `Needs: stage 89` for a whole stage). The factory holds it until those
+     steps are built and feeds it then, so never drop and re-add it by hand. `factory add issue`
+     refuses a step no spec has, and a Needs: line it can't read.
 
 ## Running the line
 

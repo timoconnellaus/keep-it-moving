@@ -85,8 +85,8 @@ import {
   effectiveRanking,
   looksLikeScreens,
   parseNeeds,
+  planOf,
   pulledForLabel,
-  pulls,
   unmetNeeds,
   waitsOn,
 } from "./plan.mjs";
@@ -182,9 +182,10 @@ function readySteps(stages = readStages()) {
 // The order the factory works in (plan.mjs): the owner's ranking with started stages first, and
 // the steps a ranked stage waits on pulled forward. A stage is started when some of its steps
 // are built or are items. An issue that needs a step not yet built (its `Needs:` line, issue #48)
-// waits: `waits` says on what, by item id, for the queued items and the open `issues` given, and
-// the steps it waits on are pulled forward for it.
-function stagePlan(s, issues = []) {
+// waits: `waits` says on what, by item id, for the queued items and the open issues (`issues`
+// given, else the ones feed or queue last read, kept in the state), and the steps it waits on
+// are pulled forward for it.
+function stagePlan(s, issues) {
   const stages = readStages();
   const ranked = new Set(s.ranking);
   const started = new Set(
@@ -202,31 +203,7 @@ function stagePlan(s, issues = []) {
     s.ranking.filter((x) => !finished.has(x)),
     started,
   );
-  const waits = {};
-  const waiting = [];
-  const queued = Object.values(s.items).filter((i) => i.station === "queued");
-  for (const x of [
-    ...queued.map((i) => ({
-      id: i.id,
-      issue: i.source?.issue,
-      needs: i.needs,
-    })),
-    ...issues
-      .filter((x) => !s.items[`i${x.issue}`])
-      .map((x) => ({ id: `i${x.issue}`, issue: x.issue, needs: x.needs })),
-  ]) {
-    const w = waitsOn(x.needs, stages);
-    if (!w) continue;
-    waits[x.id] = w;
-    waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
-  }
-  return {
-    stages,
-    ranking,
-    pulls: pulls(stages, ranking, waiting),
-    ready: readySteps(stages),
-    waits,
-  };
+  return { ...planOf(s, stages, ranking, issues), ready: readySteps(stages) };
 }
 
 // The steps an issue needs (its body's `Needs:` line, plan.mjs), read from GitHub; null when it
@@ -242,20 +219,31 @@ function issueNeeds(issue) {
   }
 }
 
-// Queued issue items added before issues had needs get theirs, once, from GitHub; `issues` (the
-// open factory issues, just read) brings every queued issue's needs up to date with its body.
-function refreshNeeds(s, issues = null) {
+// Queued issue items added before issues had needs get theirs, once, from GitHub (not when `useGh`
+// is false: `--no-gh`); `issues` (the open factory issues, just read) brings every queued issue's
+// needs up to date with its body, and is kept in the state (`issueNeeds`: the open issues not yet
+// items that need a step), so next, status and kim's floor plan as feed does without asking GitHub.
+function refreshNeeds(s, issues = null, useGh = true) {
   const fresh = new Map((issues ?? []).map((x) => [`i${x.issue}`, x.needs]));
   let changed = false;
   for (const i of Object.values(s.items)) {
     if (i.station !== "queued" || i.source?.issue === undefined) continue;
     const needs = fresh.has(i.id)
       ? fresh.get(i.id)
-      : i.needs === undefined
+      : i.needs === undefined && useGh
         ? issueNeeds(i.source.issue)
         : undefined;
     if (needs && JSON.stringify(needs) !== JSON.stringify(i.needs)) {
       i.needs = needs;
+      changed = true;
+    }
+  }
+  if (issues) {
+    const kept = issues
+      .filter((x) => x.needs?.length && !s.items[`i${x.issue}`])
+      .map((x) => ({ issue: x.issue, title: x.title, needs: x.needs }));
+    if (JSON.stringify(kept) !== JSON.stringify(s.issueNeeds ?? [])) {
+      s.issueNeeds = kept;
       changed = true;
     }
   }
@@ -1181,7 +1169,8 @@ const commands = {
     const s = load();
     const have = new Set(Object.keys(s.items));
     const open_ = f["no-gh"] ? [] : factoryIssues();
-    const plan = stagePlan(s, open_);
+    if (!f["no-gh"]) refreshNeeds(s, open_);
+    const plan = stagePlan(s, f["no-gh"] ? undefined : open_);
     const steps = plan.ready
       .filter((x) => !have.has(stepId(x.stage, x.step)))
       .map((x) => ({
@@ -1244,7 +1233,11 @@ const commands = {
       );
       // What it needs built first (its `Needs:` line): a step no spec has is refused here.
       const needs = parseNeeds(body);
-      const { unknown } = unmetNeeds(needs, readStages());
+      const { unknown, unreadable } = unmetNeeds(needs, readStages());
+      if (unreadable.length)
+        throw new Error(
+          `issue ${issue} has a Needs: line the factory can't read (${unreadable.map((x) => `"${x}"`).join(", ")}): write it as "Needs: stage 89 step 5" (or "stage 89" for a whole stage)`,
+        );
       if (unknown.length)
         throw new Error(
           `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
@@ -1330,9 +1323,14 @@ const commands = {
     // Open factory issues (bugs, the retros' factory fixes) go before stage steps. One that needs
     // a step not yet built waits (issue #48), queued or not, until the step is built.
     const openIssues = f["no-gh"] ? null : factoryIssues();
-    refreshNeeds(s, openIssues);
-    const plan = stagePlan(s, openIssues ?? []);
+    refreshNeeds(s, openIssues, !f["no-gh"]);
+    const plan = stagePlan(s, openIssues ?? undefined);
     const waiting = Object.entries(plan.waits).map(([id, w]) => `${id} ${w}`);
+    // What waits is said whatever is fed, so an issue held by its Needs: line is never skipped
+    // without a word.
+    const sayWaiting = () => {
+      for (const w of waiting) console.log(`${w} (not fed until then)`);
+    };
     let [item] = order(
       open(s).filter((i) => i.station === "queued" && !plan.waits[i.id]),
       plan.ranking,
@@ -1370,13 +1368,17 @@ const commands = {
         return console.log(
           `Nothing to feed: no ready step in a ranked stage${waiting.length ? `, and ${waiting.join("; ")}` : ""}.`,
         );
+      sayWaiting();
       if (f["dry-run"])
         return console.log(`would add and start ${item.id}: ${item.title}`);
       s.items[item.id] = item;
       save(s);
       console.log(`added ${item.id}: ${item.title}`);
-    } else if (f["dry-run"])
-      return console.log(`would start ${item.id}: ${item.title}`);
+    } else {
+      sayWaiting();
+      if (f["dry-run"])
+        return console.log(`would start ${item.id}: ${item.title}`);
+    }
     commands.start({ _: [item.id] });
   },
 
@@ -2068,8 +2070,16 @@ main: ${m.mainGreen} of the last finished CI runs green`);
     refreshNeeds(s);
     const plan = stagePlan(s);
     const items = order(open(s), plan.ranking, plan.pulls);
-    if (!items.length) console.log("No open items.");
+    // The open issues feed doesn't add yet, as feed or queue last read them.
+    const held = (s.issueNeeds ?? []).filter(
+      (x) => !s.items[`i${x.issue}`] && plan.waits[`i${x.issue}`],
+    );
+    if (!items.length && !held.length) console.log("No open items.");
     for (const i of items) console.log(print(i, plan.waits[i.id]));
+    for (const x of held)
+      console.log(
+        `${`i${x.issue}`.padEnd(8)} ${plan.waits[`i${x.issue}`].padEnd(11)} ${x.title ?? `issue #${x.issue}`} (open issue, not added yet)`,
+      );
   },
 
   // Installs the engine outside every checkout, once for the machine: its scripts in the engine's
