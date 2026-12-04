@@ -20,14 +20,14 @@ One factory per project (the git remote, as for interviews). A workspace holds u
 
 Agreed mockups: home, floor-b (list, the default), floor-a (board), stage-order, video-gate, mockup-gate, item, notification. The decision gate follows the other gates' layout.
 
-| URL                          | Screen                                                                                                                                        | Data                                                             |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `/`                          | **Home**: heading "Home", a **Factories** list above the interviews                                                                           | `GET /api/browser/overview` → `factories: FactorySummary[]`      |
-| `/f/<factory>`               | **Floor**: List (default) or Board, a switch remembered per viewer (`localStorage`, wrapped in try/catch); on a phone always the list         | `FactoryView`                                                    |
-| `/f/<factory>/stages`        | **Stage order**: drag to reorder; finished stages listed below, not draggable                                                                 | `state.stages`, `order`, `owner.ranking`                         |
-| `/f/<factory>/items/<item>`  | **Item**: stations strip, history (All / Yours / Failures), summary, the owner's gates                                                        | `state.items[i]`, `owner.decisions`, `state.gates`               |
-| `/f/<factory>/gates/<gate>`  | **Gate**: the walkthrough (video), the mockup rounds, or a decision's question, context and options                                           | `state.gates[g]`, `owner.comments`, `owner.decisions`            |
-| `/f/<factory>/sessions/<id>` | **Session**: an agent session's transcript (the snapshot, then live lines while it is open), its approval card and, once stopped, a reply box | `sessions[i]`, the snapshot, `/ws/factories/<id>/sessions/<sid>` |
+| URL                          | Screen                                                                                                                                                                                                                                                                                                       | Data                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `/`                          | **Home**: heading "Home", a **Factories** list above the interviews                                                                                                                                                                                                                                          | `GET /api/browser/overview` → `factories: FactorySummary[]`      |
+| `/f/<factory>`               | **Floor**: List (default) or Board, a switch remembered per viewer (`localStorage`, wrapped in try/catch); on a phone always the list                                                                                                                                                                        | `FactoryView`                                                    |
+| `/f/<factory>/stages`        | **Stage order**: drag to reorder; finished stages listed below, not draggable                                                                                                                                                                                                                                | `state.stages`, `order`, `owner.ranking`                         |
+| `/f/<factory>/items/<item>`  | **Item**: stations strip, history (All / Yours / Failures), summary, the owner's gates                                                                                                                                                                                                                       | `state.items[i]`, `owner.decisions`, `state.gates`               |
+| `/f/<factory>/gates/<gate>`  | **Gate**: the walkthrough (video), the mockup rounds, or a decision's question, context and options                                                                                                                                                                                                          | `state.gates[g]`, `owner.comments`, `owner.decisions`            |
+| `/f/<factory>/sessions/<id>` | **Session**: an agent session as a chat (the snapshot, then live lines and what the agent is typing while it is open): the owner's messages on the right, the agent's on the left, its tool calls folded into steps, and docked at the bottom its approval card, once stopped a reply box, and a status line | `sessions[i]`, the snapshot, `/ws/factories/<id>/sessions/<sid>` |
 
 The floor fills the window (no centred card). On it:
 
@@ -213,7 +213,7 @@ kim factory relay <factory> --item <item> --role <role> [--title <text>] [--cont
 
 ### Session records
 
-`FactoryView.sessions` lists a factory's sessions, newest first, at most 100 (past that the oldest go, with their snapshots). A `FactorySession` (`src/shared/factorySessions.ts`) is `{ id, item, role, title, state, connected, content, startedAt, updatedAt, lastMessage, pendingApproval, lastApproval, snapshot, exit }`. `state` is `live` (a turn running), `stopped` (a turn ended, waiting for the next user message), `ended` (the process exited) or `lost` (the relay's socket closed without `session.ended` and didn't come back within 2 minutes). `pendingApproval` is `{ requestId, tool, description, input, at }`; `lastApproval` is `{ requestId, tool, behavior: allow | deny | expired, by: orca | owner | null, at }`.
+`FactoryView.sessions` lists a factory's sessions, newest first, at most 100 (past that the oldest go, with their snapshots). A `FactorySession` (`src/shared/factorySessions.ts`) is `{ id, item, role, title, state, connected, content, startedAt, turnStartedAt, turnStoppedAt, updatedAt, lastMessage, pendingApproval, lastApproval, snapshot, exit }`. `state` is `live` (a turn running), `stopped` (a turn ended, waiting for the next user message), `ended` (the process exited) or `lost` (the relay's socket closed without `session.ended` and didn't come back within 2 minutes). `turnStartedAt` is when the current turn began (the session's start, then each `session.running` that starts a turn); `turnStoppedAt` is when it stopped or ended, null while it runs. `pendingApproval` is `{ requestId, tool, description, input, at }`; `lastApproval` is `{ requestId, tool, behavior: allow | deny | expired, by: orca | owner | null, at }`.
 
 A pending approval is also a waiting entry: `FactoryWaiting.approval` is `{ session, role, tool, requestId }` (null for a gate), its reason "Approve <tool>". The floor shows an Approve button that opens the session, the home page counts it as waiting, and a push notification says "<item> <role> needs approval: <tool>" with Approve and Deny actions (where the platform shows them; a tap opens the session). A stopped session sends no notification.
 
@@ -227,6 +227,7 @@ From the relay:
 | --------------------------------------- | ------------------------------------------------------------------------------ |
 | `{ type: "event", event }`              | the events below, one small message each                                       |
 | `{ type: "lines", from, lines: [...] }` | only while watching: spool lines from index `from`, in batches of up to 512 KB |
+| `{ type: "partial", text }`             | only while watching: what the agent is typing (see below)                      |
 
 Events (`relayEventSchema`):
 
@@ -247,7 +248,17 @@ At every `result` line and at exit the relay gzips the spool as it was then (str
 
 ### The session page
 
-`/f/<f>/sessions/<s>` (`Session.tsx`) loads the snapshot, then, while the session is connected and has content, opens `wss://<host>/ws/factories/<f>/sessions/<s>`. The hub counts these sockets: the first sends the relay `watch on` (from the snapshot's line count), the last to close sends `watch off`, and the hub forwards each `lines` message to them as `{ type: "lines", from, lines }`. The page merges lines by index, so a catch-up after the snapshot never repeats one, and refetches the snapshot when a stop says it holds more than the page has. It shows user messages, the assistant's text as Markdown and tool calls folded with their results; thinking and system lines are hidden. It follows the end unless the owner scrolled up.
+`/f/<f>/sessions/<s>` (`Session.tsx`) loads the snapshot, then, while the session is connected and has content, opens `wss://<host>/ws/factories/<f>/sessions/<s>`. The hub counts these sockets: the first sends the relay `watch on` (from the snapshot's line count), the last to close sends `watch off`, and the hub forwards each `lines` message to them as `{ type: "lines", from, lines }`. The page merges lines by index, so a catch-up after the snapshot never repeats one, and refetches the snapshot when a stop says it holds more than the page has. It follows the end unless the owner scrolled up.
+
+It reads like a chat (`chat()` in `logic.ts`):
+
+- The owner's messages sit on the right, the agent's text on the left as Markdown, and a "Turn ended" rule after each `result`.
+- The main session's tool calls between two texts are one step, a `<details data-testid="step">` whose summary says what they did and how many ("Searched the code, 4 commands", with "1 failed" and "1 refused" in red). A call is refused when it had a `can_use_tool` request and its result is an error, or its result says it was denied. Only the latest step is open; a step the owner opens or closes stays as they left it.
+- Each call has its own renderer: Bash is the command, its output folded under it; Read is the path, from `src/` (or the last three parts); Edit and Write are the path and a line diff (`<del>` and `<ins>` per line; Write's content as added lines); TodoWrite is a read-only checklist (`role="checkbox"`, named by the todo's `content`, checked when completed); Agent and Task are a `<details data-testid="subagent">` with the description in the summary and the subagent's own calls (the lines whose `parent_tool_use_id` is that call) and report inside it. Other tools fold their input and output. Nothing shows raw JSON outside a fold.
+- Thinking is one line: its first sentence.
+- What the agent is typing shows as it comes. The relay reads Claude's `stream_event` text deltas (when it runs with `--include-partial-messages`), and only while watching sends the text so far as `{ type: "partial", text }` (sealed in an encrypted factory; at most every 80 ms, the last 8,000 characters). The hub forwards it to the page's sockets as it is. It is never spooled nor in the snapshot; the page drops it when the assistant's text line or a `result` comes.
+- A status line is docked at the bottom (`aria-label="Session status"`): Working (a turn running, connected, no pending approval), Waiting or Finished, the turn's time ("1m 05s this turn", from `turnStartedAt` to now or `turnStoppedAt`) and the session's ("12m 30s total"), the cost (the last `result`'s `total_cost_usd`: "$0.42"), the context (the last main assistant line's input, cache read and cache creation tokens: "52k context") and the model by name ("Opus 5.5", from the init line or the assistant's `model`).
+- Above it the dock holds the pending approval (its Bash command or file path, not JSON; Approve, or Deny with "Why not? (optional, for the agent)"), the reply box while the session is stopped (Send disabled, and the box saying so, while the relay isn't connected) or, once it has ended, "This session has finished. Replying to a finished session isn't possible from kim yet."
 
 The owner answers from the page:
 
@@ -274,6 +285,8 @@ Checked against Claude Code 2.1.336 (`claude -p --input-format stream-json --out
 ```
 
 Nothing is printed before the first user message; then `system` `session_state_changed` and `init` lines carry `session_id`. A turn ends with `{"type":"result","subtype":"success","result":"<final text>","session_id":...}`.
+
+With `--include-partial-messages` the text comes first as `{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"..."}},"parent_tool_use_id":null,"session_id":...}` lines (the Agent SDK's `SDKPartialAssistantMessage`), after a `message_start` event, then whole in the `assistant` line. A subagent's lines carry its Agent call's id in `parent_tool_use_id`.
 
 ## The engine's side
 

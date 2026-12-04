@@ -282,7 +282,7 @@ function SessionPage({
                 : "No transcript yet: it is saved each time a turn ends.")}
           </p>
         ) : (
-          <ol className="chat">
+          <ol className="session-chat">
             {items.map((entry) =>
               entry.kind === "step" ? (
                 <li key={entry.key} className="chat-step">
@@ -586,14 +586,17 @@ function Tool({ tool }: { tool: ChatTool }) {
         <ul className="todo-list">
           {tool.todos!.map((todo, at) => (
             <li key={at} className={todo.done ? "done" : undefined}>
+              {/* The whole row is the checkbox: a box the size of a tap. */}
               <span
                 role="checkbox"
                 aria-checked={todo.done}
                 aria-readonly="true"
                 aria-label={todo.content}
-                className="todo-box"
-              />
-              <span>{todo.content}</span>
+                className="todo"
+              >
+                <span className="todo-box" aria-hidden="true" />
+                <span className="todo-text">{todo.content}</span>
+              </span>
             </li>
           ))}
         </ul>

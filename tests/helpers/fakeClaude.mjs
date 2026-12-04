@@ -4,6 +4,7 @@
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { createInterface } from "node:readline";
+import { setTimeout } from "node:timers";
 
 const args = process.argv.slice(2);
 const named = (flag) => {

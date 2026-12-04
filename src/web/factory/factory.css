@@ -2446,7 +2446,7 @@ a.session-link:hover {
   margin: 0 0 12px;
   font-size: 14px;
 }
-.chat {
+.session-chat {
   display: grid;
   gap: 14px;
   margin: 0;
@@ -2455,7 +2455,7 @@ a.session-link:hover {
   font-size: 14px;
   line-height: 1.55;
 }
-.chat > li {
+.session-chat > li {
   min-width: 0;
 }
 /* The agent on the left, the prompt and the owner's replies on the right. */
@@ -2529,7 +2529,7 @@ a.session-link:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 12px;
 }
 .chat-stop::before,
@@ -2634,7 +2634,7 @@ a.session-link:hover {
 }
 .tool-prompt {
   flex: none;
-  color: var(--faint);
+  color: var(--muted);
   font: 12.5px var(--mono);
 }
 .tool-other summary b {
@@ -2651,7 +2651,7 @@ a.session-link:hover {
 }
 .tool-pending {
   flex: none;
-  color: var(--faint);
+  color: var(--muted);
 }
 .tool > .tool-output {
   margin-left: 19px;
@@ -2692,29 +2692,29 @@ a.session-link:hover {
   padding: 0;
   list-style: none;
 }
-.todo-list li {
+.todo {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
+  min-height: 24px;
 }
-.todo-list li.done > span:last-child {
+.todo-list li.done .todo-text {
   color: var(--muted);
   text-decoration: line-through;
 }
 .todo-box {
   flex: none;
   position: relative;
-  top: 2px;
   width: 14px;
   height: 14px;
   border: 1.5px solid var(--line-strong);
   border-radius: 4px;
 }
-.todo-box[aria-checked="true"] {
+.todo[aria-checked="true"] .todo-box {
   border-color: var(--green);
   background: var(--green);
 }
-.todo-box[aria-checked="true"]::after {
+.todo[aria-checked="true"] .todo-box::after {
   content: "✓";
   position: absolute;
   inset: -3px 0 0;
