@@ -331,3 +331,42 @@ test("the standing retro workspace's chats run lean too, recorded under retro, n
   assert.deepEqual(r.record, { item: "retro", role: "retro", station: null });
   assert.equal(settingsOf(r.args).promptCacheTtl, "5m");
 });
+
+test("the builder's advisor goes in as --advisor, only from the factory's launch: never the owner's own", () => {
+  const advisorOf = (args) => {
+    const i = args.indexOf("--advisor");
+    return i < 0 ? null : args[i + 1];
+  };
+  const owner = { ...USER, advisorModel: "fable" };
+  // The owner's /advisor choice and any --advisor Orca passes are taken out.
+  const plain = leanArgs([...ORCA, "--advisor", "fable"], {
+    role: "builder",
+    user: owner,
+  }).args;
+  assert.equal(advisorOf(plain), null);
+  assert.equal(settingsOf(plain).advisorModel, undefined);
+  const advised = leanArgs(ORCA, {
+    role: "builder",
+    user: owner,
+    advisor: "claude-opus-5-5",
+  }).args;
+  assert.equal(advisorOf(advised), "claude-opus-5-5");
+  assert.equal(settingsOf(advised).advisorModel, undefined);
+  // From the launch the factory left, for the station's own role only.
+  const run = (l, item = at("build")) =>
+    sessionCommand(state(item), {
+      cwd: "/w/i694",
+      argv: ORCA,
+      real,
+      launches: () => l,
+    });
+  const l = {
+    role: "builder",
+    station: "build",
+    at: new Date().toISOString(),
+    advisor: "claude-opus-5-5",
+  };
+  assert.equal(advisorOf(run(l).lean), "claude-opus-5-5");
+  assert.equal(advisorOf(run({ ...l, role: "contract" }).lean), null);
+  assert.equal(advisorOf(run(l, at("verify")).lean), null);
+});

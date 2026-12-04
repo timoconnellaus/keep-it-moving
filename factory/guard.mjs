@@ -32,8 +32,11 @@ const CODE_WRITE =
 export const TEST_FILE =
   /(\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|\/e2e\/|\/test\/|\/tests\/|\/__tests__\/|\/acceptance\/)/;
 const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
-// Code mode's tool (the config's `sessions.codeMode`): its JavaScript runs shell commands, reads
-// and writes files outside the Bash sandbox, so its code is held to the Bash rules.
+// Code mode's tool (the config's `sessions.codeMode`). Measured 2026-12-04 (Claude Code 2.1.336):
+// its JavaScript runs in a sealed context (no require or import), and each tool it calls (Bash,
+// Read, Edit...) reaches this hook and the permissions as that tool, so the rules below hold
+// call by call; the REPL call itself may not reach the hook at all. Its code is still held to the
+// Bash rules here, in case a version sends it.
 const CODE_TOOL = "REPL";
 const isShell = (input) =>
   input.tool_name === "Bash" || input.tool_name === CODE_TOOL;

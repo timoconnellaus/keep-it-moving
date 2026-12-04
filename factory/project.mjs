@@ -20,7 +20,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { FINISHED } from "./machine.mjs";
+import { FINISHED, LIMITS } from "./machine.mjs";
+import { validateWork } from "./models.mjs";
 import { engineHome, POOL_NAME } from "./store.mjs";
 
 export const CONFIG = ".factory/config.mjs";
@@ -101,7 +102,7 @@ const KNOWN = {
   launchd: ["label", "log", "path"],
   kim: ["factory"],
   docs: ["readme", "roles"],
-  models: ["ids", "roles", "effort"],
+  models: ["ids", "roles", "effort", "byWork", "bySize"],
   scenarios: ["setup", "listTests"],
   "scenarios.listTests": ["script", "pattern"],
   ports: ["env", "browser", "scenarios"],
@@ -109,7 +110,7 @@ const KNOWN = {
   screens: ["words", "widths", "checks"],
   "screens.checks": ["files", "note"],
   guard: ["tests"],
-  ci: ["workflow"],
+  ci: ["workflow", "fixRounds"],
   deploy: ["run"],
   checks: ["built"],
   budget: ["item"],
@@ -471,7 +472,7 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       readme: docsReadme && root ? resolve(root, docsReadme) : docsReadme,
       roles: root ? resolve(root, docsRoles) : docsRoles,
     },
-    models: { ids, roles },
+    models: { ids, roles, ...validateWork(models, ids, bad) },
     commands,
     scenarios: {
       setup: str("scenarios.setup", scenarios.setup, commands.install ?? null),
@@ -487,7 +488,10 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       checks,
     },
     guard: { tests: regex("guard.tests", guard.tests, null) },
-    ci: { workflow: str("ci.workflow", ci.workflow, null) },
+    ci: {
+      workflow: str("ci.workflow", ci.workflow, null),
+      fixRounds: LIMITS.ciFixes,
+    },
     deploy,
     checks: { built },
   };
@@ -503,6 +507,12 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     else itemBudget = budgetSection.item;
   }
   config.budget = { item: itemBudget };
+  // How many CI fix rounds an item gets before it is held for the coordinator (machine.mjs).
+  if (ci.fixRounds !== undefined) {
+    if (!Number.isInteger(ci.fixRounds) || ci.fixRounds < 0)
+      bad("ci.fixRounds", "must be a whole number of rounds, e.g. 2");
+    else config.ci.fixRounds = ci.fixRounds;
+  }
   const effort = { ...ROLE_EFFORT };
   const rawEffort = section("models.effort", models.effort);
   for (const [r, e] of Object.entries(rawEffort)) {

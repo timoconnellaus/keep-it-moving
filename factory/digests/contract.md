@@ -10,6 +10,13 @@
   outputs. Its text goes to the builder and the verifier; the scenarios stay hidden. `map.md` (the
   files to change, the pattern to copy, the tests and how to run them) goes to the builder as a
   hint.
+- **Tag the work on `contract-ok`**: `--kind screens|risky|routine|docs --size small|normal|large`
+  (required the first time; refused without it). It picks each station's model from the project's
+  table (`models.byWork`, `models.bySize`): routine work, say, gets a Sonnet builder with Opus
+  advice. `screens`: the item has screens. `risky`: migrations, auth, audiences or permissions,
+  money, the factory's guard or crypto. `docs`: words only (docs, briefs, copy). `routine`:
+  everything else. Size by the work you mapped: `small` (a file or two), `normal`, `large` (many
+  files or packages, or a new mechanism). When in doubt between routine and risky, say risky.
 - The scenario runner checks out a commit in a clean worktree, sets it up and runs the commands:
   `factory scenarios <id> --sha main` shows they fail on today's main.
 - `contract-drift --prevent "…" --detail "…"` when the item no longer holds against main or needs

@@ -209,6 +209,10 @@ const contractOk = [
   "contract-ok",
   "--detail",
   "3 scenarios",
+  "--kind",
+  "routine",
+  "--size",
+  "normal",
   "--no-launch",
 ];
 

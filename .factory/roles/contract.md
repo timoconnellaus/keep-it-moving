@@ -86,7 +86,13 @@ at length to fill a gap only the coordinator or the owner can fill.
 
    Never name the scenarios' files or paste their code.
 
-9. **Hand over:** `factory event <id> contract-ok --detail "<n> scenarios"`.
+9. **Hand over, tagging the work:** `factory event <id> contract-ok --kind <kind> --size <size>
+--detail "<n> scenarios"`. The tag picks each station's model (`models.byWork` in
+   `.factory/config.mjs`). Kind: `screens` (the item has screens), `risky` (a Durable Object or
+   storage migration, auth or tokens, who may see or change what, billing, the factory's guard,
+   or crypto), `docs` (words only: docs, briefs, copy) or `routine` (everything else). Size, from
+   your map: `small` (a file or two), `normal`, or `large` (many files, or a new mechanism). In
+   doubt between routine and risky, say risky.
 
 **Called back with `scenarios-wrong`:** the item is built, and the verifier or CI fixer found
 your scenarios wrong (the finding is in your prompt). Fix the scenarios where the finding is right,
