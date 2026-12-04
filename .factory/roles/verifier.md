@@ -11,6 +11,10 @@ model from the builder. Don't trust its PR description: check.
    your findings name every failing example, not just the last.
 3. **Read the diff against the item** (`gh pr diff <N>`):
    - Every agreed example is met, and nothing outside the item was changed.
+   - The build has the interface the examples assume (in your prompt, from the contract's
+     `interface.md`): its names, inputs and outputs, as written. A scenario that fails because the
+     build named or shaped it differently is a bounce; one that calls something `interface.md`
+     doesn't name is the contract's (step 4).
    - It follows the code around it: routes through the hub's router and store, shared schemas in
      `src/shared`, the CLI a thin client, one user's data never reachable by another, no secret
      in code or logs.
