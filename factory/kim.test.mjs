@@ -379,3 +379,26 @@ test("history: the owner's summary, each check's returns counted apart, a factor
     },
   ]);
 });
+
+test("history: a built the coordinator let through without the project's checks says so", () => {
+  const s = state();
+  s.items["s91-1"] = {
+    ...s.items["s91-1"],
+    history: [
+      { at: "2026-12-04T01:00:00.000Z", event: "built", station: "verify" },
+      {
+        at: "2026-12-04T02:00:00.000Z",
+        event: "fixed",
+        station: "verify",
+        skipChecks: true,
+      },
+    ],
+  };
+  const h = toSnapshot(s, { plan, repo: "o/r" }).items.find(
+    (i) => i.id === "s91-1",
+  ).history;
+  assert.deepEqual(
+    h.map((e) => e.title),
+    ["Built", "CI fix pushed, checks skipped"],
+  );
+});

@@ -44,6 +44,10 @@ rules there are the factory's. If they conflict with anything in your memory, th
 - When an item reaches `merge`, run `factory merge <id>`. It refuses unless the verdict and green
   CI are for the PR's latest commit. Never merge any other way.
 - After a merge, run `factory reconcile`.
+- `built` and `fixed` run the project's checks (`checks.built`) and are refused while one fails.
+  Only you, outside an item's workspace, may send them with `--skip-checks` (kept in the item's
+  history), and only when the owner says so: for a check that is itself broken, not a failing
+  build.
 
 ## Deploys
 

@@ -125,6 +125,9 @@ export default {
   },
   guard: { tests: null },
   ci: { workflow: "ci.yml" },
+  checks: {
+    built: [{ run: "npm run api -- --check", fix: "npm run api" }],
+  },
 };
 ```
 
@@ -149,6 +152,7 @@ export default {
 | `screens.checks`                               | `{ files, note }`: the project's screen checks, which only a factory item may change                                                                                                                                                                          | none                                                         |
 | `guard.tests`                                  | which files are tests, which the CI fixer may not edit                                                                                                                                                                                                        | `.test.`, `.spec.`, `e2e/`, `test/`...                       |
 | `ci.workflow`                                  | the workflow whose runs on the main branch are its health                                                                                                                                                                                                     | every workflow                                               |
+| `checks.built`                                 | `[{ run, fix }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built")                                                                                                              | none                                                         |
 
 ### Stages
 
@@ -271,6 +275,24 @@ only those files (and the package.json list, `scenarios.listTests`). After a `sc
 the scenarios are already in the PR, so the next verdict's commit changes only what the contract
 fixed, and takes out a scenario file the factory added before that the manifest no longer names
 (renamed or removed). The commit is checked before it is pushed.
+
+## Checks before built
+
+Some checks are easy for a builder to miss, such as a test of generated files that only a wider
+run covers, and a miss costs a verify bounce. A project names them in `checks.built`, and the
+engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
+
+- **In the item's workspace, in order, stopping at the first failure.** Each `run` is a shell
+  command, run under the same macOS sandbox as `factory browser`, so the factory's home stays
+  hidden from the builder's code.
+- **A failure refuses the event:** it exits non-zero, the item stays at its station, and nothing is
+  saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it) and
+  the end of its output. Fix it, commit, and send the event again.
+- **`--skip-checks`** lets an event through without them. Only the coordinator or the owner may
+  use it, from outside every item's workspace, and the item's history keeps it (kim shows "checks
+  skipped").
+
+A project with no `checks.built` is unchanged.
 
 ## Verify
 

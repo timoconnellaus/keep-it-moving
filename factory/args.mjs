@@ -17,6 +17,7 @@ export const SWITCHES = [
   "--repeat",
   "--factory",
   "--no-agent",
+  "--skip-checks",
 ];
 
 export function flags(argv) {

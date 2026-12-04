@@ -7,7 +7,9 @@
 //   next                  the item to start next (respects the stopped line and parallelism)
 //   start <id>            create the item's Orca workspace and launch its contract session
 //   launch <id>           launch the session for the item's current station
-//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types)
+//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
+//                         built and fixed run the project's checks first ([--skip-checks], not
+//                         from an item's workspace)
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
 //   reconcile             check every open item against GitHub
 //   watch [--merge] [--feed] [--poll [--every <s>]]   the heartbeat: waits on kim's events (the
@@ -54,6 +56,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { flags } from "./args.mjs";
 import { browserCommand } from "./browser.mjs";
+import { checkRefusal, runChecks } from "./checks.mjs";
 import {
   closeGate,
   decisionGate,
@@ -1475,7 +1478,27 @@ const commands = {
       detail: words(f.detail),
       repeat: f.repeat === true,
     });
+    // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
+    // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
+    // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,
+    // and the skip is kept in the item's history.
+    const checked = ["built", "fixed"].includes(type);
+    if (f["skip-checks"] === true && !checked)
+      throw new TransitionError("--skip-checks is only for built and fixed");
+    const skipChecks = checked && f["skip-checks"] === true;
+    if (skipChecks && caller)
+      throw new TransitionError(
+        `--skip-checks may be sent only from outside an item's workspace (by the coordinator); run the project's checks and fix what they report`,
+      );
+    if (checked && !skipChecks && P.checks.built.length) {
+      const failed = runChecks(P.checks.built, {
+        cwd: item.worktree,
+        home: home(),
+      });
+      if (failed) throw new TransitionError(checkRefusal(type, failed));
+    }
     next = noteLast(next, {
+      skipChecks: skipChecks || null,
       summary: summary?.slice(0, 500),
       // Who found the scenarios wrong, for the contract's prompt.
       by: type === "scenarios-wrong" && caller ? role(caller) : null,
