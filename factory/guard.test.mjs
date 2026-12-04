@@ -214,3 +214,34 @@ test("a wildcard is matched against the home's path, never expanded on the disk"
   assert.match(ask(`ls /Users/x/.[a-c]*`), /closed to the builder/);
   assert.match(ask(`find /Users/**/scenarios`), /closed to the builder/);
 });
+
+test("code mode's REPL is held to the Bash rules: the home, slotted commands, the CI fixer's tests", () => {
+  assert.match(
+    decide(
+      call("REPL", {
+        code: 'await Read({ file_path: "/Users/x/.composable-os-factory/state.json" })',
+      }),
+      state("build"),
+      HOME,
+    ),
+    /closed to the builder/,
+  );
+  assert.match(
+    decide(
+      call("REPL", {
+        code: 'await writeFile("/w/factory-s91-2/packages/core/src/x.test.ts", "")',
+      }),
+      state("ci-fix"),
+      HOME,
+    ),
+    /may not change tests/,
+  );
+  assert.equal(
+    decide(
+      call("REPL", { code: 'await Read({ file_path: "src/x.test.ts" })' }),
+      state("ci-fix"),
+      HOME,
+    ),
+    null,
+  );
+});

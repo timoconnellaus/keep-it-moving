@@ -57,6 +57,11 @@ export const ROLE_MODELS = {
 // "Budget"; $7.56 for kim and $9.64 for Composable OS on 2026-12-04).
 export const ITEM_BUDGET = 30;
 
+// Each role's reasoning effort, passed to `orca agent launch --effort` (unset: Orca's default,
+// medium). The short, mechanical stations run low.
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const ROLE_EFFORT = { "ci-fixer": "low", retro: "low", reverify: "low" };
+
 export const COMMAND_NAMES = [
   "install",
   "test",
@@ -90,12 +95,13 @@ const KNOWN = {
     "deploy",
     "checks",
     "budget",
+    "sessions",
   ],
   paths: ["state", "home"],
   launchd: ["label", "log", "path"],
   kim: ["factory"],
   docs: ["readme", "roles"],
-  models: ["ids", "roles"],
+  models: ["ids", "roles", "effort"],
   scenarios: ["setup", "listTests"],
   "scenarios.listTests": ["script", "pattern"],
   ports: ["env", "browser", "scenarios"],
@@ -107,6 +113,7 @@ const KNOWN = {
   deploy: ["run"],
   checks: ["built"],
   budget: ["item"],
+  sessions: ["skills", "codeMode"],
 };
 
 const isObj = (v) =>
@@ -496,6 +503,32 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     else itemBudget = budgetSection.item;
   }
   config.budget = { item: itemBudget };
+  const effort = { ...ROLE_EFFORT };
+  const rawEffort = section("models.effort", models.effort);
+  for (const [r, e] of Object.entries(rawEffort)) {
+    if (!(r in ROLE_MODELS) && r !== "verifier")
+      bad(`models.effort.${r}`, "is not a role");
+    else if (e === null) delete effort[r];
+    else if (!EFFORTS.includes(e))
+      bad(`models.effort.${r}`, `must be one of ${EFFORTS.join(", ")}`);
+    else effort[r] = e;
+  }
+  config.models.effort = effort;
+  // Factory sessions (session.mjs): the project's own skills they may see (null: all of them;
+  // no one else's ever), and Claude Code's experimental code mode (off).
+  const sessions = section("sessions", raw.sessions);
+  let skills = null;
+  if (sessions.skills !== undefined && sessions.skills !== null) {
+    if (
+      !Array.isArray(sessions.skills) ||
+      !sessions.skills.every((n) => isStr(n))
+    )
+      bad("sessions.skills", "must be a list of skill names, or null for all");
+    else skills = sessions.skills;
+  }
+  if (sessions.codeMode !== undefined && typeof sessions.codeMode !== "boolean")
+    bad("sessions.codeMode", "must be true or false");
+  config.sessions = { skills, codeMode: sessions.codeMode === true };
   if (problems.length)
     throw new ConfigError(
       `${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`,

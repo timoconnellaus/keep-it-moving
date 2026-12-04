@@ -505,3 +505,44 @@ test("the verifier's model is the other model from the builder unless the config
     /models\.roles\.verifier/,
   );
 });
+
+test("each role's effort and the sessions' skills and code mode come from the config, with the engine's defaults", () => {
+  const c = validate({ name: "kim", repo: "me/kim" }, { root: "/r/kim" });
+  assert.deepEqual(c.models.effort, {
+    "ci-fixer": "low",
+    retro: "low",
+    reverify: "low",
+  });
+  assert.deepEqual(c.sessions, { skills: null, codeMode: false });
+  const own = validate(
+    {
+      name: "kim",
+      repo: "me/kim",
+      models: { effort: { verifier: "low", retro: null } },
+      sessions: { skills: ["write-extension"], codeMode: true },
+    },
+    { root: "/r/kim" },
+  );
+  assert.deepEqual(own.models.effort, {
+    "ci-fixer": "low",
+    reverify: "low",
+    verifier: "low",
+  });
+  assert.deepEqual(own.sessions, {
+    skills: ["write-extension"],
+    codeMode: true,
+  });
+  assert.throws(
+    () =>
+      validate(
+        {
+          name: "kim",
+          repo: "me/kim",
+          models: { effort: { builder: "huge" } },
+          sessions: { skills: "all", codeMode: "yes" },
+        },
+        { root: "/r/kim" },
+      ),
+    /models\.effort\.builder[\s\S]*sessions\.skills[\s\S]*sessions\.codeMode/,
+  );
+});

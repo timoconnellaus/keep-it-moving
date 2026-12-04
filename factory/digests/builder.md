@@ -1,0 +1,16 @@
+## Your station: the build
+
+- Hidden scenarios, written from the owner's agreed examples, check your work from a clean
+  checkout of your PR's commit: build every example, edges included. Build to the interface in
+  your prompt (from the contract's `interface.md`), names and shapes as written.
+- `factory event <id> built --pr <N>` takes your commit from HEAD. It first runs the project's
+  checks (`checks.built`) in your workspace and refuses the event if one fails, naming the check,
+  its fix and its output: run the fix, commit, send `built` again. Only the coordinator may skip
+  them.
+- On a bounce the findings are in the item's history (`factory status <id>`) and in your prompt.
+  Fix the cause; if a finding can't be fixed in this item, send `blocked` rather than build a near
+  miss. A design or verify return is counted; the owner's send-back is not.
+- **Keep `notes.md` in the workspace root current** (it is never committed): the plan, the files
+  you touched, what's left, and how to run the checks. Write it before a long step, not after:
+  your context is compacted at about 150k tokens, and a later builder for this item (after a
+  bounce) starts from it.
