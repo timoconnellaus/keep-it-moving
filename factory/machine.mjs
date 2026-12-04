@@ -25,9 +25,14 @@ export const STATIONS = [
   "ci", // waiting for CI on the verified commit
   "ci-fix",
   "merge",
+  "deployable", // merged, waiting for the owner's Deploy (only when the config has `deploy`)
   "done",
   "dropped",
 ];
+
+// Where an item's work is over: merged (waiting to deploy, or done) or dropped. Its workspace is
+// cleaned up, its quick retro runs, and it no longer takes a place on the line.
+export const FINISHED = ["deployable", "done", "dropped"];
 
 const at = () => new Date().toISOString();
 
@@ -306,9 +311,19 @@ export function apply(item, e) {
         detail: e.sha,
       });
 
+    // Merged. A project with a deploy (its config's `deploy`) holds it at deployable until the
+    // owner's Deploy has shipped it; without one, it is done.
     case "merged":
       expect(item, "merge", "ci");
-      return move(item, "done", "merged", { detail: e.sha });
+      return move(item, e.deploy ? "deployable" : "done", "merged", {
+        detail: e.sha,
+      });
+
+    // The owner's Deploy shipped main with this item in it. A failed deploy is no event: the item
+    // stays at deployable for the next one.
+    case "deployed":
+      expect(item, "deployable");
+      return move(item, "done", "deployed", { detail: e.sha });
 
     case "blocked":
       // A session that can't finish its station hands the item to the owner, saying why.
@@ -334,11 +349,7 @@ export function apply(item, e) {
       // is counted on its own and doesn't use up the verifier's or the design check's returns.
       if (!item.waiting)
         throw new TransitionError(`${item.id} is not waiting for the owner`);
-      if (
-        ["queued", "contract", "mockup", "done", "dropped"].includes(
-          item.station,
-        )
-      )
+      if (["queued", "contract", "mockup", ...FINISHED].includes(item.station))
         throw new TransitionError(
           `${item.id} at ${item.station} has nothing built to send back`,
         );

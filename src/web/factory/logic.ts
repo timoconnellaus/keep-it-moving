@@ -64,6 +64,61 @@ export function lineView(
   };
 }
 
+// -------------------------------------------------------------------- deploy
+
+export interface DeployView {
+  /** The items merged and waiting for the owner's Deploy, in the snapshot's order. */
+  items: Array<{ id: string; title: string }>;
+  /** "8 merged, waiting to deploy". */
+  heading: string;
+  /**
+   * ready: Deploy; running: the engine is deploying, or hasn't taken the
+   * owner's press yet (the button says Deploying); failed: the last deploy
+   * failed (Retry).
+   */
+  status: "ready" | "running" | "failed";
+  /** When the last deploy failed, while it is the latest. */
+  failedAt: string | null;
+}
+
+/**
+ * The deploy banner at the top of the floor: shown only while merged items
+ * wait to deploy. The owner's press is pending while it is newer than the
+ * engine's last push and its last deploy, so the button says Deploying
+ * until the engine has it.
+ */
+export function deployView(
+  view: Pick<FactoryView, "state" | "owner" | "pushedAt">,
+): DeployView | null {
+  const deploy = view.state?.deploy;
+  const items = view.state?.items ?? [];
+  const waiting = new Set(deploy?.waiting ?? []);
+  if (!deploy || !waiting.size) return null;
+  const shown = items
+    .filter((item) => waiting.has(item.id))
+    .map((item) => ({ id: item.id, title: item.title }));
+  const asked = view.owner.deploy?.at ?? null;
+  // Pressed since the engine last pushed: it hasn't taken the press yet. Any
+  // push after it (the deploy running, or the engine leaving the request)
+  // says what is so.
+  const pending =
+    asked !== null &&
+    (!view.pushedAt || Date.parse(asked) > Date.parse(view.pushedAt)) &&
+    (!deploy.last || Date.parse(asked) > Date.parse(deploy.last.at));
+  const status =
+    deploy.running || pending
+      ? "running"
+      : deploy.last && !deploy.last.ok
+        ? "failed"
+        : "ready";
+  return {
+    items: shown,
+    heading: `${waiting.size} merged, waiting to deploy`,
+    status,
+    failedAt: status === "failed" ? deploy.last!.at : null,
+  };
+}
+
 // --------------------------------------------------------------------- items
 
 /** you: it waits for the owner; agent: a session has it; queued; done. */
@@ -76,7 +131,9 @@ export function itemState(
   if (view.waiting.some((thing) => thing.item === item.id)) return "you";
   const stations = view.state?.stations ?? [];
   const station = stations.find((known) => known.id === item.station);
-  if (station?.terminal) return "done";
+  // Merged and waiting to deploy: no session has it, its work is done.
+  if (station?.terminal || view.state?.deploy?.waiting.includes(item.id))
+    return "done";
   // The first station is where items wait their turn.
   return stations[0]?.id === item.station ? "queued" : "agent";
 }

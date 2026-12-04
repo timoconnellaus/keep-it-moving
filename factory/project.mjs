@@ -76,6 +76,7 @@ const KNOWN = {
     "screens",
     "guard",
     "ci",
+    "deploy",
   ],
   paths: ["state", "home"],
   launchd: ["label", "log", "path"],
@@ -90,6 +91,7 @@ const KNOWN = {
   "screens.checks": ["files", "note"],
   guard: ["tests"],
   ci: ["workflow"],
+  deploy: ["run"],
 };
 
 const isObj = (v) =>
@@ -323,6 +325,20 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       );
   }
 
+  // The owner's Deploy: a merged item waits at deployable until it runs. None, and merge is done.
+  let deploy = null;
+  if (raw.deploy !== undefined && raw.deploy !== null) {
+    const d = section("deploy", raw.deploy);
+    if (isObj(raw.deploy)) {
+      if (!isStr(d.run))
+        bad(
+          "deploy.run",
+          'is needed: the shell command that deploys, e.g. "npm ci && npm run deploy"',
+        );
+      else deploy = { run: d.run };
+    }
+  }
+
   const guard = section("guard", raw.guard);
   const ci = section("ci", raw.ci);
   const docsReadme = str("docs.readme", docs.readme, null);
@@ -365,6 +381,7 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     },
     guard: { tests: regex("guard.tests", guard.tests, null) },
     ci: { workflow: str("ci.workflow", ci.workflow, null) },
+    deploy,
   };
   if (problems.length)
     throw new ConfigError(

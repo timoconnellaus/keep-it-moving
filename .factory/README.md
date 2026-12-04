@@ -56,9 +56,13 @@ An item may change the engine itself (`factory/`). Take care:
 
 ## Deploys
 
-Merging does not deploy. A merged item waits for a deploy the owner presses: once the owner says
-go, the coordinator runs `npm run deploy` (build, then `wrangler deploy`) from an up-to-date
-`main`. No session deploys on its own.
+Merging does not deploy. A merged item waits for a deploy the owner presses, and no session deploys
+on its own. The engine can hold merged items at its Deployable station and run the deploy itself
+when the owner presses Deploy on kim's floor (the engine's README, "Deploys"), once the config says
+how: `deploy: { run: "npm ci && npm run deploy" }` (build, then `wrangler deploy`, from a clean
+checkout of `main`). The config doesn't set it yet: an engine from before Deployable refuses a
+config with `deploy`, so add it only after `factory install` has run with that engine. Until then,
+once the owner says go, the coordinator runs `npm run deploy` from an up-to-date `main`.
 
 ## The owner's settings
 
