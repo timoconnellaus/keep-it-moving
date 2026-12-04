@@ -232,6 +232,8 @@ function project(items, { stages = null } = {}) {
     PATH: `${bin}:${process.env.PATH}`,
     FACTORY_ENGINE_HOME: engine,
     FACTORY_NO_RETRO: "1",
+    // The engine's scenario run at verify runs before the command returns, not in the background.
+    FACTORY_VERIFY_INLINE: "1",
     FAKE_GH_FILE: ghFile,
     FAKE_ORCA_LOG: orcaLog,
   };
@@ -428,6 +430,17 @@ test("5. Given an item held as a factory fault on #714 and #715, when reconcile 
   assert.ok(p.item("i701").waiting, "released while #715 is still open");
   assert.equal(p.launches().length, 0);
 
+  // Scenarios that pass: the engine runs them before it launches the verifier (README, "Verify").
+  const scen = join(p.base, ".home", "scenarios", "i701");
+  mkdirSync(scen, { recursive: true });
+  writeFileSync(join(scen, "ok.txt"), "ok\n");
+  writeFileSync(
+    join(scen, "manifest.json"),
+    JSON.stringify({
+      files: [{ from: "ok.txt", to: "checks/factory-i701.txt" }],
+      commands: ["true"],
+    }),
+  );
   p.gh((d) => (d.issues[715] = "CLOSED"));
   ok(p.owner("reconcile"));
   const item = p.item("i701");

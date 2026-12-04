@@ -29,7 +29,8 @@ export class ConfigError extends Error {}
 
 // The models a role may name, and what each role runs on unless the config says otherwise. The
 // verifier is the other model from the builder (machine.mjs, verifierModel) unless the config's
-// `models.roles.verifier` names one.
+// `models.roles.verifier` names one. `judge` is the verifier's short session on a failed scenario
+// run, and `reverify` its session on a CI fix after a reviewed build (README.md, "Verify").
 export const MODEL_IDS = {
   opus: "claude-opus-5-5",
   fable: "claude-fable-5-2",
@@ -43,6 +44,8 @@ export const ROLE_MODELS = {
   design: "fable",
   "ci-fixer": "sonnet",
   retro: "opus",
+  judge: "opus",
+  reverify: "sonnet",
 };
 
 // The commands a project names for its sessions (they go in every session's prompt). Any other

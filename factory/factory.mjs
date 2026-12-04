@@ -6,11 +6,14 @@
 //   add <stage>.<step> | issue <n> | brief <id> --title <t> --file <md>   [--kind bug|change|factory] [--screens] [--mockup-agreed] [--builder opus|fable] [--urgent]
 //   next                  the item to start next (respects the stopped line and parallelism)
 //   start <id>            create the item's Orca workspace and launch its contract session
-//   launch <id>           launch the session for the item's current station
+//   launch <id> [--mode review|judge|reverify]   launch the session for the item's current
+//                         station; at verify, the engine's scenario run first (verify-run)
 //   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
 //                         built and fixed run the project's checks first ([--skip-checks], not
 //                         from an item's workspace)
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
+//   verify-run <id> [--sha <sha>]   the engine's own scenario run at verify, before any verifier
+//                         session (launch starts it in the background; README, "Verify")
 //   reconcile             check every open item against GitHub
 //   watch [--merge] [--feed] [--poll [--every <s>]]   the heartbeat: waits on kim's events (the
 //                         owner's decisions, ranking and line, GitHub's CI and merges) and
@@ -46,7 +49,7 @@
 //   where <path>          the item and role for a path
 //   config                the project's config, checked, as the engine reads it
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -89,6 +92,7 @@ import {
   TransitionError,
   troubles,
   verifierModel,
+  verifyMode,
   HOLD_CLASSES,
   waitingBehind,
   behindLine,
@@ -106,6 +110,7 @@ import {
   readManifest,
   registerScriptTests,
   runScenarios,
+  serverDidNotStart,
   targetProblem,
   unregisterScriptTests,
   walkthroughProblem,
@@ -1042,7 +1047,7 @@ const readmes = () =>
 const commandLines = () =>
   Object.entries(P.commands).map(([name, line]) => `${name} \`${line}\``);
 
-function rolePrompt(item, r) {
+function rolePrompt(item, r, mode = null) {
   const file = join(P.docs.roles, `${r}.md`);
   const brief = existsSync(file) ? readFileSync(file, "utf8") : "";
   const src = item.source?.stage
@@ -1112,6 +1117,7 @@ function rolePrompt(item, r) {
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
+    ...(r === "verifier" ? verifyBrief(item, mode ?? "review") : []),
     ...(r === "contract" && last?.event === "scenarios-wrong"
       ? [
           "",
@@ -1122,6 +1128,64 @@ function rolePrompt(item, r) {
     "",
     brief,
   ].join("\n");
+}
+
+// The engine has run the hidden scenarios before the verifier's session (verify-run), so the
+// session starts from the result: what it is there to do in each mode (machine.mjs, verifyMode).
+// This goes before the role's brief and replaces its step that runs the scenarios.
+function verifyBrief(item, mode) {
+  const run = item.scenarioRun ?? null;
+  const sha = run?.sha ?? item.head ?? "<the PR's head>";
+  const when = run?.at ? ` (${run.at})` : "";
+  const took =
+    run?.started && run?.at
+      ? `, in ${Math.round((Date.parse(run.at) - Date.parse(run.started)) / 1000)}s`
+      : "";
+  const noRerun = `The engine already ran the hidden scenarios from a clean checkout: don't run \`factory scenarios ${item.id}\` yourself (it is this brief's answer to your role's step that runs them) unless you have a reason to run them again, such as a run you think was flaky.`;
+  if (mode === "judge") {
+    const report =
+      run?.report && existsSync(run.report)
+        ? readFileSync(run.report, "utf8").slice(0, REPORT_MAX)
+        : "(the failure report is missing: run factory scenarios to see it)";
+    return [
+      "",
+      `## The hidden scenarios failed at ${sha}${when}`,
+      "",
+      noRerun,
+      "",
+      "You are a short judge, not the full review: decide what the failure means and stop. Don't review the rest of the diff for quality; that happens once the scenarios pass.",
+      `- The build is wrong (it doesn't do what the examples say, or doesn't have the interface they assume): \`factory event ${item.id} verify-fail --summary ... --detail ...\`, naming every failing example and what the builder must change.`,
+      `- A scenario is wrong (it asserts what the agreed examples never said, calls what the interface doesn't name, or doesn't typecheck): \`factory event ${item.id} scenarios-wrong --summary ... --detail ...\`.`,
+      `- The run itself broke (the machine, a port, a tool, not the item): \`factory event ${item.id} blocked --class factory ...\`.`,
+      "",
+      "The failure report (the step that failed, its test runner's failures first):",
+      "",
+      "```",
+      report,
+      "```",
+    ];
+  }
+  if (mode === "reverify") {
+    const from = item.verified ?? "<the verified commit>";
+    return [
+      "",
+      `## A CI fix after a reviewed build: the hidden scenarios passed at ${sha}${when}${took}`,
+      "",
+      noRerun,
+      "",
+      `A verifier already reviewed the build at ${from}. Read only what changed since: \`git log --oneline ${from}..${sha}\` and \`git diff ${from}..${sha}\` (a merge of ${P.mainBranch} brings ${P.mainBranch}'s changes too: judge the fix and how it resolved any conflict, \`git show --remerge-diff <merge>\`). Don't review the rest of the PR again.`,
+      `- The fix is sound, and no test was weakened, skipped or deleted to pass (the CI fixer may not edit tests): \`factory event ${item.id} verify-pass --sha ${sha}\`.`,
+      `- Otherwise: \`factory event ${item.id} verify-fail --summary ... --detail ...\`.`,
+    ];
+  }
+  return [
+    "",
+    `## The hidden scenarios passed at ${sha}${when}${took}`,
+    "",
+    noRerun,
+    "",
+    `Your job is the review: the diff against the item, its spec and its examples; tests missing for the new behaviour or unable to tell its cases apart; and quality, by your role's checklist. Then \`factory event ${item.id} verify-pass --sha ${sha}\` or verify-fail.`,
+  ];
 }
 
 const ROLE_EVENTS = {
@@ -1135,20 +1199,30 @@ const ROLE_EVENTS = {
 
 // A role's model: the project's (its config's `models.roles`), but the builder's is the item's
 // own and the verifier's is the config's, or else the other model from the builder's.
-const ROLE_MODEL = (item, r) =>
+// The verifier's judge and re-verify sessions have their own (`models.roles.judge`, `reverify`).
+const ROLE_MODEL = (item, r, mode = null) =>
   r === "builder"
     ? (item.builderModel ?? P.models.roles.builder)
-    : r === "verifier"
-      ? (P.models.roles.verifier ?? verifierModel(item))
-      : P.models.roles[r];
+    : r === "verifier" && ["judge", "reverify"].includes(mode)
+      ? P.models.roles[mode]
+      : r === "verifier"
+        ? (P.models.roles.verifier ?? verifierModel(item))
+        : P.models.roles[r];
 
-function launch(item, { dryRun } = {}) {
+// The station's session. At verify the engine runs the scenarios first (verify-run, in the
+// background), and that run launches the verifier in the mode its result calls for; `mode` is
+// that launch. A dry run shows the session's launch (the review, unless `mode` says otherwise).
+function launch(item, { dryRun, mode = null } = {}) {
   const r = role(item);
   if (!r || r === "idle")
     throw new Error(`${item.id} at ${item.station} has no session to launch`);
   if (!item.worktree)
     throw new Error(`${item.id} has no workspace yet: run start`);
-  const model = P.models.ids[ROLE_MODEL(item, r)];
+  if (mode && !["review", "judge", "reverify"].includes(mode))
+    throw new Error(`--mode is review, judge or reverify, not ${mode}`);
+  if (r === "verifier" && !mode && !dryRun) return startVerifyRun(item);
+  if (r === "verifier") mode ??= "review";
+  const model = P.models.ids[ROLE_MODEL(item, r, mode)];
   const args = [
     "agent",
     "launch",
@@ -1159,14 +1233,115 @@ function launch(item, { dryRun } = {}) {
     "--model",
     model,
     "--prompt",
-    rolePrompt(item, r),
+    rolePrompt(item, r, mode),
     "--json",
   ];
-  if (dryRun) return { role: r, model, args };
+  if (dryRun) return { role: r, model, args, ...(mode ? { mode } : {}) };
   guardWorkspace(item.worktree, { role: r, id: item.id });
   sh("orca", args);
   return { role: r, model };
 }
+
+// The engine's scenario run at verify (README.md, "Verify"). Every verifier launch starts it
+// instead of a session: the run goes in the background (a scenario run takes minutes, longer than
+// the command that moved the item to verify may wait), and launches the session its result calls
+// for. FACTORY_VERIFY_INLINE runs it before returning, for tests.
+const verifyMark = (id) => join(home(), "runs", `${id}.verify-run.json`);
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+};
+// A failure report goes into the judge's prompt whole, up to this many characters.
+const REPORT_MAX = 40_000;
+
+function startVerifyRun(item) {
+  const mark = verifyMark(item.id);
+  try {
+    const m = JSON.parse(readFileSync(mark, "utf8"));
+    if (m.pid && alive(m.pid))
+      return { role: "scenario run (already running)", model: "the engine" };
+  } catch {
+    // No run going.
+  }
+  mkdirSync(dirname(mark), { recursive: true });
+  const args = [import.meta.filename, "verify-run", item.id, "--project", ROOT];
+  if (process.env.FACTORY_VERIFY_INLINE) {
+    const r = spawnSync(process.execPath, args, {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    process.stdout.write(r.stdout ?? "");
+    process.stderr.write(r.stderr ?? "");
+    return { role: "scenario run", model: "the engine" };
+  }
+  const out = openSync(join(home(), "runs", `${item.id}.verify-run.log`), "a");
+  try {
+    const child = spawn(process.execPath, args, {
+      cwd: ROOT,
+      detached: true,
+      stdio: ["ignore", out, out],
+    });
+    writeFileSync(
+      mark,
+      JSON.stringify({ pid: child.pid, at: new Date().toISOString() }),
+    );
+    child.unref();
+  } finally {
+    closeSync(out);
+  }
+  return { role: "scenario run", model: "the engine" };
+}
+
+// One scenario run at `sha`, for the item: its result, or the error that kept it from running.
+// The failing step's report is written beside the run's log.
+function scenarioRun(item, sha) {
+  const started = new Date().toISOString();
+  try {
+    const { failure, ...result } = runScenarios({
+      id: item.id,
+      sha,
+      repoRoot: ROOT,
+      setup: P.scenarios.setup,
+      ports: P.ports,
+      own: item.scenarioFiles ?? [],
+      run: P.run,
+    });
+    const run = { ...result, started };
+    if (failure) {
+      run.failed = failure.command;
+      run.report = join(
+        home(),
+        "runs",
+        `${item.id}-${sha.slice(0, 12)}.report.txt`,
+      );
+      writeFileSync(run.report, failureReport(failure));
+    }
+    return { run, failure, error: null };
+  } catch (err) {
+    return { run: null, failure: null, error: err };
+  }
+}
+
+// Why a run couldn't start (the checkout, its setup, the web server), or null when it ran.
+function notStarted({ run, failure, error }) {
+  if (error) return String(error.stderr || error.message).trim();
+  if (failure && failure.command === P.scenarios.setup)
+    return `the checkout's setup failed: ${failure.command} (exit ${failure.exit})`;
+  if (failure && serverDidNotStart(failure.output))
+    return `the web server didn't start: ${failure.command} (exit ${failure.exit})`;
+  return run ? null : "the run gave no result";
+}
+
+const tail = (text, n = 40) =>
+  String(text ?? "")
+    .trimEnd()
+    .split("\n")
+    .slice(-n)
+    .join("\n");
 
 // After the verdict, the verified scenarios join the PR as regression tests. That commit adds only
 // the scenario files, exactly as run, so the verdict moves to it; anything else means verifying again.
@@ -1795,7 +1970,10 @@ const commands = {
   launch(f) {
     const item = load().items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
-    const l = launch(item, { dryRun: f["dry-run"] });
+    const l = launch(item, {
+      dryRun: f["dry-run"],
+      mode: typeof f.mode === "string" ? f.mode : null,
+    });
     console.log(
       f["dry-run"]
         ? JSON.stringify(l, null, 2)
@@ -1901,7 +2079,12 @@ const commands = {
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
     let next = apply(item, {
       type,
-      model: type === "verify-pass" ? ROLE_MODEL(item, "verifier") : undefined,
+      model:
+        type !== "verify-pass"
+          ? undefined
+          : !caller && typeof f.model === "string"
+            ? f.model
+            : ROLE_MODEL(item, "verifier"),
       sha: f.sha,
       pr: f.pr ? Number(f.pr) : undefined,
       detail: words(f.detail),
@@ -2014,6 +2197,124 @@ const commands = {
     );
     if (result.videos) console.log(`walkthrough videos saved for the owner`);
     if (!result.passed) process.exitCode = 1;
+  },
+
+  // The engine's scenario run at verify, before any verifier session (README.md, "Verify"): it
+  // runs the scenarios at the PR's head, retrying once a run that couldn't start, records the run,
+  // then passes the item with no session, or launches the verifier to judge the failure, to
+  // re-verify a CI fix, or to review the build. A run that couldn't start twice holds the item as
+  // a factory problem, with no session.
+  "verify-run"(f) {
+    const id = f._[0];
+    const first = load().items[id];
+    if (!first) throw new Error(`no item ${id}`);
+    if (first.station !== "verify" || first.waiting) {
+      console.log(`${id} is no longer waiting for its scenario run`);
+      return;
+    }
+    const mark = verifyMark(id);
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(
+      mark,
+      JSON.stringify({ pid: process.pid, at: new Date().toISOString() }),
+    );
+    try {
+      let sha = f.sha ?? null;
+      if (!sha && first.pr)
+        try {
+          sha = JSON.parse(
+            gh(["pr", "view", String(first.pr), "--json", "headRefOid"]),
+          ).headRefOid;
+        } catch (err) {
+          console.error(
+            `(couldn't read PR #${first.pr}'s head: ${err.message.split("\n")[0]})`,
+          );
+        }
+      sha ??= first.head ?? null;
+      let out = null;
+      let why = sha ? null : "the item has no PR and no commit to run";
+      for (let attempt = 1; sha && attempt <= 2; attempt++) {
+        console.log(
+          `running ${id}'s scenarios at ${sha} from a clean checkout${attempt > 1 ? " (again)" : ""}`,
+        );
+        out = scenarioRun(first, sha);
+        why = notStarted(out);
+        if (!why) break;
+        console.log(`the run couldn't start: ${why.split("\n")[0]}`);
+      }
+      // The state as it is now: the item may have moved on while the scenarios ran.
+      const s = load();
+      const item = s.items[id];
+      if (!item || item.station !== "verify" || item.waiting) {
+        console.log(
+          `${id} moved on while its scenarios ran: nothing more to do`,
+        );
+        return;
+      }
+      if (why) {
+        const detail = [
+          `The engine's scenario run${sha ? ` at ${sha}` : ""} couldn't start, twice: ${why.split("\n")[0]}`,
+          "",
+          "```",
+          tail(out?.failure ? failureReport(out.failure) : why),
+          "```",
+          "",
+          ...(out?.run?.log ? [`The run's whole log: ${out.run.log}`] : []),
+          "If the build itself broke the setup or the web server, send it back to the builder with that finding; otherwise fix the machine and resolve the hold.",
+        ].join("\n");
+        const summary = "The checks on the owner's examples couldn't start.";
+        s.items[id] = noteLast(
+          apply(item, {
+            type: "blocked",
+            class: "factory",
+            sha: sha ?? undefined,
+            summary: `the scenario run couldn't start (${why.split("\n")[0].slice(0, 200)})`,
+            prevent: "a scenario run that starts every time on this machine",
+            detail,
+          }),
+          { summary, factory: true },
+        );
+        save(s);
+        console.log(print(s.items[id]));
+        return;
+      }
+      const run = { ...out.run, by: "engine" };
+      const mode = verifyMode(item, run);
+      s.items[id] = { ...item, scenarioRun: run };
+      save(s);
+      console.log(
+        `${run.passed ? "PASS" : `FAIL (${run.failed})`} at ${sha}: ${
+          {
+            judge: "the verifier judges the failure",
+            pass: "the build a verifier reviewed is unchanged: verify-pass, no session",
+            reverify:
+              "a CI fix: the re-verify reads the diff since the reviewed commit",
+            review: "the verifier reviews the build",
+          }[mode]
+        }`,
+      );
+      if (mode === "pass")
+        try {
+          commands.event({
+            _: [id, "verify-pass"],
+            sha,
+            model: "engine",
+            detail: `the hidden scenarios passed at ${sha}, and the build is the one verified before`,
+          });
+          return;
+        } catch (err) {
+          // The pass couldn't be recorded (the adoption refused, say): a verifier looks instead.
+          console.error(
+            `(couldn't pass ${id} with no session: ${err.message.split("\n")[0]}; the verifier reviews it)`,
+          );
+        }
+      const l = launch(load().items[id], {
+        mode: mode === "pass" ? "review" : mode,
+      });
+      console.log(`launched ${l.role} (${mode}) for ${id} on ${l.model}`);
+    } finally {
+      rmSync(mark, { force: true });
+    }
   },
 
   reconcile() {
