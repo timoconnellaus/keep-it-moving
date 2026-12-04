@@ -54,10 +54,7 @@ describe("interview chat", () => {
   it("wakes a parked wait with the user's message, delivered once", async () => {
     const { app, session, questions, ask, browser } = await interview();
     const started = Date.now();
-    const pending = app.inject({
-      method: "GET",
-      url: `/api/sessions/${session.id}/wait?idle=60000&timeout=10000`,
-    });
+    const pending = app.wait(session.id, "idle=60000&timeout=10000");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await browser()).agentWatching).toBe(true);
     const sent = (
@@ -92,12 +89,7 @@ describe("interview chat", () => {
       }),
     ]);
 
-    const again = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?idle=0&timeout=100`,
-      })
-    ).json();
+    const again = (await app.wait(session.id, "idle=0&timeout=100")).json();
     expect(again.events).toEqual([]);
     expect(again.messages).toEqual([]);
   });
@@ -105,12 +97,7 @@ describe("interview chat", () => {
   it("carries a message about the whole interview without a question", async () => {
     const { app, session, ask } = await interview();
     await ask({ text: "Actually, focus on the mobile app." });
-    const batch = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?idle=0&timeout=2000`,
-      })
-    ).json();
+    const batch = (await app.wait(session.id, "idle=0&timeout=2000")).json();
     expect(batch.messages).toEqual([
       expect.objectContaining({
         text: "Actually, focus on the mobile app.",
@@ -150,12 +137,7 @@ describe("interview chat", () => {
     ).toHaveLength(2);
 
     // The wait collects the user's message, not the agent's reply.
-    const batch = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?idle=0&timeout=2000`,
-      })
-    ).json();
+    const batch = (await app.wait(session.id, "idle=0&timeout=2000")).json();
     expect(batch.messages.map((m: { text: string }) => m.text)).toEqual([
       "Why two questions?",
     ]);

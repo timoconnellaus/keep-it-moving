@@ -71,6 +71,11 @@ function project(station, { built = {}, scenarios = {}, extra = {} } = {}) {
         commands: ["true"],
       }),
     );
+    // The contract's interface.md, which contract-ok needs (i63).
+    writeFileSync(
+      join(d, "interface.md"),
+      "# Interface\n\n- `app.run(input)` returns the result.\n",
+    );
   };
   writeScenarios(scenarios);
   const item = {

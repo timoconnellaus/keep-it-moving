@@ -55,12 +55,7 @@ async function interview() {
       payload,
     });
   const wait = async () =>
-    (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?idle=0&timeout=2000`,
-      })
-    ).json();
+    (await app.wait(session.id, "idle=0&timeout=2000")).json();
   return {
     app,
     store,

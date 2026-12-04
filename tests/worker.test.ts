@@ -16,7 +16,11 @@ import { link } from "../src/worker/links.js";
 import { plans, updatePlan } from "../src/worker/plans.js";
 import { pushLinked } from "../src/worker/push.js";
 import { STRIPE_API } from "../src/worker/stripe.js";
-import { ACCEPTED_SOCKET, hubHarness } from "./helpers/harness.js";
+import {
+  ACCEPTED_SOCKET,
+  hubHarness,
+  socketResult,
+} from "./helpers/harness.js";
 
 const ORIGIN = "https://kim.test";
 const OWNER = "owner@example.com";
@@ -67,9 +71,33 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 const closers: Array<() => void> = [];
+// Every hub the tests made, to find the agent socket the Worker accepted.
+const madeHubs: Array<ReturnType<typeof hubHarness>> = [];
 afterEach(() => {
   while (closers.length) closers.pop()?.();
+  madeHubs.length = 0;
 });
+
+// An agent waits through the Worker over its socket, as the CLI does: the batch.
+async function socketWait(
+  agent: (path: string, init?: RequestInit) => Promise<Response>,
+  sessionId: string,
+  query: string,
+) {
+  const response = await agent(
+    `/api/sessions/${sessionId}/socket?mode=wait&${query}`,
+    { headers: { upgrade: "websocket" } },
+  );
+  const accepted = response.headers.get(ACCEPTED_SOCKET);
+  const socket = madeHubs
+    .flatMap((hub) => hub.agents.all)
+    .find(
+      (each) =>
+        String(each.id) === accepted && each.watch.sessionId === sessionId,
+    );
+  if (!socket) throw new Error(`No socket opened: ${response.status}`);
+  return (await socketResult(socket)).json();
+}
 
 /** KV in memory, enough for sessions, key owners and the OAuth provider. */
 function memoryKv() {
@@ -148,6 +176,7 @@ function setup() {
             pushLinked: (skip) => pushLinked(env, workspace, skip),
           });
           hubs.set(name, hub);
+          madeHubs.push(hub);
           closers.push(() => {
             // Open agent sockets would be reviewed after the database closes.
             for (const socket of hub!.agents.list()) socket.disconnect();
@@ -621,6 +650,7 @@ describe("assigning an interview to someone else", () => {
       s.call(path, {
         ...init,
         headers: {
+          ...(init.headers as Record<string, string>),
           authorization: `Bearer ${annToken}`,
           "content-type": "application/json",
         },
@@ -700,9 +730,7 @@ describe("assigning an interview to someone else", () => {
       `/api/browser/${session.token}/questions/${questions[0]!.id}/answer`,
       { method: "POST", body: JSON.stringify({ answer: "The big one" }) },
     );
-    const batch = await (
-      await agent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(agent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({
         answer: "The big one",
@@ -829,6 +857,7 @@ describe("interviews sent to you, through your agent", () => {
         s.call(path, {
           ...init,
           headers: {
+            ...(init.headers as Record<string, string>),
             authorization: `Bearer ${token}`,
             "content-type": "application/json",
           },
@@ -919,9 +948,7 @@ describe("interviews sent to you, through your agent", () => {
       method: "POST",
       body: JSON.stringify({ answer: "Friday" }),
     });
-    const batch = await (
-      await annAgent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(annAgent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({ answer: "Friday", answeredBy: bobEmail }),
     ]);
@@ -986,9 +1013,7 @@ describe("interviews sent to you, through your agent", () => {
       body: JSON.stringify({ answer: "Friday" }),
     });
     // Nothing for Ann's agent yet, and nothing on her page.
-    const early = await (
-      await annAgent(`/api/sessions/${session.id}/wait?idle=0&timeout=300`)
-    ).json();
+    const early = await socketWait(annAgent, session.id, "idle=0&timeout=300");
     expect(early.answers).toEqual([]);
     const bobView = await (
       await call(`/api/browser/${session.token}/session`, { cookie: bob })
@@ -1001,9 +1026,7 @@ describe("interviews sent to you, through your agent", () => {
       body: JSON.stringify({ questionIds: questions.map((q) => q.id) }),
     });
     expect(await sentNow.json()).toEqual({ sent: 2 });
-    const batch = await (
-      await annAgent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(annAgent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({ answer: "Big", answeredBy: bobEmail }),
       expect.objectContaining({ answer: "Friday", answeredBy: bobEmail }),
@@ -1045,6 +1068,7 @@ describe("screenshots", () => {
         s.call(path, {
           ...init,
           headers: {
+            ...(init.headers as Record<string, string>),
             authorization: `Bearer ${token}`,
             "content-type": "application/json",
           },
@@ -1142,6 +1166,7 @@ describe("linked accounts", () => {
         s.call(path, {
           ...init,
           headers: {
+            ...(init.headers as Record<string, string>),
             authorization: `Bearer ${token}`,
             "content-type": "application/json",
           },
@@ -1308,9 +1333,7 @@ describe("linked accounts", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ answer: "The big one" }),
     });
-    const batch = await (
-      await agent(`/api/sessions/${session.id}/wait?idle=0&timeout=5000`)
-    ).json();
+    const batch = await socketWait(agent, session.id, "idle=0&timeout=5000");
     expect(batch.answers).toEqual([
       expect.objectContaining({ answer: "The big one", answeredBy: personal }),
     ]);
@@ -2586,6 +2609,203 @@ describe("pushes to linked accounts' devices", () => {
     });
     expect(await test.json()).toEqual({ ok: true, devices: 0 });
     expect(s.pushed).toEqual([]);
+  });
+});
+
+describe("a factory's files (i67)", () => {
+  // R2 in memory: a put reads its stream to the end, as R2 does; a get may ask for a range.
+  function streamingBucket() {
+    const objects = new Map<string, { bytes: Uint8Array; type?: string }>();
+    const puts: Array<{ key: string; streamed: boolean }> = [];
+    return {
+      objects,
+      puts,
+      async put(
+        key: string,
+        body: ReadableStream<Uint8Array> | Uint8Array,
+        options: { httpMetadata?: { contentType?: string } } = {},
+      ) {
+        const streamed = body instanceof ReadableStream;
+        const bytes = streamed
+          ? new Uint8Array(await new Response(body).arrayBuffer())
+          : new Uint8Array(body);
+        puts.push({ key, streamed });
+        objects.set(key, { bytes, type: options.httpMetadata?.contentType });
+        return { size: bytes.length };
+      },
+      async get(
+        key: string,
+        options: { range?: { offset: number; length: number } } = {},
+      ) {
+        const found = objects.get(key);
+        if (!found) return null;
+        const { offset = 0, length = found.bytes.length } = options.range ?? {};
+        return {
+          body: new Blob([found.bytes.slice(offset, offset + length)]).stream(),
+        };
+      },
+      async delete(keys: string | string[]) {
+        for (const key of [keys].flat()) objects.delete(key);
+      },
+    };
+  }
+
+  // The Worker, with every request it sends a hub recorded: its method, path and body's size.
+  async function made() {
+    const s = setup();
+    const bucket = streamingBucket();
+    (s.env as unknown as { BLOBS: unknown }).BLOBS = bucket;
+    const toHubs: Array<{ method: string; path: string; bytes: number }> = [];
+    type Stub = {
+      fetch: (input: RequestInfo, init?: RequestInit) => Promise<Response>;
+    };
+    const hub = s.env.HUB as unknown as { get: (id: unknown) => Stub };
+    const get = hub.get;
+    hub.get = (id) => {
+      const stub = get(id);
+      return {
+        fetch: async (input, init) => {
+          const request = new Request(input, init);
+          const bytes = request.body
+            ? (await request.clone().arrayBuffer()).byteLength
+            : 0;
+          toHubs.push({
+            method: request.method,
+            path: new URL(request.url).pathname,
+            bytes,
+          });
+          return stub.fetch(request);
+        },
+      };
+    };
+    const email = "files.owner@example.com";
+    const cookie = await s.signIn(email);
+    const { headers } = s.bearer(await s.cliToken(cookie));
+    const factory = (await (
+      await s.call("/api/sessions/factories", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ title: "App" }),
+      })
+    ).json()) as { id: string };
+    const put = (
+      blob: string,
+      bytes: Uint8Array,
+      type = "video/mp4",
+      as: Record<string, string> = headers,
+    ) =>
+      s.call(`/api/sessions/factories/${factory.id}/blobs/${blob}`, {
+        method: "PUT",
+        headers: {
+          ...as,
+          "content-type": type,
+          "content-length": String(bytes.length),
+        },
+        body: bytes as Uint8Array<ArrayBuffer>,
+      });
+    return { ...s, bucket, toHubs, email, cookie, headers, factory, put };
+  }
+
+  it("streams a 20 MB walkthrough to the bucket; the hub never reads its body", async () => {
+    const { bucket, toHubs, email, cookie, factory, put, call } = await made();
+    const video = new Uint8Array(20 * 1024 * 1024).fill(7);
+    const blob = "v".repeat(32);
+    toHubs.length = 0;
+    const uploaded = await put(blob, video);
+    expect(uploaded.status).toBe(200);
+    expect(await uploaded.json()).toMatchObject({ ok: true, id: blob });
+    const key = `user:${email}/factories/${factory.id}/${blob}`;
+    expect(bucket.objects.get(key)?.bytes.length).toBe(video.length);
+    expect(bucket.puts).toEqual([{ key, streamed: true }]);
+    // The hub was asked and told, with no file in either request.
+    expect(toHubs.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `GET /internal/factories/${factory.id}/blobs/${blob}/check`,
+      `POST /internal/factories/${factory.id}/blobs/${blob}`,
+    ]);
+    expect(toHubs.every(({ bytes }) => bytes === 0)).toBe(true);
+    // Sent again, it's there already: nothing goes to the bucket.
+    expect((await put(blob, video)).status).toBe(200);
+    expect(bucket.puts).toHaveLength(1);
+    // The owner's page reads it from the bucket, not the hub.
+    toHubs.length = 0;
+    const read = await call(
+      `/api/browser/factories/${factory.id}/blobs/${blob}`,
+      { cookie },
+    );
+    expect(read.status).toBe(200);
+    expect(read.headers.get("x-kim-content-type")).toBe("video/mp4");
+    expect(read.headers.get("x-kim-sealed")).toBe("0");
+    expect(read.headers.get("content-disposition")).toBe("attachment");
+    expect((await read.arrayBuffer()).byteLength).toBe(video.length);
+    expect(toHubs.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `GET /internal/factories/${factory.id}/blobs/${blob}`,
+    ]);
+  });
+
+  it("refuses someone else's file, and a file over the limit before it's read", async () => {
+    const { bucket, factory, put, call, signIn, cliToken, bearer } =
+      await made();
+    const blob = "a".repeat(32);
+    expect((await put(blob, new Uint8Array([1, 2, 3]))).status).toBe(200);
+    const stranger = await signIn("stranger.files@example.com");
+    // Their page can't read it, nor can their CLI write to the factory.
+    const theirs = await call(
+      `/api/browser/factories/${factory.id}/blobs/${blob}`,
+      { cookie: stranger },
+    );
+    expect(theirs.status).toBe(403);
+    const other = bearer(await cliToken(stranger)).headers;
+    expect(
+      (await put("b".repeat(32), new Uint8Array([1]), "video/mp4", other))
+        .status,
+    ).toBe(404);
+    // Their own factory doesn't have it, though its id is known.
+    const own = (await (
+      await call("/api/sessions/factories", {
+        method: "POST",
+        headers: { ...other, "content-type": "application/json" },
+        body: JSON.stringify({ title: "Theirs" }),
+      })
+    ).json()) as { id: string };
+    expect(
+      (
+        await call(`/api/browser/factories/${own.id}/blobs/${blob}`, {
+          cookie: stranger,
+        })
+      ).status,
+    ).toBe(404);
+    // Too big, by its length: refused, nothing stored.
+    const before = bucket.puts.length;
+    const big = await put("c".repeat(32), new Uint8Array(8));
+    expect(big.status).toBe(200);
+    const huge = await call(
+      `/api/sessions/factories/${factory.id}/blobs/${"e".repeat(32)}`,
+      {
+        method: "PUT",
+        headers: {
+          ...other,
+          "content-type": "video/mp4",
+          "content-length": String(26 * 1024 * 1024),
+        },
+        body: new Uint8Array(8),
+      },
+    );
+    expect(huge.status).toBe(413);
+    expect(bucket.puts.length).toBe(before + 1);
+  });
+
+  it("keeps a sealed file out of a factory that isn't encrypted", async () => {
+    const { bucket, factory, put, email } = await made();
+    const blob = "d".repeat(32);
+    const sealed = new TextEncoder().encode(`kimb1.${"k".repeat(11)}.rest`);
+    const refused = await put(blob, sealed);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: "This factory isn't encrypted; send the file as it is",
+    });
+    expect(
+      bucket.objects.has(`user:${email}/factories/${factory.id}/${blob}`),
+    ).toBe(false);
   });
 });
 
