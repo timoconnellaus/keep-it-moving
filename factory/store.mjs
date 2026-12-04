@@ -29,6 +29,8 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -95,15 +97,84 @@ export function load() {
       `the config's kim factory (${id}) isn't the state's (${s.kim.id}): fix kim.factory in the config`,
     );
   if (id && !s.kim?.id) s.kim = { ...s.kim, id, cursor: s.kim?.cursor ?? null };
+  loaded = clone(s);
   return s;
+}
+
+// What this process last read or wrote, so a save changes only what this process changed.
+let loaded = null;
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Several processes write the state at once (every session's `factory event`, the heartbeat,
+// feed): a plain write-what-I-loaded loses another's change made in between (2026-12-04: i711's
+// `built` was lost, so its verifier ran while the state said build). A save merges instead:
+// for each item and each other top-level key, what this process changed wins, and everything
+// else is taken from the file as it is now.
+export function mergeState(base, mine, disk) {
+  if (!base) return mine;
+  const out = { ...disk };
+  for (const k of new Set([...Object.keys(mine), ...Object.keys(base)]))
+    if (k !== "items" && !same(mine[k], base[k])) {
+      if (mine[k] === undefined) delete out[k];
+      else out[k] = mine[k];
+    }
+  const items = { ...(disk.items ?? {}) };
+  const ids = new Set([
+    ...Object.keys(mine.items ?? {}),
+    ...Object.keys(base.items ?? {}),
+  ]);
+  for (const id of ids) {
+    const m = mine.items?.[id];
+    if (same(m, base.items?.[id])) continue;
+    if (m === undefined) delete items[id];
+    else items[id] = m;
+  }
+  out.items = items;
+  return out;
+}
+
+// A short lock around read-merge-write: a folder made atomically, taken back from a holder that
+// died (older than 30 s; a save takes milliseconds).
+function withLock(file, fn) {
+  const lock = `${file}.lock`;
+  const until = Date.now() + 15_000;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 30_000)
+          rmSync(lock, { recursive: true, force: true });
+      } catch {
+        // Freed between the check and the look: try again.
+      }
+      if (Date.now() > until) throw new Error(`the state is locked (${lock})`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
 
 export function save(state) {
   mkdirSync(shared(), { recursive: true });
   const file = paths.state();
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(tmp, file); // atomic, so the plugin never reads half a file
+  withLock(file, () => {
+    const disk = existsSync(file)
+      ? JSON.parse(readFileSync(file, "utf8"))
+      : null;
+    const merged = disk ? mergeState(loaded, state, disk) : state;
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`);
+    renameSync(tmp, file); // atomic, so the plugin never reads half a file
+    loaded = clone(merged);
+  });
 }
 
 // Machine-wide settings (the engine's home): how many browser runs at once, for every project.

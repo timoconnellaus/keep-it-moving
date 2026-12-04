@@ -1423,8 +1423,14 @@ const commands = {
         );
     }
     // A flag given with no words is no words (a bare `--detail` reads as true).
-    const words = (v) =>
-      typeof v === "string" && v.trim() ? v.trim() : undefined;
+    // A session sometimes passes Markdown with its line breaks escaped ("\\n" as two
+    // characters, from a quoted shell string), so kim showed one wall with "\\n" in it. Text with
+    // no real line break has them made real; text that has real ones is left as written.
+    const words = (v) => {
+      if (typeof v !== "string" || !v.trim()) return undefined;
+      const t = v.trim();
+      return t.includes("\n") ? t : t.replace(/(?:\\r)?\\n/g, "\n");
+    };
     const summary = words(f.summary);
     if (caller && NEEDS_SUMMARY.includes(type) && !summary)
       throw new TransitionError(
