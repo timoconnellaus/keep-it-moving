@@ -1,0 +1,309 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Factory Overview D</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>:root{color-scheme:light;--ground:#e8eaed;--panel:#f6f6f7;--card:#fff;--ink:#0e0f11;--muted:#676c74;--faint:#9aa0a9;--line:#e4e6ea;--line-strong:#d3d7dd;--blue:#1f6bff;--blue-soft:#e8f0ff;--blue-line:#cfdcff;--yellow:#ffd23f;--yellow-soft:#fff3c4;--pink:#f2357b;--canvas:#eef0f3;--danger:#b42318;--ok:#17703d;
+/* chart colours, checked for colour-blind separation on white */
+--c-work:#1f6bff;--c-you:#c27c00;--c-slot:#8a5cf0;--c-fault:#f2357b;--c-spec:#0f8f84;--c-choice:#c27c00;
+--display:"Outfit","Avenir Next",ui-sans-serif,system-ui,sans-serif;--body:"Figtree",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;min-width:320px;background:var(--ground);color:var(--ink);font:14px/1.5 var(--body);-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:var(--display);letter-spacing:-.015em;margin:0}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+p{margin:0}
+.page{min-height:100vh;padding:16px 16px 40px}
+.top-bar{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;max-width:1240px;margin:0 auto;padding:8px 8px 8px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.brand{display:inline-flex;align-items:center;gap:8px;color:var(--ink);font:700 18px var(--display);letter-spacing:-.02em}
+.brand i{width:22px;height:22px;border-radius:7px;background:var(--yellow);display:inline-block}
+.crumbs{display:flex;gap:8px;color:var(--muted);font-size:14px;font-weight:600;min-width:0}
+.crumbs span::before{content:"/";margin-right:8px;color:var(--line-strong);font-weight:400}
+.crumbs b{color:var(--ink);font-weight:600}
+.chip{display:inline-grid;place-items:center;width:18px;height:18px;margin-right:6px;border-radius:5px;background:#12998c;color:#fff;font:700 10px var(--display);vertical-align:-3px}
+.spacer{flex:1}
+.seg{display:inline-flex;gap:2px;padding:3px;border-radius:10px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+.seg span{display:inline-flex;align-items:center;height:30px;padding:0 10px;border-radius:8px;color:var(--muted);font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.seg .on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgb(14 15 17/.14)}
+.home{max-width:1240px;margin:16px auto 0;padding:clamp(18px,3.4vw,44px);border:1px solid var(--line);border-radius:28px;background:var(--panel)}
+.head{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-bottom:20px}
+.head h1{font-size:clamp(30px,4.4vw,44px);font-weight:600;line-height:1.04;letter-spacing:-.025em}
+.summary{color:var(--muted);font-size:15px}
+.eyebrow{color:var(--muted);font:600 12px/1.4 var(--body);letter-spacing:.06em;text-transform:uppercase}
+.card{border:1px solid var(--line);border-radius:18px;background:var(--card);padding:18px;min-width:0}
+.card h2{font-size:19px;font-weight:600}
+.card h3{font-size:15px;font-weight:600}
+.why{color:var(--muted);font-size:13px;max-width:70ch}
+.why b{color:var(--ink);font-weight:600}
+.num{font:600 30px/1.1 var(--display);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.num small{font:500 13px var(--body);color:var(--muted);letter-spacing:0}
+.mono{font:500 12px var(--mono);color:var(--muted)}
+.tn{font-variant-numeric:tabular-nums}
+.more{font-size:12.5px;font-weight:600;white-space:nowrap}
+.state{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.state.ok{background:#e4f6ec;color:var(--ok)}.state.bad{background:#fdecea;color:var(--danger)}.state.mid{background:var(--yellow-soft);color:#7a5200}.state.plain{background:var(--panel);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.tag{padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:11px;font-weight:600;white-space:nowrap}
+/* stacked bar: flex segments, 2px gap, rounded ends */
+.stack{display:flex;gap:2px;height:14px;min-width:0}
+.stack.big{height:30px}
+.stack i{display:block;min-width:3px;border-radius:4px}
+.stack.big i{border-radius:6px;position:relative}
+.stack.big i b{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font:700 12.5px var(--body);white-space:nowrap;overflow:hidden}
+.w{background:var(--c-work)}.y{background:var(--c-you)}.s{background:var(--c-slot)}.f{background:var(--c-fault)}.g{background:var(--c-spec)}.c{background:var(--c-choice)}.n{background:var(--line-strong)}.k{background:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;padding:0;list-style:none;font-size:12.5px;color:var(--muted)}
+.legend li{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:3px;flex:none}
+.legend b{color:var(--ink);font-weight:600}
+/* one bar per row: label | bar | value */
+.bars{display:grid;grid-template-columns:minmax(84px,auto) minmax(0,1fr) auto;gap:7px 10px;align-items:center;font-size:13px}
+.bars .track{height:12px;display:flex;gap:2px}
+.bars .track i{border-radius:4px;min-width:2px}
+.bars .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.bars .v small{color:var(--muted);font-weight:500}
+.bars .l{color:var(--ink);white-space:nowrap}
+/* items behind a number */
+details.items{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+details.items summary{color:var(--blue);font-size:12.5px;font-weight:600;cursor:pointer;list-style:none}
+details.items summary::-webkit-details-marker{display:none}
+details.items summary::after{content:" ›"}
+details.items[open] summary::after{content:" ⌄"}
+.itemlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.itemlist li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.itemlist li:hover{border-color:var(--line-strong)}
+.itemlist a{color:var(--ink);font:600 14px var(--display)}
+.itemlist .r{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{margin-top:16px;color:var(--muted);font-size:12px}
+@media(max-width:520px){.page{padding:8px 8px 32px}.home{border-radius:20px;padding:16px 12px}.card{padding:14px;border-radius:16px}.crumbs .hide{display:none}.num{font-size:26px}}
+.stack:not(.big) b{display:none}
+
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 32px;align-items:center;margin-bottom:12px}
+.hero h2{font-size:clamp(20px,2.6vw,26px);margin-bottom:10px}
+.hero .side{display:grid;grid-template-columns:repeat(3,auto);gap:4px 24px}
+.hero .side div{display:flex;flex-direction:column}
+.hero .side span{color:var(--muted);font-size:12px;font-weight:600}
+.belt{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px;padding:0;list-style:none}
+.belt li{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:13px;font-weight:600}
+.belt li b{font:500 12px var(--mono);color:var(--muted)}
+.belt li.busy{border-color:var(--ink)}.belt li.busy b{color:var(--ink);font-weight:700}
+.belt li.end{background:var(--canvas)}
+.belt .arr{border:0;background:none;padding:0;color:var(--faint)}
+.line{padding:0;overflow:hidden}
+.line .cap{padding:16px 18px 10px}
+.st{display:grid;grid-template-columns:150px 54px minmax(0,1fr) minmax(0,250px) 76px;gap:4px 16px;align-items:center;padding:11px 18px;border-top:1px solid var(--line)}
+.st.hd{color:var(--muted);font-size:12px;font-weight:600;padding-top:8px;padding-bottom:8px;background:var(--panel)}
+.st.you{background:#fffaf0}
+.st .nm{font:600 15px var(--display)}
+.st .now{font:500 12px var(--mono);color:var(--muted)}
+.st .now b{color:var(--ink);font-size:14px}
+.st .tm{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:10px;align-items:center}
+.st .tm .tr{display:flex}
+.st .tm b{text-align:right;font-variant-numeric:tabular-nums}
+.st .res{font-size:12.5px;color:var(--muted)}
+.st .res b{color:var(--ink)}
+.st .res .back{color:var(--danger);font-weight:600}
+.st .tok{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.st .lbl{display:none}
+.axis{display:grid;grid-template-columns:150px 54px minmax(0,1fr) minmax(0,250px) 76px;gap:16px;padding:0 18px 12px;color:var(--muted);font-size:11.5px}
+.axis div{grid-column:3;display:flex;justify-content:space-between;margin-right:62px;border-top:1px solid var(--line-strong);padding-top:3px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+.sec{display:flex;flex-direction:column;gap:10px}
+.loop{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:9px 0;border-top:1px solid var(--line)}
+.loop .tr{grid-column:1/-1;display:flex;height:10px}.loop .tr i{border-radius:4px;background:var(--c-fault)}
+.loop .v{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kv{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.kv b{font:600 17px var(--display);font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:1000px){
+.hero{grid-template-columns:1fr}.three{grid-template-columns:1fr}.two{grid-template-columns:1fr}
+.st.hd,.axis{display:none}
+.st{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"nm now" "tm tm" "res tok"}
+.st .nm{grid-area:nm}.st .now{grid-area:now}.st .tm{grid-area:tm}.st .res{grid-area:res}.st .tok{grid-area:tok;align-self:start}
+.st .lbl{display:inline;color:var(--muted);font-weight:500;font-size:12px}
+}
+@media(max-width:520px){.hero .side{gap:4px 16px}.st{padding:11px 14px}.line .cap{padding:14px 14px 10px}}
+
+.lede{font:500 clamp(18px,2.2vw,23px)/1.35 var(--display);letter-spacing:-.01em;max-width:46ch;margin-bottom:20px}
+.lede b{font-weight:600}.lede .y{background:none;color:#8a5800}.lede .f{background:none;color:#c2185b}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px;align-items:start}
+.losses{display:flex;flex-direction:column;gap:10px;margin:0;padding:0;list-style:none}
+.loss{display:grid;grid-template-columns:34px minmax(0,1fr);gap:4px 12px}
+.loss .rk{grid-row:1/9;font:600 22px var(--display);color:var(--faint)}
+.loss h2{font-size:18px;line-height:1.25}
+.loss .tags{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 6px}
+.who{padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap}
+.cost2{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;gap:5px 10px;align-items:center;font-size:12.5px;margin:4px 0 6px}
+.cost2 .tr{display:flex;height:12px}.cost2 .tr i{border-radius:4px;min-width:2px}
+.cost2 span{color:var(--muted)}.cost2 b{text-align:right;font-variant-numeric:tabular-nums}
+.causes{margin:0;padding:0;list-style:none;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 6px}
+.causes li{padding:2px 9px;border-radius:8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+.causes b{color:var(--ink)}
+.fix{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--blue-soft);border:1px solid var(--blue-line);font-size:13px}
+.fix p{flex:1 1 220px}.fix p b{font-weight:600}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:9px;background:var(--ink);color:#fff;font-size:13px;font-weight:600;white-space:nowrap}
+.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.aside{display:flex;flex-direction:column;gap:10px;position:sticky;top:12px}
+.aside .card{display:flex;flex-direction:column;gap:8px}
+.kv{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:13px}
+.kv b{font:600 16px var(--display);font-variant-numeric:tabular-nums;white-space:nowrap}
+.all{margin-top:28px}
+.all h2{font-size:22px;margin-bottom:4px}
+.grp{margin-top:14px;padding:0;overflow:hidden}
+.grp h3{padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);font:600 12px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.m{display:grid;grid-template-columns:200px 120px minmax(0,1fr) auto;gap:2px 16px;align-items:baseline;padding:10px 18px;border-top:1px solid var(--line)}
+.grp h3+.m{border-top:0}
+.m .nm{font-weight:600}.m .vl{font:600 17px var(--display);font-variant-numeric:tabular-nums}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}.aside{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.aside .card:first-child{grid-column:1/-1}}
+@media(max-width:700px){.m{grid-template-columns:minmax(0,1fr) auto;}.m .why{grid-column:1/-1;grid-row:2}.m .more{grid-column:1/-1}
+.aside{grid-template-columns:1fr}.loss{grid-template-columns:1fr}.loss .rk{grid-row:auto;font-size:14px}.loss .rk::before{content:"Loss "}}
+
+.usd{color:var(--ok);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.est{color:var(--muted);font-size:11.5px;font-weight:500}
+.cost2{grid-template-columns:64px minmax(0,1fr) 112px}
+.block{margin-top:28px}
+.block>h2{font-size:22px;margin-bottom:4px}
+.block>.why{margin-bottom:14px}
+details.fold{padding:0}
+details.fold>summary{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:4px 12px;align-items:baseline;padding:14px 18px;cursor:pointer;list-style:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary .rk{font:600 22px var(--display);color:var(--faint)}
+details.fold>summary h2{font-size:16px}
+details.fold>summary .sm{color:var(--muted);font-size:12.5px;white-space:nowrap}
+details.fold>summary .sm::after{content:" ›";color:var(--blue)}
+details.fold[open]>summary .sm::after{content:" ⌄"}
+details.fold .in{padding:0 18px 18px 64px}
+.rates{font-size:12.5px}
+.rates table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.rates th,.rates td{text-align:right;padding:3px 0;font-weight:500}
+.rates th{color:var(--muted);font-size:11.5px}.rates td:first-child,.rates th:first-child{text-align:left;font-weight:600}
+.rates td:last-child{font-weight:700}
+.trends{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.tr1{display:flex;flex-direction:column;gap:4px}
+.tr1 .plot{display:grid;grid-template-columns:repeat(6,1fr);height:150px;align-items:end;border-bottom:1px solid var(--line-strong);margin-top:26px}
+.tr1 .col{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;padding:0 3px}
+.tr1 .col b{font:600 11.5px var(--body);margin-bottom:3px;white-space:nowrap}
+.tr1 .col i{display:block;width:100%;max-width:30px;border-radius:4px 4px 0 0;background:var(--c-work);min-height:2px}
+.tr1 .col.now i{background:var(--ink)}
+.tr1 .col.chg::before{content:"";position:absolute;left:0;top:-4px;bottom:0;border-left:1.5px dashed var(--faint)}
+.tr1 .mk{position:absolute;left:-1px;top:-24px;display:flex;gap:2px}
+.badge{display:inline-grid;place-items:center;min-width:17px;height:17px;border-radius:50%;background:var(--ink);color:#fff;font:700 10.5px var(--body)}
+.tr1 .x{display:grid;grid-template-columns:repeat(6,1fr);color:var(--muted);font-size:10.5px;text-align:center;white-space:nowrap}
+.changes{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.changes li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:13px}
+.changes .badge{grid-row:1/3;margin-top:2px}
+.changes b{font-weight:600}
+.changes .when{color:var(--muted);font-weight:500;font-size:12px}
+.up{color:var(--ok);font-weight:600}.down{color:var(--danger);font-weight:600}
+.models{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.model{display:flex;flex-direction:column;gap:6px}
+.model .t{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px}
+.model .t b{font:600 18px var(--display)}
+.pair{display:grid;grid-template-columns:54px minmax(0,1fr) 92px;gap:4px 8px;align-items:center;font-size:12.5px}
+.pair span{color:var(--muted)}.pair .trk{display:flex;height:10px}.pair .trk i{border-radius:4px;min-width:2px}.pair b{text-align:right;font-variant-numeric:tabular-nums}
+.perf{padding:0;overflow:hidden}
+.pr{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(5,minmax(0,1fr));gap:4px 14px;align-items:baseline;padding:10px 18px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.pr.hd{border-top:0;background:var(--panel);color:var(--muted);font-size:12px;font-weight:600}
+.pr .who2{font:600 15px var(--display);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.pr .lbl{display:none;color:var(--muted);font-size:11.5px;font-weight:500}
+.pr.new{background:#f3f8ff}
+.pr>span{min-width:0}
+.pr .bad{color:var(--danger);font-weight:600}.pr .good{color:var(--ok);font-weight:600}
+.itemlist .tag{margin-left:4px}
+@media(min-width:1001px){.st,.axis{grid-template-columns:170px 54px minmax(0,1fr) minmax(0,230px) 124px}}
+@media(max-width:1000px){.trends{grid-template-columns:repeat(2,minmax(0,1fr))}.changes{grid-template-columns:1fr}}
+@media(max-width:700px){.models{grid-template-columns:1fr}.pr.hd{display:none}.pr{grid-template-columns:repeat(3,minmax(0,1fr))}.pr .who2{grid-column:1/-1}.pr .lbl{display:block}
+details.fold .in{padding:0 14px 14px}details.fold>summary{grid-template-columns:minmax(0,1fr);padding:14px}details.fold>summary .rk{font-size:14px}details.fold>summary .rk::before{content:"Loss "}}
+@media(max-width:520px){.trends{grid-template-columns:1fr}.tr1 .plot{height:120px}}
+</style></head><body>
+<div class="page" data-name="overview page, option D: what to fix next, with models, changes and dollars">
+<header class="top-bar" data-name="top bar"><span class="brand" data-name="brand"><i></i>Keep it moving</span>
+<nav class="crumbs" data-name="breadcrumbs"><span class="hide">Factories</span><span><b><i class="chip">C</i>Composable OS</b></span></nav><span class="spacer"></span>
+<nav class="seg" data-name="factory tabs"><span>Home</span><span>Board</span><span class="on" aria-current="page">Overview</span></nav></header>
+<main class="home">
+<div class="head" data-name="page head"><h1>Overview</h1><span class="summary" data-name="summary line">6 merged this week · about $13 of tokens · 10 on the line</span><span class="spacer"></span>
+<div class="seg" data-name="date range"><span class="on">7 days</span><span>30 days</span><span>All time</span></div></div>
+
+<p class="lede" data-name="headline sentence">Of 26.7 hours, <b class="y">16.7 were waiting</b>. Of about $13 of tokens, <b class="f">$3.78 went on doing work again</b>. Here is what cost the most, biggest first.</p>
+<div class="cols">
+<ol class="losses" data-name="ranked losses">
+<li class="card loss" data-name="loss 1: walkthroughs waiting"><span class="rk">1</span><h2>Walkthroughs waited 5.9 hours for you</h2><div><div class="tags"><span class="who y">Your time</span><span class="tag">8 walkthroughs</span><span class="tag">5 approved, 3 sent back</span></div>
+<div class="cost2" data-name="what it cost"><span>Hours</span><div class="tr"><i class="y" style="width:100%" title="5.9 h"></i></div><b>5.9 h</b><span>Cost</span><div class="tr"><i class="k" style="width:14%" title="18k tokens, $0.23"></i></div><b><span class="usd">$0.23</span> <small class="est">18k</small></b></div><ul class="causes" data-name="causes"><li>Left overnight <b>1</b></li><li>Answered within the hour <b>6</b></li><li>Sent back with a change <b>3</b></li></ul>
+<div class="fix" data-name="suggested fix"><p><b>What would fix it:</b> watch walkthroughs in one sitting twice a day, or let bug fixes merge without one.</p><a class="btn" href="#">Change the rule</a><a class="more" href="#">8 walkthroughs ›</a></div></div></li>
+<li class="card loss" data-name="loss 2: verify sent work back"><span class="rk">2</span><h2>Verify sent work back to Build 16 times</h2><div><div class="tags"><span class="who f">Factory fault</span><span class="tag">60% pass rate</span><span class="tag">7 items</span><span class="tag">builder on opus: 14 · on sonnet: 2</span></div>
+<div class="cost2" data-name="what it cost"><span>Hours</span><div class="tr"><i class="f" style="width:36%" title="2.1 h"></i></div><b>2.1 h</b><span>Cost</span><div class="tr"><i class="k" style="width:100%" title="148k tokens, $1.64"></i></div><b><span class="usd">$1.64</span> <small class="est">148k</small></b></div><ul class="causes" data-name="causes"><li>Screen does not match the mockup <b>6</b></li><li>Acceptance line missed <b>5</b></li><li>Tests missing <b>3</b></li><li>Broke another screen <b>2</b></li></ul>
+<div class="fix" data-name="suggested fix"><p><b>What would fix it:</b> the builder checks its own screen against the mockup before it hands over. A retro has not acted on this cause yet.</p><a class="btn" href="#">Open a factory fix</a><a class="more" href="#">7 items ›</a></div><details class="items" data-name="items behind: verify bounces" open><summary>The 7 items verify sent back</summary><ul class="itemlist"><li><span class="mono">i711</span><a href="#">CI re-run goes back to CI <span class="tag">builder: opus</span></a><span class="r">2 bounces · 52k · $0.58</span></li><li><span class="mono">s39-4</span><a href="#">Member imports: the gym's columns <span class="tag">builder: opus</span></a><span class="r">1 bounce · 31k · $0.35</span></li><li><span class="mono">s91-2</span><a href="#">Trades: a job's visits <span class="tag">builder: opus</span></a><span class="r">4 bounces · 38k · $0.42 · in Build</span></li><li><span class="mono">i724</span><a href="#">Empty state on the orders board <span class="tag">builder: sonnet</span></a><span class="r">1 bounce · 9k · $0.05 · in CI</span></li></ul></details></div></li>
+<li class="card loss" data-name="loss 3: spec gaps"><span class="rk">3</span><h2>Spec gaps stopped 8 builds</h2><div><div class="tags"><span class="who g">Spec gap</span><span class="tag">8 drift stops</span><span class="tag">4 reached you</span></div>
+<div class="cost2" data-name="what it cost"><span>Hours</span><div class="tr"><i class="g" style="width:58%" title="3.4 h"></i></div><b>3.4 h</b><span>Cost</span><div class="tr"><i class="k" style="width:46%" title="60k tokens, $0.76"></i></div><b><span class="usd">$0.76</span> <small class="est">60k</small></b></div><ul class="causes" data-name="causes"><li>Spec silent on an edge case <b>5</b></li><li>Spec contradicts an ADR <b>2</b></li><li>Acceptance line unclear <b>1</b></li></ul>
+<div class="fix" data-name="suggested fix"><p><b>What would fix it:</b> the contract session lists its open questions before Build starts, so they come to you as one interview.</p><a class="btn" href="#">Open a factory fix</a><a class="more" href="#">8 stops ›</a></div></div></li>
+<li><details class="card fold" data-name="loss 4: factory faults (folded)"><summary><span class="rk">4</span><h2>Factory faults caused 8 of 14 holds</h2><span class="sm">3.0 h · $0.32</span></summary><div class="in"><div class="tags"><span class="who f">Factory fault</span><span class="tag">5 cleared by a retro</span><span class="tag">3 reached you</span><span class="tag">1 came back after its fix</span></div>
+<div class="cost2" data-name="what it cost"><span>Hours</span><div class="tr"><i class="f" style="width:51%" title="3.0 h"></i></div><b>3.0 h</b><span>Cost</span><div class="tr"><i class="k" style="width:20%" title="50k tokens, $0.32"></i></div><b><span class="usd">$0.32</span> <small class="est">50k</small></b></div><ul class="causes" data-name="causes"><li>Worktree set-up failed <b>4</b></li><li>Browser slot timed out <b>2</b></li><li>CI re-run went to the wrong station <b>2</b></li></ul>
+<div class="fix" data-name="suggested fix"><p><b>What would fix it:</b> three fixes are already open as issues; worktree set-up is the one that came back.</p><a class="btn" href="#">See the 3 fixes</a><a class="more" href="#">8 holds ›</a></div></div></details></li>
+<li><details class="card fold" data-name="loss 5: CI failures (folded)"><summary><span class="rk">5</span><h2>CI failed 8 times, with 3 conflicts</h2><span class="sm">0.9 h · $1.40</span></summary><div class="in"><div class="tags"><span class="who f">Factory fault</span><span class="tag">6 items in CI now</span><span class="tag">10 of 11 fixed</span></div>
+<div class="cost2" data-name="what it cost"><span>Hours</span><div class="tr"><i class="f" style="width:15%" title="0.9 h"></i></div><b>0.9 h</b><span>Cost</span><div class="tr"><i class="k" style="width:85%" title="110k tokens, $1.40"></i></div><b><span class="usd">$1.40</span> <small class="est">110k</small></b></div><ul class="causes" data-name="causes"><li>Lint <b>3</b></li><li>Flaky end-to-end test <b>3</b></li><li>Merge conflict <b>3</b></li><li>Typecheck <b>2</b></li></ul>
+<div class="fix" data-name="suggested fix"><p><b>What would fix it:</b> the builder runs lint and typecheck before it hands over; conflicts fall when fewer items share CI.</p><a class="btn" href="#">Open a factory fix</a><a class="more" href="#">6 items ›</a></div></div></details></li>
+<li><details class="card fold" data-name="loss 6: waiting for a browser (folded)"><summary><span class="rk">6</span><h2>Verify waited 1.5 hours for a browser</h2><span class="sm">1.5 h · no tokens</span></summary><div class="in"><div class="tags"><span class="who s">Capacity</span><span class="tag">2 slots, both busy 86% of the time</span></div>
+<div class="cost2" data-name="what it cost"><span>Hours</span><div class="tr"><i class="s" style="width:25%" title="1.5 h"></i></div><b>1.5 h</b><span>Cost</span><div class="tr"></div><b>—</b></div><ul class="causes" data-name="causes"><li>Waiting at Verify <b>5</b></li><li>Waiting at Design check <b>2</b></li></ul>
+<div class="fix" data-name="suggested fix"><p><b>What would fix it:</b> raise browser slots from 2 to 3 (<code>factory browsers 3</code>).</p><a class="btn" href="#">Raise to 3</a><a class="more" href="#">7 waits ›</a></div></div></details></li>
+</ol>
+<aside class="aside" data-name="summary column">
+<section class="card" data-name="summary: holds split"><span class="eyebrow">Holds</span><h3>Only 2 of 14 holds were yours to decide</h3><div class="stack big" role="img" aria-label="Factory fault 8, spec gap 4, product choice 2"><i class="f" style="flex:8" title="Factory fault: 8"></i><i class="g" style="flex:4" title="Spec gap: 4"></i><i class="c" style="flex:2" title="Product choice: 2"></i></div><ul class="legend" data-name="legend: hold classes"><li><i class="f"></i>Factory fault <b class="tn">8</b></li><li><i class="g"></i>Spec gap <b class="tn">4</b></li><li><i class="c"></i>Product choice <b class="tn">2</b></li></ul>
+<div class="kv"><span>Reached you</span><b>9 of 14</b></div><div class="kv"><span>Your answer time, median</span><b>38 min</b></div><a class="more" href="#">The 2 product choices ›</a></section>
+<section class="card" data-name="summary: cost"><span class="eyebrow">Cost <span class="est" style="text-transform:none;letter-spacing:0">estimated at list price</span></span>
+<div class="kv"><span>Per merged item</span><b>$2.17 <small class="est">177k</small></b></div><div class="kv"><span>6 merged items</span><b>$13.04 <small class="est">1.06M</small></b></div>
+<div class="stack " role="img" aria-label="First-time work $9.26, rework $3.78"><i class="k" style="flex:9.26" title="First-time work: $9.26"></i><i class="f" style="flex:3.78" title="Rework: $3.78"></i></div><ul class="legend" data-name="legend: rework cost"><li><i class="k"></i>First-time work <b class="tn">$9.26</b></li><li><i class="f"></i>Rework <b class="tn">$3.78 · 29%</b></li></ul>
+<a class="more" href="#">Items by cost ›</a></section>
+<section class="card" data-name="summary: time split"><span class="eyebrow">Time</span><div class="stack " role="img" aria-label="Working 37%, waiting for you 53%, slot 10%"><i class="w" style="flex:10.0" title="Working: 10.0 h (37%)"><b>Working 37%</b></i><i class="y" style="flex:14.1" title="Waiting for you: 14.1 h (53%)"><b>Waiting for you 53%</b></i><i class="s" style="flex:2.6" title="Waiting for a slot: 2.6 h (10%)"><b>10%</b></i></div><ul class="legend" data-name="legend: time split"><li><i class="w"></i>Working <b class="tn">10.0 h</b></li><li><i class="y"></i>Waiting for you <b class="tn">14.1 h</b></li><li><i class="s"></i>Waiting for a slot <b class="tn">2.6 h</b></li></ul></section>
+<section class="card rates" data-name="rates note"><span class="eyebrow">Rates</span>
+<table><tr><th>$ per million</th><th>In</th><th>Out</th><th>Cache read</th><th>Blended</th></tr>
+<tr><td>Opus 5.5</td><td>4</td><td>20</td><td>0.20</td><td>$12.70</td></tr><tr><td>Sonnet 5.5</td><td>2</td><td>10</td><td>0.10</td><td>$6.35</td></tr><tr><td>Fable 5.2</td><td>8</td><td>40</td><td>0.20</td><td>$21.40</td></tr></table>
+<p class="why">The factory runs on a subscription, so these are estimates at list price, set in <code>.factory/config.mjs</code>. Blended is per million counted tokens (input, cache writes, output), with cache writes at 1.25× input and about 20 cache-read tokens for each counted one. <b>A token on Sonnet costs half of one on Opus; on Fable about 1.7 times</b> (twice on input and output, the same on cache reads).</p><a class="more" href="#">Change the rates ›</a></section>
+</aside></div>
+
+<section class="block" data-name="changes over time"><h2>Did the factory's changes help?</h2><p class="why">Six weeks of four measures, with each change to the factory marked where it took effect. Read across a dashed line: a bar that rises or falls after it is the change's effect, or its price. The black bar is this week.</p>
+<div class="trends" data-name="trend charts">
+<section class="card tr1" data-name="trend: merged per week"><h3>Merged per week</h3><p class="why">Good: rising.</p><div class="plot" role="img" aria-label="Merged per week by week: 2, 3, 3, 5, 4, 6"><div class="col" title="Week of 26 Oct: 2"><b>2</b><i style="height:33px"></i></div><div class="col chg" title="Week of 2 Nov: 3"><span class="mk"><span class="badge" title="Change 1">1</span></span><b>3</b><i style="height:50px"></i></div><div class="col" title="Week of 9 Nov: 3"><b>3</b><i style="height:50px"></i></div><div class="col chg" title="Week of 16 Nov: 5"><span class="mk"><span class="badge" title="Change 2">2</span></span><b>5</b><i style="height:83px"></i></div><div class="col chg" title="Week of 23 Nov: 4"><span class="mk"><span class="badge" title="Change 3">3</span><span class="badge" title="Change 4">4</span></span><b>4</b><i style="height:67px"></i></div><div class="col chg now" title="Week of 30 Nov: 6"><span class="mk"><span class="badge" title="Change 5">5</span></span><b>6</b><i style="height:100px"></i></div></div><div class="x" aria-hidden="true"><span>26 Oct</span><span>2 Nov</span><span>9 Nov</span><span>16 Nov</span><span>23 Nov</span><span>30 Nov</span></div></section>
+<section class="card tr1" data-name="trend: first-pass yield"><h3>First-pass yield</h3><p class="why">Merged with nothing sent back. Good: above 70%.</p><div class="plot" role="img" aria-label="First-pass yield by week: 0%, 33%, 33%, 20%, 50%, 33%"><div class="col" title="Week of 26 Oct: 0%"><b>0%</b><i style="height:0px"></i></div><div class="col chg" title="Week of 2 Nov: 33%"><span class="mk"><span class="badge" title="Change 1">1</span></span><b>33%</b><i style="height:33px"></i></div><div class="col" title="Week of 9 Nov: 33%"><b>33%</b><i style="height:33px"></i></div><div class="col chg" title="Week of 16 Nov: 20%"><span class="mk"><span class="badge" title="Change 2">2</span></span><b>20%</b><i style="height:20px"></i></div><div class="col chg" title="Week of 23 Nov: 50%"><span class="mk"><span class="badge" title="Change 3">3</span><span class="badge" title="Change 4">4</span></span><b>50%</b><i style="height:50px"></i></div><div class="col chg now" title="Week of 30 Nov: 33%"><span class="mk"><span class="badge" title="Change 5">5</span></span><b>33%</b><i style="height:33px"></i></div></div><div class="x" aria-hidden="true"><span>26 Oct</span><span>2 Nov</span><span>9 Nov</span><span>16 Nov</span><span>23 Nov</span><span>30 Nov</span></div></section>
+<section class="card tr1" data-name="trend: cost per merged item"><h3>Cost per merged item</h3><p class="why">Estimated at list price. Good: falling.</p><div class="plot" role="img" aria-label="Cost per merged item by week: $3.90, $3.40, $3.10, $3.60, $2.60, $2.17"><div class="col" title="Week of 26 Oct: $3.90"><b>$3.90</b><i style="height:93px"></i></div><div class="col chg" title="Week of 2 Nov: $3.40"><span class="mk"><span class="badge" title="Change 1">1</span></span><b>$3.40</b><i style="height:81px"></i></div><div class="col" title="Week of 9 Nov: $3.10"><b>$3.10</b><i style="height:74px"></i></div><div class="col chg" title="Week of 16 Nov: $3.60"><span class="mk"><span class="badge" title="Change 2">2</span></span><b>$3.60</b><i style="height:86px"></i></div><div class="col chg" title="Week of 23 Nov: $2.60"><span class="mk"><span class="badge" title="Change 3">3</span><span class="badge" title="Change 4">4</span></span><b>$2.60</b><i style="height:62px"></i></div><div class="col chg now" title="Week of 30 Nov: $2.17"><span class="mk"><span class="badge" title="Change 5">5</span></span><b>$2.17</b><i style="height:52px"></i></div></div><div class="x" aria-hidden="true"><span>26 Oct</span><span>2 Nov</span><span>9 Nov</span><span>16 Nov</span><span>23 Nov</span><span>30 Nov</span></div></section>
+<section class="card tr1" data-name="trend: owner-wait hours"><h3>Hours waiting for you, per item</h3><p class="why">Good: falling towards 0.</p><div class="plot" role="img" aria-label="Hours waiting for you, per item by week: 6.1 h, 4.8 h, 4.0 h, 3.9 h, 2.2 h, 2.4 h"><div class="col" title="Week of 26 Oct: 6.1 h"><b>6.1 h</b><i style="height:94px"></i></div><div class="col chg" title="Week of 2 Nov: 4.8 h"><span class="mk"><span class="badge" title="Change 1">1</span></span><b>4.8 h</b><i style="height:74px"></i></div><div class="col" title="Week of 9 Nov: 4.0 h"><b>4.0 h</b><i style="height:62px"></i></div><div class="col chg" title="Week of 16 Nov: 3.9 h"><span class="mk"><span class="badge" title="Change 2">2</span></span><b>3.9 h</b><i style="height:60px"></i></div><div class="col chg" title="Week of 23 Nov: 2.2 h"><span class="mk"><span class="badge" title="Change 3">3</span><span class="badge" title="Change 4">4</span></span><b>2.2 h</b><i style="height:34px"></i></div><div class="col chg now" title="Week of 30 Nov: 2.4 h"><span class="mk"><span class="badge" title="Change 5">5</span></span><b>2.4 h</b><i style="height:37px"></i></div></div><div class="x" aria-hidden="true"><span>26 Oct</span><span>2 Nov</span><span>9 Nov</span><span>16 Nov</span><span>23 Nov</span><span>30 Nov</span></div></section>
+</div>
+<ol class="changes" data-name="change log">
+<li data-name="change 1"><span class="badge">1</span><span><b>Walkthrough video before merge</b> <span class="when">2 Nov</span></span><span class="why">Your wait fell from 6.1 to 4.8 h an item; cost fell a little.</span></li>
+<li data-name="change 2"><span class="badge">2</span><span><b>Parallel 2 → 10</b> <span class="when">16 Nov</span></span><span class="why"><span class="up">Merged 3 → 5 a week</span>, but <span class="down">first-pass yield 33% → 20%</span> and <span class="down">cost +$0.50 an item</span>: more items collided in CI.</span></li>
+<li data-name="change 3"><span class="badge">3</span><span><b>Scenario runner shows full failures (#31)</b> <span class="when">23 Nov</span></span><span class="why"><span class="up">First-pass yield 20% → 50%</span> and <span class="up">cost −$1.00 an item</span>: the builder could see why a check failed.</span></li>
+<li data-name="change 4"><span class="badge">4</span><span><b>Browser slots added (2)</b> <span class="when">23 Nov</span></span><span class="why">Same week as change 3, so the two cannot be told apart. <span class="up">Your wait fell 3.9 → 2.2 h.</span></span></li>
+<li data-name="change 5"><span class="badge">5</span><span><b>Builder: sonnet for small fixes</b> <span class="when">30 Nov</span></span><span class="why"><span class="up">Cost −$0.43 an item</span>; <span class="down">first-pass yield 50% → 33%</span>. One week only: too early to say which is the model's doing.</span></li>
+</ol></section>
+
+<section class="block" data-name="models"><h2>Which model did the work, and how well</h2><p class="why">Each role's work, by the model that did it, over the 14 items built so far. When a role moves to another model it gets a second row, so the two can be compared. Dollars are estimated at list price.</p>
+<div class="models" data-name="model totals">
+<section class="card model" data-name="model: Opus 5.5"><div class="t"><b>Opus 5.5</b><span class="est">$12.70 per million counted tokens</span></div>
+<div class="pair"><span>Tokens</span><div class="trk"><i class="w" style="width:97%"></i></div><b>625k · 59%</b><span>Dollars</span><div class="trk"><i class="k" style="width:100%"></i></div><b>$7.94 · 61%</b></div><p class="why">Builder, contract and CI fixer. Most of the tokens and most of the dollars.</p></section>
+<section class="card model" data-name="model: Sonnet 5.5"><div class="t"><b>Sonnet 5.5</b><span class="est">$6.35 per million counted tokens</span></div>
+<div class="pair"><span>Tokens</span><div class="trk"><i class="w" style="width:43%"></i></div><b>280k · 26%</b><span>Dollars</span><div class="trk"><i class="k" style="width:23%"></i></div><b>$1.78 · 14%</b></div><p class="why">Verifier and retro, and the builder for small fixes since 30 Nov. A quarter of the tokens for a seventh of the dollars.</p></section>
+<section class="card model" data-name="model: Fable 5.2"><div class="t"><b>Fable 5.2</b><span class="est">$21.40 per million counted tokens</span></div>
+<div class="pair"><span>Tokens</span><div class="trk"><i class="w" style="width:25%"></i></div><b>155k · 15%</b><span>Dollars</span><div class="trk"><i class="k" style="width:41%"></i></div><b>$3.32 · 25%</b></div><p class="why">Designer and design check. 15% of the tokens but a quarter of the dollars.</p></section>
+</div>
+<div class="card perf" data-name="model performance table">
+<div class="pr hd" aria-hidden="true"><span>Role and model</span><span>Items</span><span>Right first time</span><span>Sent back from its work</span><span>Median time</span><span>Per merged item</span></div>
+<div class="pr" data-name="model performance: Builder, opus"><span class="who2">Builder <span class="tag">opus</span></span><span><span class="lbl">Items</span>11</span><span class="bad"><span class="lbl">Right first time</span>36%</span><span class="bad"><span class="lbl">Sent back</span>17</span><span><span class="lbl">Median time</span>48 min</span><span><span class="lbl">Per merged item</span>$0.89 <small class='est'>70k</small></span></div>
+<div class="pr new" data-name="model performance: Builder, sonnet"><span class="who2">Builder <span class="tag">sonnet</span> <span class="state plain">small fixes, since 30 Nov</span></span><span><span class="lbl">Items</span>3</span><span class=""><span class="lbl">Right first time</span>67%</span><span class=""><span class="lbl">Sent back</span>3</span><span><span class="lbl">Median time</span>22 min</span><span><span class="lbl">Per merged item</span>$0.21 <small class='est'>33k</small></span></div>
+<div class="pr" data-name="model performance: Verifier, sonnet"><span class="who2">Verifier <span class="tag">sonnet</span></span><span><span class="lbl">Items</span>14</span><span class=""><span class="lbl">Right first time</span>82%</span><span class=""><span class="lbl">Sent back</span>7</span><span><span class="lbl">Median time</span>9 min</span><span><span class="lbl">Per merged item</span>$0.24 <small class='est'>38k</small></span></div>
+<div class="pr" data-name="model performance: Contract, opus"><span class="who2">Contract <span class="tag">opus</span></span><span><span class="lbl">Items</span>14</span><span class="bad"><span class="lbl">Right first time</span>43%</span><span class="bad"><span class="lbl">Sent back</span>8</span><span><span class="lbl">Median time</span>9 min</span><span><span class="lbl">Per merged item</span>$0.20 <small class='est'>16k</small></span></div>
+<div class="pr" data-name="model performance: CI fixer, opus"><span class="who2">CI fixer <span class="tag">opus</span></span><span><span class="lbl">Items</span>6</span><span class="good"><span class="lbl">Right first time</span>91%</span><span class=""><span class="lbl">Sent back</span>1</span><span><span class="lbl">Median time</span>14 min</span><span><span class="lbl">Per merged item</span>$0.23 <small class='est'>18k</small></span></div>
+<div class="pr" data-name="model performance: Designer, fable"><span class="who2">Designer <span class="tag">fable</span></span><span><span class="lbl">Items</span>12</span><span class="good"><span class="lbl">Right first time</span>100%</span><span class=""><span class="lbl">Sent back</span>0</span><span><span class="lbl">Median time</span>11 min</span><span><span class="lbl">Per merged item</span>$0.25 <small class='est'>12k</small></span></div>
+<div class="pr" data-name="model performance: Design check, fable"><span class="who2">Design check <span class="tag">fable</span></span><span><span class="lbl">Items</span>12</span><span class="good"><span class="lbl">Right first time</span>92%</span><span class=""><span class="lbl">Sent back</span>1</span><span><span class="lbl">Median time</span>6 min</span><span><span class="lbl">Per merged item</span>$0.30 <small class='est'>14k</small></span></div>
+<div class="pr" data-name="model performance: Retro, sonnet"><span class="who2">Retro <span class="tag">sonnet</span></span><span><span class="lbl">Items</span>8</span><span class=""><span class="lbl">Right first time</span>88%</span><span class=""><span class="lbl">Sent back</span>1</span><span><span class="lbl">Median time</span>7 min</span><span><span class="lbl">Per merged item</span>$0.05 <small class='est'>8k</small></span></div>
+</div>
+<p class="why" style="margin-top:8px"><b>Right first time:</b> the share of a role's handovers the next check accepted. <b>Sent back:</b> times its work was returned (for the verifier and design check, work they passed that a later check or you sent back). <b>Median time</b> is one session of that role. The sonnet builder only takes small fixes, so its row is not a like-for-like test of the model.</p>
+<details class="items" data-name="items behind: sonnet builder"><summary>The 3 items the sonnet builder built</summary><ul class="itemlist"><li><span class="mono">i724</span><a href="#">Empty state on the orders board <span class="tag">builder: sonnet</span></a><span class="r">1 bounce · 41k · $0.26 · in CI</span></li><li><span class="mono">i726</span><a href="#">Date shows a day early in Perth <span class="tag">builder: sonnet</span></a><span class="r">clean · 28k · $0.18 · in CI</span></li><li><span class="mono">i727</span><a href="#">Menu word: Leads, not Enquiries <span class="tag">builder: sonnet</span></a><span class="r">clean · 30k · $0.19 · in CI</span></li></ul></details>
+</section>
+
+<section class="block" data-name="the line"><h2>The line, station by station</h2><p class="why">Each row is one station and the model that works it. The bar is the time the 6 merged items spent there; a long amber or purple bar is where to look. Results count all 21 items. Click a station for its items.</p>
+<ul class="legend" data-name="legend: time split"><li><i class="w"></i>Working <b class="tn">10.0 h</b></li><li><i class="y"></i>Waiting for you <b class="tn">14.1 h</b></li><li><i class="s"></i>Waiting for a slot <b class="tn">2.6 h</b></li></ul>
+<div class="card line" style="margin-top:10px" data-name="station table">
+<div class="st hd" aria-hidden="true" style="border-top:0"><span>Station</span><span>Now</span><span>Time in station</span><span>What came out</span><span style="text-align:right">Cost</span></div>
+<div class="st you" data-name="station row: Contract"><a class="nm" href="#" style="color:inherit">Contract <span class="tag">opus</span></a><span class="now"><b>1</b> now</span><div class="tm"><div class="tr" style="width:67.2%"><div class="stack " style="flex:1" role="img" aria-label="Contract: working 0.6 h, slot 0.1 h, you 3.4 h"><i class="w" style="flex:0.6" title="Working: 0.6 h"></i><i class="s" style="flex:0.1" title="Waiting for a slot: 0.1 h"></i><i class="y" style="flex:3.4" title="Waiting for you: 3.4 h"></i></div></div><b>4.1 h</b></div><span class="res"><span class='back'>8 drift stops</span> came back here</span><span class="tok"><span class="usd">$1.21</span> <small class="est">95k</small></span></div><div class="st you" data-name="station row: Mockup"><a class="nm" href="#" style="color:inherit">Mockup <span class="tag">fable</span></a><span class="now"><b>0</b> now</span><div class="tm"><div class="tr" style="width:36.1%"><div class="stack " style="flex:1" role="img" aria-label="Mockup: working 0.4 h, slot 0 h, you 1.8 h"><i class="w" style="flex:0.4" title="Working: 0.4 h"></i><i class="y" style="flex:1.8" title="Waiting for you: 1.8 h"></i></div></div><b>2.2 h</b></div><span class="res">12 mockups, all agreed</span><span class="tok"><span class="usd">$1.50</span> <small class="est">70k</small></span></div><div class="st" data-name="station row: Build"><a class="nm" href="#" style="color:inherit">Build <span class="tag">opus</span></a><span class="now"><b>2</b> now</span><div class="tm"><div class="tr" style="width:70.5%"><div class="stack " style="flex:1" role="img" aria-label="Build: working 3.9 h, slot 0.4 h, you 0 h"><i class="w" style="flex:3.9" title="Working: 3.9 h"></i><i class="s" style="flex:0.4" title="Waiting for a slot: 0.4 h"></i></div></div><b>4.3 h</b></div><span class="res">33 builds, <b>19 were rebuilds</b></span><span class="tok"><span class="usd">$5.33</span> <small class="est">420k</small></span></div><div class="st" data-name="station row: Verify"><a class="nm" href="#" style="color:inherit">Verify <span class="tag">sonnet</span></a><span class="now"><b>1</b> now</span><div class="tm"><div class="tr" style="width:50.8%"><div class="stack " style="flex:1" role="img" aria-label="Verify: working 1.6 h, slot 1.5 h, you 0 h"><i class="w" style="flex:1.6" title="Working: 1.6 h"></i><i class="s" style="flex:1.5" title="Waiting for a slot: 1.5 h"></i></div></div><b>3.1 h</b></div><span class="res"><b>60% passed</b> (24 of 40) · <span class='back'>16 sent back</span></span><span class="tok"><span class="usd">$1.46</span> <small class="est">230k</small></span></div><div class="st" data-name="station row: Design check"><a class="nm" href="#" style="color:inherit">Design check <span class="tag">fable</span></a><span class="now"><b>0</b> now</span><div class="tm"><div class="tr" style="width:14.8%"><div class="stack " style="flex:1" role="img" aria-label="Design check: working 0.5 h, slot 0.4 h, you 0 h"><i class="w" style="flex:0.5" title="Working: 0.5 h"></i><i class="s" style="flex:0.4" title="Waiting for a slot: 0.4 h"></i></div></div><b>0.9 h</b></div><span class="res"><b>73% passed</b> (11 of 15) · <span class='back'>4 sent back</span></span><span class="tok"><span class="usd">$1.82</span> <small class="est">85k</small></span></div><div class="st you" data-name="station row: Walkthrough"><a class="nm" href="#" style="color:inherit">Walkthrough</a><span class="now"><b>0</b> now</span><div class="tm"><div class="tr" style="width:100.0%"><div class="stack " style="flex:1" role="img" aria-label="Walkthrough: working 0.2 h, slot 0 h, you 5.9 h"><i class="w" style="flex:0.2" title="Working: 0.2 h"></i><i class="y" style="flex:5.9" title="Waiting for you: 5.9 h"></i></div></div><b>6.1 h</b></div><span class="res"><b>5 of 8 approved</b> · <span class='back'>3 sent back by you</span></span><span class="tok">—</span></div><div class="st" data-name="station row: CI"><a class="nm" href="#" style="color:inherit">CI</a><span class="now"><b>6</b> now</span><div class="tm"><div class="tr" style="width:31.1%"><div class="stack " style="flex:1" role="img" aria-label="CI: working 1.9 h, slot 0 h, you 0 h"><i class="w" style="flex:1.9" title="Working: 1.9 h"></i></div></div><b>1.9 h</b></div><span class="res"><span class='back'>8 failed, 3 conflicts</span></span><span class="tok">—</span></div><div class="st" data-name="station row: CI fix"><a class="nm" href="#" style="color:inherit">CI fix <span class="tag">opus</span></a><span class="now"><b>0</b> now</span><div class="tm"><div class="tr" style="width:14.8%"><div class="stack " style="flex:1" role="img" aria-label="CI fix: working 0.8 h, slot 0.1 h, you 0 h"><i class="w" style="flex:0.8" title="Working: 0.8 h"></i><i class="s" style="flex:0.1" title="Waiting for a slot: 0.1 h"></i></div></div><b>0.9 h</b></div><span class="res"><b>10 of 11 fixed</b></span><span class="tok"><span class="usd">$1.40</span> <small class="est">110k</small></span></div><div class="st" data-name="station row: Merge"><a class="nm" href="#" style="color:inherit">Merge</a><span class="now"><b>0</b> now</span><div class="tm"><div class="tr" style="width:3.3%"><div class="stack " style="flex:1" role="img" aria-label="Merge: working 0.1 h, slot 0.1 h, you 0 h"><i class="w" style="flex:0.1" title="Working: 0.1 h"></i><i class="s" style="flex:0.1" title="Waiting for a slot: 0.1 h"></i></div></div><b>0.2 h</b></div><span class="res">6 merged</span><span class="tok">—</span></div><div class="st you" data-name="station row: Held"><a class="nm" href="#" style="color:inherit">Held <span class="tag">retro: sonnet</span></a><span class="now"><b>0</b> now</span><div class="tm"><div class="tr" style="width:49.2%"><div class="stack " style="flex:1" role="img" aria-label="Held: working 0 h, slot 0 h, you 3.0 h"><i class="y" style="flex:3.0" title="Waiting for you: 3.0 h"></i></div></div><b>3.0 h</b></div><span class="res">14 holds · <b>9 reached you</b></span><span class="tok"><span class="usd">$0.32</span> <small class="est">50k</small></span></div>
+<div class="axis" aria-hidden="true"><div><span>0 h</span><span>2 h</span><span>4 h</span><span>6 h</span></div></div></div>
+<details class="items" data-name="items behind: merged"><summary>The 6 merged items</summary><ul class="itemlist"><li><span class="mono">s86-3</span><a href="#">Record page binding for jobs <span class="tag">builder: opus</span></a><span class="r">0.9 h · 78k · $0.96 · clean</span></li><li><span class="mono">s39-6</span><a href="#">Publishing: schedule a post <span class="tag">builder: opus</span></a><span class="r">1.2 h · 95k · $1.17 · clean</span></li><li><span class="mono">s86-4</span><a href="#">Board binding for orders to send <span class="tag">builder: opus</span></a><span class="r">1.9 h · 118k · $1.45 · 1 bounce</span></li><li><span class="mono">i702</span><a href="#">Invoice total rounds twice <span class="tag">builder: opus</span></a><span class="r">2.9 h · 142k · $1.75 · 1 bounce, 1 CI fix</span></li><li><span class="mono">i711</span><a href="#">CI re-run goes back to CI <span class="tag">builder: opus</span></a><span class="r">3.2 h · 231k · $2.84 · 2 bounces, 1 CI fix</span></li><li><span class="mono">s39-4</span><a href="#">Member imports: the gym's columns <span class="tag">builder: opus</span></a><span class="r">16.6 h · 396k · $4.87 · 1 bounce, 1 CI fix, sent back by you</span></li></ul></details>
+<div class="three" data-name="remaining measures">
+<section class="card sec" data-name="measures: quality"><span class="eyebrow">Quality, last 6 merged</span><div class="kv"><span>First-pass yield <span class="why">(good: above 70%)</span></span><b>33%</b></div><div class="kv"><span>Escape rate <span class="why">(good: under 10%)</span></span><b>17%</b></div><div class="kv"><span>Repeat-cause rate <span class="why">(good: near 0)</span></span><b>13%</b></div><div class="kv"><span>Main green <span class="why">(good: above 95%)</span></span><b>92%</b></div></section>
+<section class="card sec" data-name="measures: flow"><span class="eyebrow">Flow</span><div class="kv"><span>Cycle time, median</span><b>2.4 h</b></div><div class="kv"><span>Cycle time, p90 <span class="why">(longest 16.6 h)</span></span><b>9.9 h</b></div><div class="kv"><span>Bounces · CI fixes</span><b>5 · 3</b></div><div class="kv"><span>Merged · dropped</span><b>6 · 5</b></div></section>
+<section class="card sec" data-name="measures: capacity"><span class="eyebrow">Capacity</span><div data-name="slot use: item places"><div class="kv" style="border:0"><span>Item places</span><b>10 of 10</b></div><div class="stack " role="img" aria-label="10 of 10"><i class="k" style="flex:10" title="10 in use"></i></div></div><div data-name="slot use: browser slots"><div class="kv" style="border:0"><span>Browser slots</span><b>2 of 2</b></div><div class="stack " role="img" aria-label="2 of 2"><i class="k" style="flex:2" title="2 in use"></i></div></div><p class="why">Full bars plus purple time above mean a slot is holding work up.</p></section>
+</div></section>
+<p class="note" data-name="data note"><b>Real</b> (the Composable OS factory on 4 Dec 2026): the quality measures over the last 6 merged items, the six cycle times, the items in each station, the event counts, parallel 10 and browser slots 2, and the list prices. <b>Invented for this mockup:</b> the six-week history and its changes (the factory has run for days, not weeks), the per-model and per-role figures including the sonnet builder, the time split per station, hold classes and answer times, causes, item names, and every token total. <b>Dollars are estimates:</b> the factory counts input, cache-write and output tokens and leaves cache reads out, so each model's rate assumes a mix (70% cache writes, 5% input, 25% output, and 20 cache-read tokens per counted token) at list price; the subscription's real cost is not known.</p>
+</main></div></body></html>
