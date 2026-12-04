@@ -22,13 +22,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WIDTHS } from "./gates.mjs";
 import { takeSlot } from "./slots.mjs";
@@ -61,13 +65,23 @@ function run(cmd, cwd, logFile, ports = null) {
   const port = ports
     ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
     : {};
-  const r = spawnSync("sh", ["-c", cmd], {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, CI: "1", ...port },
-    maxBuffer: 1 << 28,
-  });
-  const output = `${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`;
+  // The command writes to a file, not a pipe: a command that exits right after printing a lot
+  // loses the end of a pipe's output on Linux (CI), and a file keeps all of it, in order.
+  const tmpDir = mkdtempSync(join(tmpdir(), "factory-run-"));
+  const outFile = join(tmpDir, "out");
+  const fd = openSync(outFile, "w");
+  let r;
+  try {
+    r = spawnSync("sh", ["-c", cmd], {
+      cwd,
+      stdio: ["ignore", fd, fd],
+      env: { ...process.env, CI: "1", ...port },
+    });
+  } finally {
+    closeSync(fd);
+  }
+  const output = `${readFileSync(outFile, "utf8")}${r.error ? `${r.error.message}\n` : ""}`;
+  rmSync(tmpDir, { recursive: true, force: true });
   writeFileSync(logFile, `$ ${cmd}\n${output}\n[exit ${r.status}]\n`, {
     flag: "a",
   });
