@@ -1407,9 +1407,16 @@ describe("a stage's page", () => {
         name: "Stage 91: Trades setup",
       }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("In progress · 4 of 7 steps built", { exact: false }),
-    ).toBeInTheDocument();
+    // The state is Stage order's badge; the line under the title is the count.
+    const head = screen
+      .getByRole("heading", { level: 1 })
+      .closest(".gate-head")!;
+    expect(head.querySelector(".state-badge.state-agent")).toHaveTextContent(
+      "In progress",
+    );
+    expect(head.querySelector(".gate-meta")).toHaveTextContent(
+      "4 of 7 steps built",
+    );
     expect(screen.getByRole("region", { name: "Summary" })).toHaveTextContent(
       "It never starts from an empty screen.",
     );
@@ -1482,6 +1489,36 @@ describe("a stage's page", () => {
     expect(screen.queryByRole("region", { name: "Summary" })).toBeNull();
   });
 
+  it("counts one step as a step, and badges a finished stage Finished", async () => {
+    view = example();
+    const s86 = view.state!.stages.find((s) => s.id === "86")!;
+    s86.steps = [{ ...s86.steps[0]!, state: "not-built" }];
+    const { unmount } = render(<Stage factory="fac" stage="86" />);
+    const head = (
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Stage 86: Screen patterns",
+      })
+    ).closest(".gate-head")!;
+    expect(head.querySelector(".gate-meta")).toHaveTextContent(
+      "0 of 1 step built",
+    );
+    expect(head.querySelector(".state-badge.state-done")).toHaveTextContent(
+      "Not started",
+    );
+    unmount();
+    render(<Stage factory="fac" stage="88" />);
+    const done = (
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Stage 88: Jobs and visits",
+      })
+    ).closest(".gate-head")!;
+    expect(done.querySelector(".state-badge.state-ok")).toHaveTextContent(
+      "Finished",
+    );
+  });
+
   it("links Stage order's titles and an item's stage step to the stage's page", async () => {
     render(<StageOrder factory="fac" />);
     expect(
@@ -1496,6 +1533,10 @@ describe("a stage's page", () => {
     expect(
       await screen.findByRole("link", { name: "Stage 91, step 5" }),
     ).toHaveAttribute("href", "/f/fac/stages/91#step-5");
+    // In kim's link style for the item's meta row, as its PR link is.
+    expect(screen.getByRole("link", { name: "Stage 91, step 5" })).toHaveClass(
+      "pr-link",
+    );
   });
 });
 

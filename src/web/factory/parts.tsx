@@ -116,6 +116,8 @@ export const PauseIcon = () => (
 export interface Crumb {
   label: string;
   href?: string;
+  // A class on the crumb, e.g. "crumb-floor", which a narrow screen hides on the stage page.
+  className?: string;
 }
 
 /**
@@ -163,7 +165,7 @@ export function Shell({
             </a>
             {crumbs.map((crumb, index) =>
               crumb.href && index < crumbs.length - 1 ? (
-                <a key={index} href={crumb.href}>
+                <a key={index} href={crumb.href} className={crumb.className}>
                   <span className="crumb-text">{crumb.label}</span>
                 </a>
               ) : (

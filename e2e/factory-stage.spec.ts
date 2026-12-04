@@ -14,9 +14,18 @@ test("a stage's page", { tag: "@phone" }, async ({ page }) => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Stage 91: Trades setup" }),
     ).toBeVisible();
-    await expect(
-      page.getByText("In progress · 4 of 7 steps built"),
-    ).toBeVisible();
+    await expect(page.locator(".gate-head .state-badge")).toHaveText(
+      "In progress",
+    );
+    await expect(page.getByText("4 of 7 steps built")).toBeVisible();
+    // On a phone too, the top bar names this stage whole: not cut short with an ellipsis.
+    const here = page
+      .getByRole("navigation", { name: "Where you are" })
+      .locator('[aria-current="page"] .crumb-text');
+    await expect(here).toHaveText("Stage 91");
+    expect(await here.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
     await expect(page.getByRole("region", { name: "Summary" })).toContainText(
       "It never starts from an empty screen.",
     );

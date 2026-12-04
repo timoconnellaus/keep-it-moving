@@ -11,6 +11,7 @@ import {
 } from "./logic.js";
 import {
   floorCrumb,
+  GateHead,
   NoState,
   OutIcon,
   Pips,
@@ -30,10 +31,14 @@ const STEP_BADGE: Record<Step["state"], { word: string; className: string }> = {
   "not-built": { word: "Not built", className: "none" },
 };
 
-const STAGE_STATE: Record<FactoryStage["state"], string> = {
-  "in-progress": "In progress",
-  "not-started": "Not started",
-  finished: "Finished",
+// A stage's state, as Stage order's badge says it.
+const STAGE_BADGE: Record<
+  FactoryStage["state"],
+  { label: string; className: string }
+> = {
+  "in-progress": { label: "In progress", className: "state-agent" },
+  "not-started": { label: "Not started", className: "state-done" },
+  finished: { label: "Finished", className: "state-ok" },
 };
 
 // The step the address names (#step-3), kept as the address changes.
@@ -64,7 +69,9 @@ export function Stage({ factory, stage }: { factory: string; stage: string }) {
       page={page}
       title={found?.title ?? `Stage ${stage}`}
       crumbs={[
-        ...(page.view ? [floorCrumb(page.view)] : []),
+        ...(page.view
+          ? [{ ...floorCrumb(page.view), className: "crumb-floor" }]
+          : []),
         { label: "Stage order", href: stagesUrl(factory) },
         { label: `Stage ${stage}` },
       ]}
@@ -106,7 +113,9 @@ function StagePage({
         month: "short",
       })
     : null;
-  const progress = total ? `${built} of ${total} steps built` : "No steps yet";
+  const progress = total
+    ? `${built} of ${total} ${total === 1 ? "step" : "steps"} built`
+    : "No steps yet";
 
   // Opened at a step (from its item): that row, in view.
   useEffect(() => {
@@ -117,21 +126,20 @@ function StagePage({
 
   return (
     <>
-      <div className="gate-head">
-        <div className="gate-head-main">
-          <p className="eyebrow">Stage</p>
-          <h1>{stage.title}</h1>
-          <p className="gate-meta">
+      <GateHead
+        eyebrow="Stage"
+        title={stage.title}
+        badge={STAGE_BADGE[stage.state]}
+        meta={
+          <>
             {total > 0 && <Pips stage={stage} />}
-            <span>
-              {STAGE_STATE[stage.state]} · {progress}
-              {stage.state === "finished" && finishedOn
-                ? ` · finished ${finishedOn}`
-                : ""}
-            </span>
-          </p>
-        </div>
-      </div>
+            <span>{progress}</span>
+            {stage.state === "finished" && finishedOn && (
+              <span>finished {finishedOn}</span>
+            )}
+          </>
+        }
+      />
       <Hero view={view} stage={stage} target={target} />
       <section className="card step-card compact" aria-label="Steps">
         <div className="card-head">

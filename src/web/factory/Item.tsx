@@ -41,7 +41,11 @@ import { useFactory, useNow } from "./useFactory.js";
 function Source({ view, source }: { view: FactoryView; source: string }) {
   const at = stageStepOf(source);
   if (!at) return <span>{source}</span>;
-  return <a href={stageUrl(view.id, at.stage, at.step)}>{source}</a>;
+  return (
+    <a className="pr-link" href={stageUrl(view.id, at.stage, at.step)}>
+      {source}
+    </a>
+  );
 }
 
 export function Item({ factory, item }: { factory: string; item: string }) {

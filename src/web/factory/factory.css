@@ -3310,6 +3310,10 @@ a.step-row:focus-visible {
   .stage-lede {
     font-size: 16px;
   }
+  /* The top bar keeps Stage order and this stage; the floor is one tap further. */
+  .crumbs .crumb-floor {
+    display: none;
+  }
   .card-head .pbtn {
     height: 40px;
     padding: 0 14px;
