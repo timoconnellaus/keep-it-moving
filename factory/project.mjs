@@ -20,7 +20,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { engineHome } from "./store.mjs";
+import { FINISHED } from "./machine.mjs";
+import { engineHome, POOL_NAME } from "./store.mjs";
 
 export const CONFIG = ".factory/config.mjs";
 
@@ -71,6 +72,7 @@ const KNOWN = {
     "commands",
     "scenarios",
     "browser",
+    "run",
     "ports",
     "stages",
     "screens",
@@ -263,6 +265,63 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       }
   }
 
+  // The commands `factory run` may run, each in the pool it takes a slot in (`slot`), or none.
+  // The old `browser` section is the same thing: there `chromium` (true unless it says false)
+  // means `slot: "browser"`.
+  const run = {};
+  for (const [k, v] of Object.entries(browser))
+    run[k] = { run: v.run, slot: v.chromium ? "browser" : null };
+  if (raw.run !== undefined && raw.run !== null) {
+    if (!isObj(raw.run))
+      bad(
+        "run",
+        'must be an object of { name: { run: [...], slot: "<pool>" } }',
+      );
+    else
+      for (const [k, v] of Object.entries(raw.run)) {
+        if (
+          !isObj(v) ||
+          !Array.isArray(v.run) ||
+          !v.run.length ||
+          !v.run.every(isStr)
+        ) {
+          bad(
+            `run.${k}`,
+            'must be { run: ["command", "arg", ...], slot: "<pool>" } (slot is optional)',
+          );
+          continue;
+        }
+        for (const x of Object.keys(v))
+          if (!["run", "slot", "chromium"].includes(x))
+            bad(
+              `run.${k}.${x}`,
+              "is not a setting (known: run, slot, chromium)",
+            );
+        if (
+          v.slot !== undefined &&
+          v.slot !== null &&
+          (typeof v.slot !== "string" || !POOL_NAME.test(v.slot))
+        )
+          bad(
+            `run.${k}.slot`,
+            'must name a pool: lower case letters, digits and -, e.g. "browser" or "heavy"',
+          );
+        if (v.chromium !== undefined && typeof v.chromium !== "boolean")
+          bad(`run.${k}.chromium`, "must be true or false");
+        if (Object.hasOwn(browser, k))
+          bad(`run.${k}`, "is named in browser too: name each command once");
+        run[k] = {
+          run: [...v.run],
+          slot:
+            typeof v.slot === "string"
+              ? v.slot
+              : v.slot === undefined && v.chromium === true
+                ? "browser"
+                : null,
+        };
+      }
+  }
+
   let ports = null;
   if (raw.ports !== undefined && raw.ports !== null) {
     const p = section("ports", raw.ports);
@@ -401,6 +460,7 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       listTests,
     },
     browser,
+    run,
     ports,
     stages,
     screens: {
@@ -486,6 +546,53 @@ export function register(project, { commonDir } = {}) {
   writeFileSync(tmp, `${JSON.stringify(r, null, 2)}\n`);
   renameSync(tmp, file);
   return r;
+}
+
+// An item that holds a session's place: started and not finished (queued ones haven't started; a
+// merged item waiting for the owner's Deploy is off the line, machine.mjs's FINISHED).
+export const isBusy = (i) =>
+  i.station !== "queued" && !FINISHED.includes(i.station);
+
+// How many items every installed project works now, for the machine's sessions cap (`factory
+// sessions`). `me` is the project asking, by its name, state folder or kim factory: its own
+// `state`, as it has it loaded, counts in place of its file. A state that can't be read counts
+// none.
+export function machineBusy({
+  name = null,
+  stateDir = null,
+  kim = null,
+  state = null,
+} = {}) {
+  const byProject = {};
+  const busyIn = (s) => Object.values(s?.items ?? {}).filter(isBusy).length;
+  const ids = (s) =>
+    Object.keys(s?.items ?? {})
+      .sort()
+      .join(" ");
+  // Named, or else (with nothing to name it) the project whose state on disk has the same items.
+  const named = name || stateDir || kim;
+  const mine = (p, disk) =>
+    named
+      ? (name && p.name === name) ||
+        (stateDir && p.state && resolve(p.state) === resolve(stateDir)) ||
+        (kim && p.kim === kim)
+      : disk && ids(disk) === ids(state);
+  let counted = false;
+  for (const p of Object.values(readRegistry().projects)) {
+    let disk = null;
+    try {
+      disk = JSON.parse(readFileSync(join(p.state, "state.json"), "utf8"));
+    } catch {
+      // Not readable: it counts none.
+    }
+    if (state && !counted && mine(p, disk)) {
+      byProject[p.name] = busyIn(state);
+      counted = true;
+    } else byProject[p.name] = busyIn(disk);
+  }
+  if (state && !counted) byProject[name ?? "this project"] = busyIn(state);
+  const busy = Object.values(byProject).reduce((a, b) => a + b, 0);
+  return { busy, byProject };
 }
 
 export function gitCommonDir(dir) {
@@ -586,7 +693,7 @@ ${args.map((a) => `    <string>${esc(a)}</string>`).join("\n")}
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>${esc(project.launchd.path ?? path)}</string>
+    <string>${esc(project.launchd.path ?? [...new Set(path.split(":"))].join(":"))}</string>
     <key>HOME</key><string>${esc(homedir())}</string>
   </dict>
   <key>WorkingDirectory</key><string>${esc(project.root)}</string>

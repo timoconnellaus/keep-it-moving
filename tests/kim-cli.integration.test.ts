@@ -419,9 +419,10 @@ describe("the CLI package", () => {
       version: manifest.version,
       build: expect.stringMatching(/^[0-9a-f]{12}$/) as string,
     });
+    // The site's copy adds the oldest CLI it still serves.
     expect(
       JSON.parse(readFileSync(join(dir, "cli-version.json"), "utf8")),
-    ).toEqual(stamp);
+    ).toEqual({ ...stamp, minimum: "0.2.0" });
   }, 60_000);
 });
 

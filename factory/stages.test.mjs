@@ -101,6 +101,8 @@ function setup() {
     HOME: process.env.HOME,
     TMPDIR: process.env.TMPDIR ?? tmpdir(),
     FACTORY_NO_RETRO: "1",
+    // The machine's own engine home (its projects and sessions cap) stays out of it.
+    FACTORY_ENGINE_HOME: join(base, "engine"),
   };
   const factory = (...args) =>
     execFileSync(process.execPath, [FACTORY, ...args, "--project", root], {

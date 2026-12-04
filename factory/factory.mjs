@@ -17,8 +17,11 @@
 //                         reconciles after each batch and every 30 minutes; --merge merges what is
 //                         ready, --feed starts the next; --poll reconciles every <s> (120) instead
 //   feed [--dry-run]      start the next item when the line has room (ranked stages, pulled steps)
-//   parallel <n>          how many items are worked at once
-//   browsers <n>          how many browser runs (e2e, pictures, scenario runs) at once, machine-wide
+//   parallel <n>          how many items this project works at once
+//   sessions [<n>]        how many items every project on the machine works at once (20)
+//   slots [<pool> <n>]    the machine's slot pools: alone, each pool now; with a pool and a
+//                         number, how many of its runs go at once, every project (browser 2, heavy 3)
+//   browsers <n>          slots browser <n>
 //   screens proved|wait   whether feed may take screen steps
 //   merge <id>            merge, if the verdict and green CI are both for the PR's latest commit
 //   deploy                deploy main (the config's `deploy.run`, from a clean checkout) for every
@@ -33,8 +36,9 @@
 //                         its link; --init makes it and its GitHub webhook (once); push sends the
 //                         state now (--dry-run prints the snapshot instead);
 //                         events applies a batch from `kim factory wait` (watch does this)
-//   browser <name> [args] [--checks]  from an item's workspace: a browser command the project's
-//                         config names (e2e tests, pictures...), run under the factory's own sandbox
+//   run <name> [args] [--checks]  from an item's workspace: a command the project's config names
+//                         (`run`: e2e tests, heavy tests, pictures...), run under the factory's own
+//                         sandbox, after waiting for a free slot in its pool; browser is its old name
 //   status [<id>] [--json] the items on the line; with an id, its history; --json the state file
 //   install [--project <dir>] [--no-agent]   install the engine for the machine, and the
 //                         project: its place in projects.json and its launchd agent
@@ -97,6 +101,8 @@ import {
 } from "./plan.mjs";
 import {
   failureReport,
+  interfaceProblem,
+  interfaceText,
   overwriteRefusal,
   overwrites,
   readManifest,
@@ -112,6 +118,7 @@ import {
   gitCommonDir,
   launchAgent,
   loadProject,
+  machineBusy,
   projectRoot,
   readRegistry,
   register,
@@ -119,11 +126,14 @@ import {
 } from "./project.mjs";
 import { standIn } from "./session.mjs";
 import { readMainStages } from "./stages.mjs";
-import { takeSlot } from "./slots.mjs";
+import { poolStatus, takePoolSlot } from "./slots.mjs";
 import {
-  browserSlots,
-  browsers,
   engineHome,
+  POOL_NAME,
+  poolNames,
+  poolSize,
+  sessionsCap,
+  setPoolSize,
   home,
   itemAt,
   load,
@@ -386,6 +396,10 @@ function kimSnapshot(s) {
     plan: stagePlan(s),
     measures: floorMeasures(s),
     repo: s.kim.repo ?? P.repo,
+    machine: {
+      pools: poolStatus(s),
+      sessions: { busy: machineNow(s).busy, max: sessionsCap() },
+    },
   });
   // A gate whose files are gone (its item's workspace cleaned up) is left out, not the push.
   snapshot.gates = snapshot.gates.filter((g) =>
@@ -760,6 +774,37 @@ const open = (s) =>
 const deployable = (s) =>
   Object.values(s.items).filter((i) => i.station === "deployable");
 
+// Every project on the machine together works at most `sessions` items at once (`factory
+// sessions`, the engine's settings), and this one at most its `parallel` under that.
+const machineNow = (s) =>
+  machineBusy({
+    name: P.name,
+    stateDir: shared(),
+    kim: P.kim.factory,
+    state: s,
+  });
+
+// Why the line has no room for another item, or null when it has.
+function noRoom(s) {
+  const busy = open(s).filter((i) => i.station !== "queued");
+  if (busy.length >= s.parallel)
+    return `At capacity (${busy.length}/${s.parallel}): ${busy.map((i) => i.id).join(", ")}`;
+  const cap = sessionsCap();
+  const m = machineNow(s);
+  if (m.busy >= cap)
+    return `The machine is at capacity (${m.busy} of ${cap} sessions, every project: ${Object.entries(
+      m.byProject,
+    )
+      .filter(([, n]) => n)
+      .map(([name, n]) => `${name} ${n}`)
+      .join(", ")}). factory sessions <n> changes it.`;
+  return null;
+}
+
+// A pool as the status line and `factory slots` print it: "heavy: 3 running, 1 waiting (3 at a time)".
+const poolLine = (p) =>
+  `${p.name}: ${p.running} running, ${p.waiting} waiting (${p.size} at a time)`;
+
 // The measures (measures.mjs), with what they need from GitHub.
 function gatherMeasures(s) {
   const prs = JSON.parse(
@@ -1043,6 +1088,17 @@ function rolePrompt(item, r) {
             `The mockup the owner agreed: option ${item.mockup.label} (${item.mockup.title}), round ${item.mockup.round}: ${item.mockup.file}`,
           ]
         : [];
+  // The interface the examples assume (the contract's interface.md): its text, never the
+  // scenarios, for the builder to build to and the verifier to check against.
+  const iface = ["builder", "verifier"].includes(r) && interfaceText(item.id);
+  const assumed = iface
+    ? [
+        "",
+        "The interface the examples assume (the contract wrote it from the agreed examples; the hidden scenarios call these, so build to these names, inputs and outputs, or say why they can't be):",
+        "",
+        iface,
+      ]
+    : [];
   return [
     `You are the ${r} for factory item ${item.id}: ${item.title}. ${src}`,
     `Read ${readmes()} and your role below before anything else. When you`,
@@ -1054,6 +1110,7 @@ function rolePrompt(item, r) {
       : []),
     ...request,
     ...design,
+    ...assumed,
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
@@ -1474,11 +1531,8 @@ const commands = {
     const s = load();
     if (s.line !== "running")
       return console.log(`The line is stopped (${s.line}). factory line run`);
-    const busy = open(s).filter((i) => i.station !== "queued");
-    if (busy.length >= s.parallel)
-      return console.log(
-        `At capacity (${busy.length}/${s.parallel}): ${busy.map((i) => i.id).join(", ")}`,
-      );
+    const full = noRoom(s);
+    if (full) return console.log(full);
     refreshNeeds(s);
     const plan = stagePlan(s);
     const queued = open(s).filter((i) => i.station === "queued");
@@ -1504,9 +1558,8 @@ const commands = {
     const s = load();
     if (s.line !== "running")
       return console.log(`The line is stopped (${s.line}).`);
-    const busy = open(s).filter((i) => i.station !== "queued");
-    if (busy.length >= s.parallel)
-      return console.log(`At capacity (${busy.length}/${s.parallel}).`);
+    const full = noRoom(s);
+    if (full) return console.log(full);
     // Open factory issues (bugs, the retros' factory fixes) go before stage steps. One that needs
     // a step not yet built waits (issue #48), queued or not, until the step is built.
     const openIssues = f["no-gh"] ? null : factoryIssues();
@@ -1569,22 +1622,32 @@ const commands = {
     commands.start({ _: [item.id] });
   },
 
-  // Browser work a session's sandbox can't do (browser.mjs): the factory runs it in the caller's
-  // workspace, outside that sandbox but inside its own, which hides the factory's home just as the
-  // session's does. Only the commands in BROWSER_COMMANDS, with their arguments as given.
-  browser() {
+  // A command the project's config names (`run`, browser.mjs), for a session: the factory runs it
+  // in the caller's workspace, outside the session's sandbox but inside its own, which hides the
+  // factory's home just as the session's does. One with a `slot` first waits for a free slot in
+  // that pool, machine-wide (slots.mjs), so three heavy test runs, say, run at once and the
+  // fourth waits. `factory browser` is its old name.
+  run(_f, verb = "run") {
     const item = itemAt(load(), process.cwd());
     if (!item)
-      throw new TransitionError("factory browser runs in an item's workspace");
-    const run = browserCommand(rest, { home: home(), commands: P.browser });
-    // Chromium runs take one of the machine's browser slots (slots.mjs); each slot has its own
-    // e2e port (the project's `ports`), so two runs never meet on one dev server.
-    const slot = run.browser
-      ? takeSlot(browserSlots(), browsers(load()), {
-          label: `${P.name} ${item.id}`,
-        })
+      throw new TransitionError(`factory ${verb} runs in an item's workspace`);
+    const run = browserCommand(rest, { home: home(), commands: P.run, verb });
+    const label = `${P.name} ${item.id} ${run.name}`;
+    // The floor shows who runs and who waits (best effort: a run never waits on kim).
+    const show = () => {
+      try {
+        pushKim(load());
+      } catch {
+        // pushKim logs its own failures.
+      }
+    };
+    const slot = run.slot
+      ? takePoolSlot(run.slot, { label, state: load(), waiting: show })
       : null;
-    console.log(`running ${run.show} (the factory's home stays hidden)`);
+    if (slot?.waited) show();
+    console.log(
+      `running ${run.show}${slot ? ` in ${run.slot} slot ${slot.index + 1}` : ""} (the factory's home stays hidden)`,
+    );
     try {
       const r = spawnSync(run.command, run.args, {
         cwd: item.worktree,
@@ -1592,7 +1655,9 @@ const commands = {
         env: {
           ...process.env,
           ...run.env,
-          ...(slot && P.ports
+          // Each browser slot has its own e2e port (the project's `ports`), so two runs never
+          // meet on one dev server.
+          ...(slot && run.slot === "browser" && P.ports
             ? { [P.ports.env]: String(P.ports.browser + slot.index) }
             : {}),
           PATH: `${dirname(process.execPath)}:${process.env.PATH}`,
@@ -1604,8 +1669,12 @@ const commands = {
     }
   },
 
-  // How many items are worked at once, and how many browser runs (e2e, pictures, scenario runs)
-  // may run at once on the machine, for every project: `factory parallel 10`, `factory browsers 2`.
+  browser(f) {
+    commands.run(f, "browser");
+  },
+
+  // How many items this project works at once: `factory parallel 10`. Every project together
+  // works at most `factory sessions` (machine-wide).
   parallel(f) {
     const n = Number(f._[0]);
     if (!Number.isInteger(n) || n < 1)
@@ -1613,16 +1682,77 @@ const commands = {
     const s = load();
     s.parallel = n;
     save(s);
-    console.log(`${n} items at a time; browser runs ${browsers(s)} at a time`);
+    console.log(
+      `${n} items at a time; every project on this machine ${sessionsCap()} at a time`,
+    );
   },
 
+  // The machine's slot pools (slots.mjs), for every project: `factory slots heavy 3` sets one.
+  // With nothing, every pool now. A pool with no number is refused, changing nothing.
+  slots(f) {
+    const [pool, count] = f._;
+    if (pool === undefined) {
+      for (const p of poolStatus(load())) console.log(poolLine(p));
+      return;
+    }
+    if (!POOL_NAME.test(pool))
+      throw new Error(
+        `factory slots <pool> <n>: a pool's name is lower case letters, digits and - (got ${pool}; pools: ${poolNames().join(", ")})`,
+      );
+    if (count === undefined)
+      throw new Error(
+        `factory slots <pool> <n>: give ${pool} a number, at least 1 (factory slots ${pool} 3); factory slots alone shows every pool`,
+      );
+    const n = Number(count);
+    if (!/^\d+$/.test(String(count)) || !Number.isInteger(n) || n < 1)
+      throw new Error(
+        `factory slots ${pool} <n>: n is a whole number, at least 1 (got ${count})`,
+      );
+    if (f._.length > 2)
+      throw new Error("factory slots <pool> <n>: one pool and one number");
+    setPoolSize(pool, n);
+    const shown = poolStatus(load()).find((p) => p.name === pool) ?? {
+      name: pool,
+      size: poolSize(pool),
+      running: 0,
+      waiting: 0,
+    };
+    console.log(poolLine(shown));
+  },
+
+  // `factory browsers <n>` is `factory slots browser <n>`.
   browsers(f) {
-    const n = Number(f._[0]);
-    if (!Number.isInteger(n) || n < 1)
-      throw new Error("factory browsers <n>, n at least 1");
-    saveSettings({ browsers: n });
+    const [count] = f._;
+    const n = Number(count);
+    if (!/^\d+$/.test(String(count ?? "")) || n < 1)
+      throw new Error(
+        "factory browsers <n>, n at least 1 (it is factory slots browser <n>)",
+      );
+    setPoolSize("browser", n);
     console.log(
       `browser runs ${n} at a time on this machine; ${load().parallel} items at a time`,
+    );
+  },
+
+  // How many items every project on the machine works at once, together: `factory sessions 20`.
+  // Each project's `parallel` still applies under it.
+  sessions(f) {
+    const [count] = f._;
+    if (count !== undefined) {
+      const n = Number(count);
+      if (!/^\d+$/.test(String(count)) || n < 1 || f._.length > 1)
+        throw new Error(
+          `factory sessions <n>: n is a whole number, at least 1 (got ${f._.join(" ")})`,
+        );
+      saveSettings({ sessions: n });
+    }
+    const m = machineNow(load());
+    console.log(
+      `sessions: ${m.busy} of ${sessionsCap()} on this machine (${
+        Object.entries(m.byProject)
+          .map(([name, n]) => `${name} ${n}`)
+          .join(", ") || "no projects"
+      })`,
     );
   },
 
@@ -1743,6 +1873,9 @@ const commands = {
         );
         if (problem) throw new TransitionError(`not yet: ${problem}`);
       }
+      // The interface the examples assume goes to the builder and the verifier (i63).
+      const missing = interfaceProblem(id);
+      if (missing) throw new TransitionError(`not yet: ${missing}`);
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
@@ -1863,8 +1996,8 @@ const commands = {
       walkthrough: !!f.walkthrough,
       setup: P.scenarios.setup,
       ports: P.ports,
-      browsers: browsers(s),
       own: item.scenarioFiles ?? [],
+      run: P.run,
     });
     const fresh = load();
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
@@ -1980,7 +2113,7 @@ const commands = {
         for (let room = 0; room < 100; room++) {
           const s = load();
           const busy = open(s).filter((i) => i.station !== "queued").length;
-          if (s.line !== "running" || busy >= s.parallel) break;
+          if (s.line !== "running" || noRoom(s)) break;
           const before = Object.keys(s.items).length;
           step("feed");
           const after = load();
@@ -2271,7 +2404,11 @@ main: ${m.mainGreen} of the last finished CI runs green`);
       return;
     }
     console.log(
-      `line ${s.line} · ${s.parallel} at a time · browsers ${browsers(s)} at a time · ranking ${s.ranking.join(", ") || "none"}`,
+      `line ${s.line} · ${s.parallel} at a time · browsers ${poolSize("browser", s)} at a time · ranking ${s.ranking.join(", ") || "none"}`,
+    );
+    const m = machineNow(s);
+    console.log(
+      `machine: sessions ${m.busy} of ${sessionsCap()} · ${poolStatus(s).map(poolLine).join(" · ")}`,
     );
     refreshNeeds(s);
     const plan = stagePlan(s);
@@ -2336,9 +2473,15 @@ main: ${m.mainGreen} of the last finished CI runs green`);
         const plist = join(dir, `${P.launchd.label}.plist`);
         mkdirSync(dir, { recursive: true });
         mkdirSync(dirname(P.launchd.log), { recursive: true });
-        writeFileSync(plist, launchAgent(P, { command }));
+        // macOS shows "App Background Activity" each time a changed agent is loaded, so an
+        // unchanged agent is left alone and restarted in place (kickstart doesn't re-register it).
+        const agent = launchAgent(P, { command });
+        const same = existsSync(plist) && readFileSync(plist, "utf8") === agent;
+        if (!same) writeFileSync(plist, agent);
         console.log(
-          `its heartbeat's launchd agent is ${plist} (logging to ${P.launchd.log}). Load it (again) with:\n  launchctl bootout gui/$(id -u)/${P.launchd.label}; launchctl bootstrap gui/$(id -u) ${JSON.stringify(plist)}`,
+          same
+            ? `its heartbeat's launchd agent ${plist} is unchanged. Restart it on the new engine with:\n  launchctl kickstart -k gui/$(id -u)/${P.launchd.label}`
+            : `its heartbeat's launchd agent is ${plist} (logging to ${P.launchd.log}). Load it (again) with:\n  launchctl bootout gui/$(id -u)/${P.launchd.label}; launchctl bootstrap gui/$(id -u) ${JSON.stringify(plist)}`,
         );
       }
     }
@@ -2449,12 +2592,12 @@ if (!commands[cmd]) {
 // From inside an item's workspace (where `factory` runs outside the sandbox), each role may use only
 // the subcommands it needs. Running the scenarios is for the roles that judge, never the builder.
 const ROLE_COMMANDS = {
-  contract: ["event", "scenarios", "status", "where"],
+  contract: ["event", "run", "browser", "scenarios", "status", "where"],
   designer: ["event", "status", "where"],
-  builder: ["event", "browser", "status", "where"],
-  verifier: ["event", "scenarios", "status", "where"],
-  design: ["event", "browser", "scenarios", "status", "where"],
-  "ci-fixer": ["event", "browser", "status", "where"],
+  builder: ["event", "run", "browser", "status", "where"],
+  verifier: ["event", "run", "browser", "scenarios", "status", "where"],
+  design: ["event", "run", "browser", "scenarios", "status", "where"],
+  "ci-fixer": ["event", "run", "browser", "status", "where"],
   idle: ["status", "where"],
 };
 // The project, before anything else. Only install runs without one (it installs the engine).

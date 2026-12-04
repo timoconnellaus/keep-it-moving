@@ -45,17 +45,36 @@ session that may write to the factory's home.
    }
    ```
 
-   The run sets `E2E_PORT` itself; the e2e server builds the app before it starts.
+   The run sets `E2E_PORT` itself; the e2e server builds the app before it starts. A command
+   the config names with a slot (`npx playwright test`, the `e2e` in `browser`) waits for one of the
+   machine's browser slots for as long as it runs. To try a journey in this workspace, use
+   `factory browser e2e <spec>`: the guard refuses `npx playwright test` run directly.
 
 5. **Check they fail now.** Run `factory scenarios <id> --sha main`. On today's `main` they should
    fail for the right reason (the feature is missing), not crash. A scenario that passes before
    the build tests nothing: rewrite it.
 6. Write `examples.md` next to them, in plain words, for the owner and the retro.
-7. **Hand over:** `factory event <id> contract-ok --detail "<n> scenarios"`.
+7. **Write `interface.md`** next to them: the interface the examples assume, the one thing from
+   the scenarios the builder and the verifier see (it goes into their prompts under "The interface
+   the examples assume"; the scenarios stay hidden). Name every operation, route, component or
+   command a scenario calls, with its inputs and outputs, in the project's terms: a store method
+   and its arguments, an HTTP route with its body and response, a CLI command with its flags and
+   what it prints, a component with its props and the words on screen. Don't name the scenarios'
+   files or paste their code. The factory refuses `contract-ok` while it is missing or empty.
+   For example:
+
+   ```markdown
+   - `POST /api/parties` with `{ name, size }`: 201 with `{ id, name, size }`; a size under 1 is
+     400 with `{ error: "size must be at least 1" }`.
+   - `kim party list`: prints one party a line, `<name> (<size>)`, oldest first.
+   ```
+
+8. **Hand over:** `factory event <id> contract-ok --detail "<n> scenarios"`.
 
 **Called back with `scenarios-wrong`:** the item is built, and the verifier or CI fixer found
 your scenarios wrong (the finding is in your prompt). Fix the scenarios where the finding is right,
-keeping to the agreed examples, and don't touch the build. Run `factory scenarios <id>` (the PR's
+keeping to the agreed examples, and don't touch the build. Keep `interface.md` true to them, but
+don't move the interface under a build that met it. Run `factory scenarios <id>` (the PR's
 head) to check them, then send `contract-ok`: the item goes straight back to verify. The
 scenarios may already be in the PR; the factory brings its copies in line with your manifest at
 the next verdict, removing any file you renamed or dropped. If the

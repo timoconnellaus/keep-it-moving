@@ -1,17 +1,21 @@
 /**
- * A factory's GitHub webhook: the events its engine needs (CI finished, a
- * PR closed or merged, a push to the default branch), reduced to the few
- * plain fields it acts on. Nothing else of a payload is kept.
+ * A factory's GitHub webhook: the events its engine needs (a workflow run
+ * finished, a PR closed or merged, a push to the default branch), reduced
+ * to the few plain fields it acts on. Nothing else of a payload is kept.
  */
 
-/** The events to subscribe a repo's webhook to. */
-export const GITHUB_EVENTS = [
-  "check_suite",
-  "check_run",
-  "workflow_run",
-  "pull_request",
-  "push",
-] as const;
+/**
+ * The events to subscribe a repo's webhook to: one CI event per run
+ * (`workflow_run`; a check suite and its check runs would say the same
+ * thing again), PRs and pushes.
+ */
+export const GITHUB_EVENTS = ["workflow_run", "pull_request", "push"] as const;
+
+/**
+ * How long the hub holds the first GitHub event of a burst, so the rest
+ * of the burst joins it: the engine wakes once for all of them.
+ */
+export const GITHUB_SETTLE_MS = 3_000;
 
 const encoder = new TextEncoder();
 
@@ -50,8 +54,9 @@ const prNumbers = (value: unknown) =>
 
 /**
  * The event the engine hears, from a delivery: its type and payload, or
- * null for one it doesn't need (a check starting, a PR opened, a push to
- * another branch).
+ * null for one it doesn't need (a check suite or run, a workflow starting,
+ * a PR opened, a push to another branch). It is the allowlist: the Worker
+ * drops a delivery it returns null for before the hub sees it.
  */
 export function githubEvent(
   name: string,
@@ -59,23 +64,18 @@ export function githubEvent(
 ): { type: string; payload: Json } | null {
   const data = obj(body);
   const action = str(data.action);
-  if (
-    name === "check_suite" ||
-    name === "check_run" ||
-    name === "workflow_run"
-  ) {
+  if (name === "workflow_run") {
     if (action !== "completed") return null;
-    const run = obj(data[name]);
-    const suite = name === "check_run" ? obj(run.check_suite) : run;
+    const run = obj(data.workflow_run);
     return {
-      type: `github.${name}`,
+      type: "github.workflow_run",
       payload: {
-        name: name === "check_suite" ? str(obj(run.app).slug) : str(run.name),
+        name: str(run.name),
         sha: str(run.head_sha),
-        branch: str(suite.head_branch),
+        branch: str(run.head_branch),
         conclusion: str(run.conclusion),
         prs: prNumbers(run.pull_requests),
-        ...(name === "workflow_run" ? { runId: run.id ?? null } : {}),
+        runId: run.id ?? null,
       },
     };
   }

@@ -47,6 +47,8 @@ import {
   putSnapshot,
 } from "./snapshots.js";
 import { HOOK_MAX_BYTES } from "../server/factoryRoutes.js";
+import { githubEvent } from "../server/github.js";
+import { getBlob, isBlobRead, isBlobUpload, putBlob } from "./factoryBlobs.js";
 import { DESIGN_VIEWER_PATH } from "../server/designPage.js";
 import {
   linkedEmails,
@@ -178,6 +180,8 @@ const agentApi: ExportedHandler<Env> = {
     if (keys) return keys;
     // A session's transcript goes to the bucket, not through the hub.
     if (isSnapshotUpload(path)) return putSnapshot(request, env, email);
+    // So does a factory's file: the hub only checks and records it.
+    if (isBlobUpload(request.method, path)) return putBlob(request, env, email);
     // Interviews sent to this user live in their senders' hubs.
     if (isInbox(path))
       return inbox(forwardable(request), env, email, props.via);
@@ -282,6 +286,19 @@ async function githubHook(request: Request, env: Env, hookId: string) {
     env.OAUTH_KV.get(hookOwner(hookId)),
   );
   if (!owner) return Response.json({ error: "Not found" }, { status: 404 });
+  const body = await request.arrayBuffer();
+  // Only what the engine acts on goes on to the hub (githubEvent is the
+  // allowlist): a check run starting, a PR opened or a push to another
+  // branch ends here. A body that isn't JSON goes on, for the hub to refuse.
+  const name = request.headers.get("x-github-event") ?? "";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed !== undefined && !githubEvent(name, parsed))
+    return Response.json({ ok: true, ignored: name });
   const headers = new Headers();
   for (const name of [
     "content-type",
@@ -296,7 +313,7 @@ async function githubHook(request: Request, env: Env, hookId: string) {
     new Request(`https://hub/internal/factories/hooks/${hookId}`, {
       method: "POST",
       headers,
-      body: await request.arrayBuffer(),
+      body,
     }),
   );
 }
@@ -417,6 +434,8 @@ const site: ExportedHandler<Env> = {
     }
     if (isSnapshotRead(url.pathname))
       return getSnapshot(request, env, workspace);
+    if (isBlobRead(request.method, url.pathname))
+      return getBlob(request, env, workspace);
     if (request.method === "POST" && BROWSER_ASSIGN.test(url.pathname))
       return assign(
         env,
