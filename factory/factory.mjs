@@ -1779,14 +1779,20 @@ const STANDING = (repo) => [
 // the branch and no change to the repo's shared settings.
 // The builder's notes.md is never committed: git ignores it in every workspace of the repository
 // (its info/exclude), whatever the project's own .gitignore says.
+// The exclude file of the workspace's own repository, absolute: a plain `--git-common-dir` answers
+// `.git` in a plain repo, which would resolve against the factory's own working folder.
+function excludeFile(worktree) {
+  const common = sh(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { cwd: worktree },
+  ).trim();
+  return join(resolve(worktree, common), "info", "exclude");
+}
+
 function ignoreNotes(worktree) {
   try {
-    const common = sh(
-      "git",
-      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-      { cwd: worktree },
-    ).trim();
-    const exclude = join(common, "info", "exclude");
+    const exclude = excludeFile(worktree);
     const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
     if (!text.split("\n").includes(`/${NOTES}`)) {
       mkdirSync(dirname(exclude), { recursive: true });
@@ -1856,11 +1862,7 @@ function guardWorkspace(worktree, { role: r, id } = {}) {
   };
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(current, null, 2)}\n`);
-  const exclude = join(
-    sh("git", ["rev-parse", "--git-common-dir"], { cwd: worktree }).trim(),
-    "info",
-    "exclude",
-  );
+  const exclude = excludeFile(worktree);
   // The guard's settings and the designer's mockups (`.factory/mockup/`) stay out of every
   // commit. Not all of `.factory/`, which holds the project's config: an older engine's line for
   // it is narrowed.
@@ -1872,8 +1874,10 @@ function guardWorkspace(worktree, { role: r, id } = {}) {
     (l) => !lines.split("\n").includes(l),
   );
   const next = add.length ? `${lines}\n${add.join("\n")}\n` : lines;
-  if (!existsSync(exclude) || next !== readFileSync(exclude, "utf8"))
+  if (!existsSync(exclude) || next !== readFileSync(exclude, "utf8")) {
+    mkdirSync(dirname(exclude), { recursive: true });
     writeFileSync(exclude, next);
+  }
 }
 
 const commands = {
