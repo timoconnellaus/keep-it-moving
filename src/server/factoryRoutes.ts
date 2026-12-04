@@ -426,6 +426,13 @@ export function factoryRoutes(deps: Deps) {
     queued(id);
     return c.json(line);
   });
+  app.post("/api/browser/factories/:id/deploy", async (c) => {
+    const id = factory(c);
+    await body(c); // nothing in it; read so the request ends cleanly
+    const deploy = factories.requestDeploy(id);
+    queued(id);
+    return c.json(deploy);
+  });
   app.post("/api/browser/factories/:id/gates/:gate/comments", async (c) => {
     const id = factory(c);
     const comment = factories.addComment(

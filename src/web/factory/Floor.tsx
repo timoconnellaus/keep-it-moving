@@ -35,6 +35,7 @@ import {
 } from "./logic.js";
 import {
   Counts,
+  DeployBanner,
   DownIcon,
   ExpandIcon,
   KindTag,
@@ -148,6 +149,7 @@ export function Floor({ factory }: { factory: string }) {
                 </div>
               )}
             </div>
+            {view.state && <DeployBanner view={view} />}
             {!view.state ? (
               <NoState />
             ) : shown === "board" ? (

@@ -4,7 +4,7 @@
 // src/shared/factory.ts). Pure: the caller gathers the stage plan and the measures. Nothing hidden
 // (scenarios, private briefs) goes in it.
 
-import { order, role, STATIONS } from "./machine.mjs";
+import { FINISHED, order, role, STATIONS } from "./machine.mjs";
 import { workspaceTokens } from "./tokens.mjs";
 
 export const LABELS = {
@@ -18,6 +18,7 @@ export const LABELS = {
   ci: "CI",
   "ci-fix": "CI fix",
   merge: "Merge",
+  deployable: "Deployable",
   done: "Done",
   dropped: "Dropped",
 };
@@ -58,6 +59,7 @@ const EVENTS = {
   fixed: ["CI fix pushed", "agent"],
   "head-moved": ["New commit after the verdict", "github"],
   merged: ["Merged", "github", "ok"],
+  deployed: ["Deployed", "owner", "ok"],
   blocked: ["Blocked", "agent", "fail"],
   resolve: ["Dealt with", "owner"],
   drop: ["Dropped", "owner"],
@@ -139,10 +141,22 @@ function history(item, gates, repo) {
   return all.slice(-MAX_HISTORY);
 }
 
+// When its work ended: when it merged (a deploy after is no part of how long it took), or when it
+// was dropped. Null while it is on the line.
+function finishedAt(item) {
+  if (!FINISHED.includes(item.station)) return null;
+  return (
+    item.history?.findLast((h) => h.event === "merged")?.at ??
+    item.history?.at(-1)?.at ??
+    null
+  );
+}
+
 // The line under the item's title: what happens to it now. `waits` is what a queued issue waits
 // on (a step not yet built, issue #48).
 function activity(item, waits = null) {
   if (item.waiting) return cut(cap(item.waiting.reason), 500);
+  if (item.station === "deployable") return "Merged · waiting to deploy";
   if (waits && item.station === "queued") return cut(cap(waits), 500);
   const last = item.history?.at(-1);
   const title = EVENTS[last?.event]?.[0] ?? cap(last?.event ?? "");
@@ -160,12 +174,11 @@ function prOf(item, repo) {
   return {
     number: Number(item.pr),
     url: repo ? `https://github.com/${repo}/pull/${item.pr}` : null,
-    state:
-      item.station === "done"
-        ? "merged"
-        : item.station === "dropped"
-          ? "closed"
-          : "open",
+    state: ["deployable", "done"].includes(item.station)
+      ? "merged"
+      : item.station === "dropped"
+        ? "closed"
+        : "open",
   };
 }
 
@@ -234,9 +247,7 @@ function toItem(item, { gates, repo, pulls, waits = {} }) {
     updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
     // How long it has run and what its sessions used, for its card.
     startedAt: item.history?.[0]?.at ?? null,
-    finishedAt: TERMINAL.has(item.station)
-      ? (item.history?.at(-1)?.at ?? null)
-      : null,
+    finishedAt: finishedAt(item),
     tokens: tokens(item.worktree),
     waiting: item.waiting
       ? {
@@ -277,7 +288,9 @@ const stepTitle = (text) => {
 function toStages(state, { stages, ranking, pulls }) {
   const open = new Set(
     Object.values(state.items ?? {})
-      .filter((i) => !TERMINAL.has(i.station) && i.source?.stage !== undefined)
+      .filter(
+        (i) => !FINISHED.includes(i.station) && i.source?.stage !== undefined,
+      )
       .map((i) => `${i.source.stage}.${i.source.step}`),
   );
   const unfinished = stages.filter((s) => s.built < s.total);
@@ -422,6 +435,23 @@ function toLine(state) {
   };
 }
 
+// The owner's Deploy as the floor shows it: the items merged and waiting for it, whether one is
+// running, and how the last one went. Its log stays in the hidden home.
+function toDeploy(state, items) {
+  const last = state.deploy?.last;
+  return {
+    waiting: items.filter((i) => i.station === "deployable").map((i) => i.id),
+    running: Boolean(state.deploy?.running),
+    last: last?.at
+      ? {
+          at: last.at,
+          ok: Boolean(last.ok),
+          sha: isSha(last.sha) ? last.sha : null,
+        }
+      : null,
+  };
+}
+
 // The whole snapshot. `plan` is { stages (stage-status's summarise), ranking, pulls, waits } from
 // the factory's stagePlan (`waits`: what each queued issue waits on, by item id); `measures` is measures.mjs's result, or null when it couldn't be read.
 export function toSnapshot(state, { plan, measures = null, repo = null }) {
@@ -460,6 +490,7 @@ export function toSnapshot(state, { plan, measures = null, repo = null }) {
       .filter((g) => ids.has(g.item))
       .sort((a, b) => a.openedAt.localeCompare(b.openedAt))
       .slice(-200),
+    deploy: toDeploy(state, kept),
   };
 }
 

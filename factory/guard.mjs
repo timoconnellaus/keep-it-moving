@@ -11,13 +11,13 @@
 // and shows the reason to the session. The hook runs as `node guard.mjs --project <root>`
 // (factory.mjs, guardWorkspace), so it reads that project's state, home and rules.
 
-import { globSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { role } from "./machine.mjs";
 import { loadProject, projectRoot, takeProject } from "./project.mjs";
-import { home, isInside, itemAt, load, real, useProject } from "./store.mjs";
+import { home, itemAt, load, real, useProject } from "./store.mjs";
 
 // A shell command that could change a file: redirection, in-place edits, moves, copies, git
 // checkouts and scripts.
@@ -27,33 +27,58 @@ export const TEST_FILE =
   /(\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|\/e2e\/|\/test\/|\/tests\/|\/__tests__\/|\/acceptance\/)/;
 const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
-// A wildcard path never names the home, so expand every wildcard in the call (with ~ and $HOME
-// resolved) and refuse if anything it matches is inside it: `cat ~/.c*/sc*/*` is caught here, not
-// only by the sandbox.
+// A wildcard path never names the home, so check every wildcard in the call (with ~ and $HOME
+// resolved) against the home's own path, one segment at a time: `cat ~/.c*/sc*/*` is caught here,
+// not only by the sandbox. It never reads the disk. Expanding the patterns did, and a regular
+// expression or a sed script (`s/.*//`) walked the whole disk from / before every tool call.
 export function globsInto(text, factoryHome) {
   const tokens =
     text.match(
       /(?:~|\$HOME|\$\{HOME\}|\/)[^\s"'`;|&<>()]*[*?[][^\s"'`;|&<>()]*/g,
     ) ?? [];
-  for (const raw of tokens) {
-    const pattern = raw.replace(/^(~|\$HOME|\$\{HOME\})/, homedir());
-    try {
-      for (const hit of globSync(pattern))
-        if (isInside(hit, factoryHome)) return true;
-      continue; // Expanded: it reaches only what it matched.
-    } catch {
-      // Too wide to expand: the fixed prefix is checked below.
-    }
-    // A pattern too wide to expand safely, whose fixed prefix could still reach the home.
-    const fixed = pattern.slice(0, pattern.search(/[*?[]/));
-    if (
-      fixed &&
-      isInside(factoryHome, fixed.replace(/\/[^/]*$/, "") || "/") &&
-      fixed.split("/").length <= homedir().split("/").length + 1
-    )
-      return true;
+  const home = factoryHome.split("/").filter(Boolean);
+  return tokens.some((raw) =>
+    reaches(raw.replace(/^(~|\$HOME|\$\{HOME\})/, homedir()), home),
+  );
+}
+
+// Whether an absolute glob could match the home or anything in it. `**` can reach anywhere.
+function reaches(pattern, home) {
+  if (!pattern.startsWith("/")) return false;
+  const parts = pattern.split("/").filter(Boolean);
+  for (let i = 0; i < home.length; i++) {
+    const part = parts[i];
+    if (part === undefined) return false; // It stops above the home.
+    if (part.includes("**")) return true;
+    if (!segment(part).test(home[i])) return false;
   }
-  return false;
+  return true; // It names the home or something inside it.
+}
+
+// One path segment's glob as a regular expression: * and ? stay within the segment.
+function segment(glob) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else if (c === "[") {
+      const close = glob.indexOf("]", i + 1);
+      if (close === -1) re += "\\[";
+      else {
+        re += `[${glob
+          .slice(i + 1, close)
+          .replace(/^!/, "^")
+          .replace(/\\/g, "\\\\")}]`;
+        i = close;
+      }
+    } else re += c.replace(/[.+^${}()|\\]/g, "\\$&");
+  }
+  try {
+    return new RegExp(`^${re}$`);
+  } catch {
+    return /.*/; // A class it can't read: assume it could match.
+  }
 }
 
 // `factory` and `gh` run outside the sandbox only when called plainly (no cd, pipe, redirect,
