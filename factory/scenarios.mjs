@@ -170,7 +170,8 @@ export function failureReport(failure) {
     output || "(it printed nothing)",
   ].join("\n");
 }
-const NODE_FRAME = /^(\s*)at (?:.*\()?node:[\w/:.-]+\)?( \{)?\s*$/;
+// Some Node versions print a frame without its `at`, so it is optional.
+const NODE_FRAME = /^(\s*)(?:at )?(?:.*\()?node:[\w/:.-]+\)?( \{)?\s*$/;
 
 // Walkthroughs are uploaded for the owner to watch, so each is made small first: H.264 at most
 // 960 wide, 10 frames a second, no sound, and clips under 2 seconds dropped. App screens are
