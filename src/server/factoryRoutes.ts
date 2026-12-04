@@ -35,6 +35,8 @@ export const factoryPageTag = (id: string) => `factory-page:${id}`;
 /** How long `kim factory wait` waits by default, and at most (sockets hibernate). */
 const WAIT_DEFAULT_MS = 600_000;
 const WAIT_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+/** Changes to a factory within this long reach its pages as one. */
+export const CHANGE_DEBOUNCE_MS = 300;
 /** A webhook delivery bigger than this is refused (GitHub's own cap is 25 MB). */
 export const HOOK_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -76,18 +78,40 @@ export function factoryRoutes(deps: Deps) {
       { watching: watching(id) },
       sessions.list(id, relayOpen(id)),
     );
+  /** The whole view, which a page's socket gets when it opens. */
   const message = (id: string) =>
     JSON.stringify({ type: "factory", factory: view(id) });
-  /** Something changed: its pages redraw, and the home list refetches. */
+  const pending = new Map<string, ReturnType<typeof setTimeout>>();
+  /**
+   * Something changed. Within CHANGE_DEBOUNCE_MS its pages hear once, by a
+   * new version, and refetch the view if theirs is older; the home list
+   * refetches only if what it shows of the factory changed.
+   */
   const changed = (id: string) => {
-    setTimeout(() => {
-      try {
-        sockets.send(factoryPageTag(id), message(id));
-      } catch {
-        /* deleted meanwhile */
-      }
-      deps.pingOverview();
-    }, 0);
+    if (pending.has(id)) return;
+    pending.set(
+      id,
+      setTimeout(() => {
+        pending.delete(id);
+        try {
+          if (!factories.has(id)) return;
+          factories.refresh(id);
+          const version = factories.bump(id);
+          sockets.send(
+            factoryPageTag(id),
+            JSON.stringify({ type: "factory", id, version }),
+          );
+          if (factories.summaryMoved(id)) deps.pingOverview();
+        } catch {
+          /* deleted meanwhile */
+        }
+      }, CHANGE_DEBOUNCE_MS),
+    );
+  };
+  const forget = (id: string) => {
+    const timer = pending.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    pending.delete(id);
   };
   /** An event was queued: a waiting engine may have it now, or soon. */
   const queued = (id: string) => {
@@ -234,6 +258,7 @@ export function factoryRoutes(deps: Deps) {
   app.delete("/api/sessions/factories/:id", async (c) => {
     const id = factory(c);
     const { hookId, blobs: keys } = factories.delete(id);
+    forget(id);
     await deleteBlobs(keys);
     for (const socket of agentSockets?.list(watchTag(id)) ?? [])
       deps.endSocket(
@@ -252,17 +277,14 @@ export function factoryRoutes(deps: Deps) {
   );
   app.put("/api/sessions/factories/:id/state", async (c) => {
     const id = factory(c);
-    const { pushedAt, notify } = factories.push(id, await c.req.json());
+    const { pushedAt, notify, waiting } = factories.push(
+      id,
+      await c.req.json(),
+    );
     if (notify) void deps.notify();
     void deleteBlobs(factories.unusedBlobs(id));
     changed(id);
-    const summary = view(id);
-    return c.json({
-      ok: true,
-      pushedAt,
-      waiting: summary.waiting.length,
-      notified: notify,
-    });
+    return c.json({ ok: true, pushedAt, waiting, notified: notify });
   });
   app.put("/api/sessions/factories/:id/gates/:gate", async (c) => {
     const id = factory(c);

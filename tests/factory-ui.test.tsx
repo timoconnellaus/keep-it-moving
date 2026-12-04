@@ -633,15 +633,15 @@ class FakeSocket {
     sockets.push(this);
   }
 }
-/** The service sends the factory again, as after any change. */
+/** The service says the factory changed; the page fetches it. */
 const push = async (next: FactoryView) => {
-  view = next;
+  view = { ...next, version: (view.version ?? 0) + 1 };
+  const message = { type: "factory", id: next.id, version: view.version };
   await act(async () => {
     for (const socket of sockets)
-      socket.onmessage?.({
-        data: JSON.stringify({ type: "factory", factory: next }),
-      });
+      socket.onmessage?.({ data: JSON.stringify(message) });
   });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 };
 
 beforeEach(() => {

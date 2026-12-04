@@ -190,8 +190,8 @@ Use the object URL for `<video>` and `<img>`. Frame an HTML mockup with `srcdoc`
 
 ## Live updates
 
-- **A factory's pages**: `wss://<host>/ws/factories/<id>`, through `liveSocket` (`src/web/liveSocket.ts`), with `probe: probeStatus("/api/browser/factories/<id>")`. On connect and after every change (a push, an owner input from any tab, a decision or its undo) it sends `{ "type": "factory", "factory": FactoryView }`: unseal it and replace the page's state. A deleted factory closes the socket with 4404. As with interviews, only the newest unsealed state should land (`arrivals` in `App.tsx`).
-- **Home**: the existing `/ws/overview` socket sends `{ "type": "overview" }` when an interview or factory changes; refetch `/api/browser/overview` (`useOverview` reads `sessions`; read `factories` beside it).
+- **A factory's pages**: `wss://<host>/ws/factories/<id>`, through `liveSocket` (`src/web/liveSocket.ts`), with `probe: probeStatus("/api/browser/factories/<id>")`. On connect it sends the whole view, `{ "type": "factory", "factory": FactoryView }`: unseal it and replace the page's state. After a change (a push, an owner input from any tab, a decision or its undo, a session's event) it sends only `{ "type": "factory", "id", "version" }`, at most once per 300 ms however many changes came (`CHANGE_DEBOUNCE_MS` in `src/server/factoryRoutes.ts`): `FactoryView.version` counts a factory's changes, so a page whose view has an older version fetches `GET /api/browser/factories/<id>` again, one fetch at a time (`useFactory`). A deleted factory closes the socket with 4404. As with interviews, only the newest unsealed state should land (`arrivals` in `App.tsx`), and a view older than the one shown is dropped.
+- **Home**: the existing `/ws/overview` socket sends `{ "type": "overview" }` when something the home list shows changes: an interview's event that changes its row, or a factory's summary (`FactorySummary`; a session's event that only changes the session doesn't); refetch `/api/browser/overview` (`useOverview` reads `sessions`; read `factories` beside it).
 
 ## Notifications
 

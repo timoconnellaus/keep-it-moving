@@ -288,6 +288,17 @@ export class InterviewStore {
       } catch {
         /* already there */
       }
+    // When the interview's last event came, so the home list never reads
+    // every event; filled in once from the events there are.
+    try {
+      sql.exec("ALTER TABLE sessions ADD COLUMN last_event_at TEXT");
+      sql.exec(
+        "UPDATE sessions SET last_event_at = (SELECT MAX(created_at) FROM events e WHERE e.session_id = sessions.id)",
+      );
+    } catch {
+      /* already there */
+    }
+    sql.exec("CREATE INDEX IF NOT EXISTS sessions_kid ON sessions(kid)");
   }
 
   subscribe(listener: (event: InterviewEvent) => void): () => void {
@@ -415,14 +426,13 @@ export class InterviewStore {
           (SELECT COUNT(*) FROM questions q WHERE q.session_id = s.id AND q.deleted = 0) total,
           (SELECT COUNT(*) FROM questions q JOIN answers a ON a.question_id = q.id
             WHERE q.session_id = s.id AND q.deleted = 0) answered,
-          (SELECT MAX(created_at) FROM events e WHERE e.session_id = s.id) last_event,
           (SELECT json_object('text', text, 'at', created_at) FROM chat_messages c
             WHERE c.session_id = s.id AND c.author = 'agent' ORDER BY created_at DESC, rowid DESC LIMIT 1) last_reply,
           (SELECT author FROM chat_messages c
             WHERE c.session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1) last_author,
           (SELECT json_group_array(fp) FROM grants g WHERE g.session_id = s.id) grant_fps
         FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
-        ORDER BY COALESCE(last_event, s.updated_at) DESC LIMIT 200`,
+        ORDER BY COALESCE(s.last_event_at, s.updated_at) DESC LIMIT 200`,
       )
       .map((row) => {
         const total = Number(row.total);
@@ -449,7 +459,7 @@ export class InterviewStore {
           // An assigned interview waits on its assignee, not the owner.
           open: status === "active" && !row.assignee ? total - answered : 0,
           assignee: optional(row.assignee),
-          lastActivity: String(row.last_event ?? row.updated_at),
+          lastActivity: String(row.last_event_at ?? row.updated_at),
           lastReply: row.last_reply
             ? json<{ text: string; at: string }>(row.last_reply)
             : null,
@@ -1977,7 +1987,7 @@ export class InterviewStore {
   markDelivered(sessionId: string, throughId: number): void {
     const at = now();
     this.sql.all(
-      "UPDATE events SET delivered=1 WHERE session_id=? AND id<=?",
+      "UPDATE events SET delivered=1 WHERE session_id=? AND id<=? AND delivered=0",
       sessionId,
       throughId,
     );
@@ -2009,6 +2019,11 @@ export class InterviewStore {
       JSON.stringify(payload),
       createdAt,
     )!;
+    this.sql.all(
+      "UPDATE sessions SET last_event_at=? WHERE id=?",
+      createdAt,
+      sessionId,
+    );
     const event = { id: Number(row.id), sessionId, type, payload, createdAt };
     for (const listener of this.listeners) listener(event);
     return event;

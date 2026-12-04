@@ -582,6 +582,11 @@ export interface FactorySummary {
 
 /** A factory whole: what its pages show. */
 export interface FactoryView extends FactorySummary {
+  /**
+   * Counts the factory's changes: a page whose view is older than a
+   * `{ type: "factory", version }` message refetches it.
+   */
+  version: number;
   state: FactorySnapshot | null;
   /** The stages' ids in the order the factory works them: the owner's first. */
   order: string[];
