@@ -1,7 +1,9 @@
 // Model by the work (README.md, "Models"; the owner's decision, 2026-12-04). The contract tags
 // each item when it sends contract-ok: its `kind` (screens, risky, routine or docs) and its
 // `size` (small, normal or large). A project's config picks each station's model from the tag:
-// `models.byWork` by kind, then `models.bySize`, which may only raise a model, never lower it.
+// `models.byWork` by kind (a kind's row may hold a row per size, which wins over the kind's own:
+// `routine: { builder: "opus", small: { builder: "sonnet" } }`), then `models.bySize`, which may
+// only raise a model, never lower it.
 // A station the table doesn't name runs on `models.roles`. The builder's `advisor` is the model
 // Claude Code's advisor tool consults (`claude --advisor`), used only when it ranks above the
 // builder. An item's own `--builder` still wins over the table. Pure, so it is tested directly.
@@ -38,8 +40,13 @@ export function workProblem({ kind, size } = {}) {
 // A station's model for an item's work: the kind's row, else `fallback`; then the size's row
 // when it ranks higher. Null when neither names one (the advisor, with no fallback).
 export function pick(models, work, station, fallback = null) {
-  const row = (work && models?.byWork?.[work.kind]) || {};
-  const base = Object.hasOwn(row, station) ? row[station] : fallback;
+  const kindRow = (work && models?.byWork?.[work.kind]) || {};
+  const sized = (work && kindRow[work.size]) || {};
+  const base = Object.hasOwn(sized, station)
+    ? sized[station]
+    : Object.hasOwn(kindRow, station)
+      ? kindRow[station]
+      : fallback;
   const raise = work && models?.bySize?.[work.size]?.[station];
   if (raise && (base == null || above(raise, base))) return raise;
   return base;
@@ -68,7 +75,7 @@ export function workLine(item) {
 // The config's `models.byWork` and `models.bySize`, checked: `bad(path, message)` takes each
 // problem. Returns the tables as the engine uses them.
 export function validateWork(models, ids, bad) {
-  const table = (at, raw, keys) => {
+  const table = (at, raw, keys, sizes = false) => {
     const out = {};
     if (raw === undefined || raw === null) return out;
     if (typeof raw !== "object" || Array.isArray(raw)) {
@@ -86,6 +93,11 @@ export function validateWork(models, ids, bad) {
       }
       out[k] = {};
       for (const [st, m] of Object.entries(row)) {
+        if (sizes && WORK_SIZES.includes(st)) {
+          const sub = table(`${at}.${k}`, { [st]: m }, WORK_SIZES)[st];
+          if (sub) out[k][st] = sub;
+          continue;
+        }
         if (!WORK_STATIONS.includes(st))
           bad(
             `${at}.${k}.${st}`,
@@ -100,7 +112,7 @@ export function validateWork(models, ids, bad) {
     return out;
   };
   return {
-    byWork: table("models.byWork", models.byWork, WORK_KINDS),
+    byWork: table("models.byWork", models.byWork, WORK_KINDS, true),
     bySize: table("models.bySize", models.bySize, WORK_SIZES),
   };
 }
