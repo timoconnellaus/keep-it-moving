@@ -2435,7 +2435,11 @@ a.session-link:hover {
   animation: factory-pulse 1.6s ease-in-out infinite;
 }
 .transcript {
+  min-width: 0;
   padding: 6px 18px;
+  /* A line too long to wrap never widens the page: on a phone it would widen the layout
+     viewport and leave the dock below the screen. */
+  overflow-x: clip;
 }
 .transcript-none {
   margin: 12px 0;
@@ -2487,6 +2491,7 @@ a.session-link:hover {
 .chat-agent pre,
 .sub-words pre,
 .subagent-report pre,
+.tool-script,
 .tool-output,
 .diff,
 .approval-input {
@@ -2622,11 +2627,18 @@ a.session-link:hover {
 .tool-command,
 .tool-summary {
   min-width: 0;
+  white-space: pre-wrap;
   font: 12.5px var(--mono);
   overflow-wrap: anywhere;
 }
+.tool-more {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
 .tool-summary {
   flex: 1;
+  white-space: nowrap;
   overflow: hidden;
   color: var(--muted);
   text-overflow: ellipsis;
@@ -2653,6 +2665,7 @@ a.session-link:hover {
   flex: none;
   color: var(--muted);
 }
+.tool > .tool-script,
 .tool > .tool-output {
   margin-left: 19px;
 }
@@ -2745,9 +2758,14 @@ a.session-link:hover {
   bottom: 0;
   z-index: 2;
   display: grid;
+  min-width: 0;
+  /* Never taller than the screen, or its bottom would run past it. The padding leaves the
+     approval card's ring unclipped. */
+  max-height: 100dvh;
+  overflow-y: auto;
   gap: 10px;
-  margin-top: 12px;
-  padding-bottom: 12px;
+  margin: 12px -4px 0;
+  padding: 4px 4px 12px;
 }
 .session-dock:empty {
   display: none;
@@ -2783,6 +2801,8 @@ a.session-link:hover {
 }
 .approval-description {
   min-width: 0;
+  max-height: 4.5em;
+  overflow-y: auto;
   color: var(--muted);
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -2871,6 +2891,14 @@ a.session-link:hover {
   }
   .session-dock .reply-box textarea {
     min-height: 0;
+  }
+  /* The card stays compact so it and the status line fit the screen. */
+  .approval-card {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .approval-input {
+    max-height: 96px;
   }
 }
 .session-row {

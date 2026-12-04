@@ -519,7 +519,7 @@ const Pending = () => (
 function ToolOutput({ tool }: { tool: ChatTool }) {
   if (tool.output === null) return null;
   return (
-    <pre className={`tool-output${tool.error ? " failed" : ""}`}>
+    <pre className={`tool-output${tool.error ? " failed" : ""}`} tabIndex={0}>
       {tool.output || "(no output)"}
     </pre>
   );
@@ -529,20 +529,33 @@ function Tool({ tool }: { tool: ChatTool }) {
   const failed = tool.error ? " failed" : "";
   const said = tool.refused ? "Refused" : tool.error ? "Failed" : null;
   const mark = said && <span className="tool-bad">{said}</span>;
-  if (tool.shape === "bash")
+  if (tool.shape === "bash") {
+    // A script's first line stands for it; the whole of it is inside, above its output.
+    const [first = "", ...more] = (tool.command ?? "").split("\n");
     return (
       <details className={`tool tool-bash${failed}`}>
         <summary>
           <span className="tool-prompt" aria-hidden="true">
             $
           </span>
-          <code className="tool-command">{tool.command}</code>
+          <code className="tool-command">{first}</code>
+          {more.length > 0 && (
+            <span className="tool-more">
+              {more.length === 1 ? "1 more line" : `${more.length} more lines`}
+            </span>
+          )}
           {mark}
           {tool.output === null && <Pending />}
         </summary>
+        {more.length > 0 && (
+          <pre className="tool-script" tabIndex={0}>
+            {tool.command}
+          </pre>
+        )}
         <ToolOutput tool={tool} />
       </details>
     );
+  }
   if (tool.shape === "read")
     return (
       <div className={`tool tool-read${failed}`}>
@@ -565,7 +578,7 @@ function Tool({ tool }: { tool: ChatTool }) {
           </code>
           {mark}
         </div>
-        <pre className="diff">
+        <pre className="diff" tabIndex={0}>
           {tool.diff!.map((line, at) =>
             line.kind === "del" ? (
               <del key={at}>{line.text}</del>
@@ -700,10 +713,17 @@ function ApprovalCard({
         <span className="state-badge state-you">Needs approval</span>
         <b className="approval-tool">{pending.tool}</b>
         {pending.description && (
-          <span className="approval-description">{pending.description}</span>
+          <span className="approval-description" tabIndex={0}>
+            {pending.description}
+          </span>
         )}
       </div>
-      {input && <pre className="approval-input">{input}</pre>}
+      {/* Focusable: a long command scrolls in its box, by keyboard too. */}
+      {input && (
+        <pre className="approval-input" tabIndex={0}>
+          {input}
+        </pre>
+      )}
       {!session.connected && (
         <p className="hint">
           The session's relay isn't connected now; answer it where it runs.

@@ -1896,11 +1896,13 @@ describe("the session page", () => {
       "Ran commands, 1 command",
     );
     const tool = within(step)
-      .getByText(/ls -la src/)
+      .getByText("ls -la src", { selector: "code" })
       .closest("details")!;
     expect(tool).not.toHaveAttribute("open");
-    fireEvent.click(within(tool).getByText(/ls -la src/));
+    fireEvent.click(within(tool).getByText("ls -la src", { selector: "code" }));
     expect(tool).toHaveAttribute("open");
+    expect(tool).toHaveTextContent("1 more line");
+    expect(tool.querySelector(".tool-script")).toHaveTextContent("echo more");
     expect(tool).toHaveTextContent("cli.ts");
     expect(
       screen.getByRole("group", { name: "Session status" }),

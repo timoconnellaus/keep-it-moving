@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { scene } from "./factory-scene.js";
 import { CLI, KIM_HOME, REPO, kim, kimEnv } from "./helpers.js";
 
@@ -71,6 +71,18 @@ const typed = (text: string): Line => ({
   },
   parent_tool_use_id: null,
 });
+
+// The element sits in the bottom of the window: wholly on screen, its bottom edge below 60% of
+// the height. toBeInViewport passes a box that is only partly on screen.
+async function docked(page: Page, element: Locator) {
+  await expect(async () => {
+    const box = (await element.boundingBox())!;
+    const height = page.viewportSize()!.height;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(height + 0.5);
+    expect(box.y + box.height).toBeGreaterThan(height * 0.6);
+  }).toPass({ timeout: 3_000 });
+}
 
 // One session under the relay, as Orca starts it.
 class Session {
@@ -389,13 +401,20 @@ test(
         page,
         "An approval waits in the dock with its command, and the owner approves it",
         async () => {
-          session.print(calls("t11", "Bash", { command: "npm run build" }), {
+          // A long command, as an agent's scripts often are: the card stays compact.
+          const build = [
+            "npm run build",
+            ...Array.from({ length: 40 }, (_, n) => `echo built part ${n + 1}`),
+          ].join("\n");
+          session.print(calls("t11", "Bash", { command: build }), {
             type: "control_request",
             request_id: "r1",
             request: {
               subtype: "can_use_tool",
               tool_name: "Bash",
-              input: { command: "npm run build" },
+              input: { command: build },
+              description:
+                "Build the app and print each part as it finishes, so the owner can see how far the build got before anything else runs on this machine",
               tool_use_id: "t11",
             },
           });
@@ -403,11 +422,26 @@ test(
           await expect(card).toContainText("npm run build");
           await expect(card).not.toContainText("{");
           await expect(status).toContainText("Waiting");
+          // The card and the status line are held at the bottom of the screen while the
+          // transcript scrolls under them, at either end of it.
+          for (const dy of [-100_000, 100_000]) {
+            await page.mouse.move(100, 100);
+            await page.mouse.wheel(0, dy);
+            await docked(page, card);
+            await docked(page, status);
+          }
           await card.getByRole("button", { name: "Approve" }).click();
           await expect(card).toHaveCount(0);
           await expect(steps.last().locator("summary").first()).toHaveText(
             "Ran commands, 1 command",
           );
+          // A script shows its first line, and the whole of it when opened.
+          const script = steps.last().locator(".tool-bash");
+          await expect(script.locator("summary")).toContainText(
+            "npm run build40 more lines",
+          );
+          await script.locator("summary").click();
+          await expect(script.getByText("echo built part 40")).toBeVisible();
         },
       );
 
@@ -445,12 +479,14 @@ test(
           page,
           "On a phone nothing scrolls sideways and the dock stays in view",
           async () => {
-            const wide = await page.evaluate(
-              () =>
-                document.documentElement.scrollWidth -
-                document.documentElement.clientWidth,
-            );
-            expect(wide).toBeLessThanOrEqual(0);
+            // Against the screen, not clientWidth: a too-wide line widens a phone's layout
+            // viewport, and clientWidth with it.
+            const [inner, scroll] = await page.evaluate(() => [
+              window.innerWidth,
+              document.documentElement.scrollWidth,
+            ]);
+            expect(inner).toBe(390);
+            expect(scroll).toBeLessThanOrEqual(390);
             for (const summary of await page
               .locator("[data-testid=step] > summary")
               .all()) {
@@ -461,9 +497,10 @@ test(
               const box = (await summary.boundingBox())!;
               expect(box.x + box.width).toBeLessThanOrEqual(390);
             }
+            await page.mouse.move(100, 100);
             await page.mouse.wheel(0, -100_000);
-            await expect(dock).toBeInViewport();
-            await expect(status).toBeInViewport();
+            await docked(page, dock);
+            await docked(page, status);
           },
         );
 
