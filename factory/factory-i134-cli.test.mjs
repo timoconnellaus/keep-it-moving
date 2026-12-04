@@ -13,6 +13,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
@@ -146,18 +147,25 @@ function project({ item: extra = {}, commands = ["node -e 0"] } = {}) {
   });
 
   // Runs `factory` without blocking the test, so it can free a slot while the command waits.
-  const factory = (cwd, ...args) =>
-    new Promise((resolve) => {
+  // The promise's `live()` gives the output so far, to see when the command starts to wait.
+  const factory = (cwd, ...args) => {
+    let output = "";
+    let stdout = "";
+    const done = new Promise((resolve) => {
       const c = spawn(process.execPath, [FACTORY, ...args], { cwd, env });
-      let output = "";
-      let stdout = "";
       c.stdout.on("data", (d) => {
         output += d;
         stdout += d;
       });
       c.stderr.on("data", (d) => (output += d));
-      c.on("close", (status) => resolve({ status, output, stdout }));
+      c.on("close", (status) => {
+        done.closed = true;
+        resolve({ status, output, stdout });
+      });
     });
+    done.live = () => output;
+    return done;
+  };
   const ok = async (cwd, ...args) => {
     const r = await factory(cwd, ...args);
     assert.equal(r.status, 0, `factory ${args.join(" ")}:\n${r.output}`);
@@ -195,6 +203,15 @@ test("1. Given the browser pool full, when an item's scenario run at verify wait
   const other = holdSlot(p.engine);
   const started = Date.now();
   const running = p.factory(p.root, "scenarios", ID, "--sha", p.head);
+  // Free the slot only once the run is waiting for it (it sets up its worktree first), then
+  // a further 2s, so the run waits about 2s.
+  const slots = join(p.engine, "browser-slots");
+  const waiting = () =>
+    /waiting for a browser slot/.test(running.live()) ||
+    readdirSync(slots).some((f) => f.startsWith("waiting"));
+  for (let i = 0; i < 1200 && !waiting() && !running.closed; i++)
+    await new Promise((r) => setTimeout(r, 100));
+  assert.ok(waiting(), `the run never waited for a slot:\n${running.live()}`);
   await new Promise((r) => setTimeout(r, 2000));
   other.free();
   const r = await running;
