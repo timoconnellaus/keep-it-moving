@@ -30,6 +30,8 @@ export function watchConsole(page: Page) {
 type Layout = {
   sidewaysScroll: number;
   clipped: string[];
+  defaultLinks: string[];
+  cutCrumbs: string[];
   smallTargets: { name: string; part: string; w: number; h: number }[];
 };
 
@@ -68,7 +70,13 @@ function probeLayout(): Layout {
   const doc = document.scrollingElement ?? document.documentElement;
   const clipped: string[] = [];
   for (const el of document.querySelectorAll<HTMLElement>("body *")) {
-    if (el.id === "factory-caption" || !visible(el)) continue;
+    // The current crumb has its own, stricter rule (below).
+    if (
+      el.id === "factory-caption" ||
+      el.closest('nav [aria-current="page"]') ||
+      !visible(el)
+    )
+      continue;
     const s = getComputedStyle(el);
     const hasText = [...el.childNodes].some(
       (n) => n.nodeType === 3 && n.textContent?.trim(),
@@ -83,6 +91,32 @@ function probeLayout(): Layout {
     )
       clipped.push(name(el));
   }
+  // A link nobody styled: the browser's own blue (or visited purple).
+  const DEFAULT_LINK = ["rgb(0, 0, 238)", "rgb(85, 26, 139)"];
+  const defaultLinks = [...document.querySelectorAll("a[href]")]
+    .filter(
+      (el) =>
+        el.closest("#factory-caption") === null &&
+        visible(el) &&
+        DEFAULT_LINK.includes(getComputedStyle(el).color),
+    )
+    .map(name);
+  // The current page's crumb must show its whole name, ellipsis or not: it says where you are.
+  const cutCrumbs = [
+    ...document.querySelectorAll<HTMLElement>('nav [aria-current="page"]'),
+  ]
+    .filter(
+      (el) =>
+        visible(el) &&
+        [el, ...el.querySelectorAll<HTMLElement>("*")].some(
+          (e) => e.scrollWidth > e.clientWidth + 1,
+        ),
+    )
+    .map((el) =>
+      (el.getAttribute("aria-label") || el.innerText || el.textContent || "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    );
   const smallTargets: Layout["smallTargets"] = [];
   const targets = [
     ...document.querySelectorAll(
@@ -132,6 +166,8 @@ function probeLayout(): Layout {
   return {
     sidewaysScroll: Math.max(0, doc.scrollWidth - window.innerWidth),
     clipped,
+    defaultLinks,
+    cutCrumbs,
     smallTargets,
   };
 }
@@ -231,22 +267,34 @@ export async function checkScene(page: Page, example: string, n: number) {
     if (el) el.style.display = "none";
   });
   const text = await page.locator("body").innerText();
-  // The rules read each piece of text on its own, so words from neighbouring elements aren't
-  // run together ("1 week" + "Open" is not "weekOpen").
+  // The rules read text as a person does: pieces side by side in one element are one run of
+  // words (React draws `{built} of {total} steps built` as four text nodes), and words from
+  // different elements aren't run together ("1 week" + "Open" is not "weekOpen").
   const pieces = await page.evaluate(() => {
     const out: string[] = [];
+    let run = "";
+    let last: Node | null = null;
+    const end = () => {
+      if (run.trim()) out.push(run.replace(/\s+/g, " ").trim());
+      run = "";
+    };
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const el = n.parentElement;
-      const words = n.textContent?.trim();
-      if (!el || !words || el.closest("script, style, #factory-caption"))
-        continue;
+      if (!el || el.closest("script, style, #factory-caption")) continue;
       if (
         !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       )
         continue;
-      out.push(words);
+      // The previous sibling, past comments: the run goes on only from the text just before.
+      let before = n.previousSibling;
+      while (before && before.nodeType === Node.COMMENT_NODE)
+        before = before.previousSibling;
+      if (!last || before !== last) end();
+      run += n.textContent ?? "";
+      last = n;
     }
+    end();
     return out.join("\n");
   });
   await picture(page, (part) => info.outputPath(`${base}${part}.png`));
@@ -275,6 +323,12 @@ export async function checkScene(page: Page, example: string, n: number) {
       ? [`layout: the page scrolls sideways by ${layout.sidewaysScroll}px`]
       : []),
     ...layout.clipped.map((c) => `layout: text is cut off: "${c}"`),
+    ...layout.cutCrumbs.map(
+      (c) => `layout: the current page's breadcrumb is cut off: "${c}"`,
+    ),
+    ...layout.defaultLinks.map(
+      (l) => `layout: a link in the browser's default colour: "${l}"`,
+    ),
     ...layout.smallTargets.map(
       (t) =>
         `layout: too small to tap (${t.w}×${t.h}px, under 24px): ${t.part} "${t.name}"`,
