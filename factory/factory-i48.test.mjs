@@ -89,8 +89,16 @@ const ISSUES = {
   },
 };
 
-// A project with stages (read from stages.json in its checkout), its state, a stand-in `gh` that
-// answers from issues.json, and a stand-in `orca` that records every call.
+// A project with stages, read (as the engine does since #73) from the main branch of its origin:
+// `stages.json` committed to a bare origin's main, which a second clone moves on ("89.5 is built
+// on main" is a push to it). The installed checkout (`root`) is a clone of the origin. A stand-in
+// `gh` answers from issues.json, and a stand-in `orca` records every call.
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: "f",
+  GIT_AUTHOR_EMAIL: "f@x",
+  GIT_COMMITTER_NAME: "f",
+  GIT_COMMITTER_EMAIL: "f@x",
+};
 function setup({
   issues = ISSUES,
   stageState = {},
@@ -98,11 +106,22 @@ function setup({
   items = {},
 } = {}) {
   const base = tmp("i48");
+  const origin = join(base, "origin.git");
+  const upstream = join(base, "upstream");
   const root = join(base, "repo");
-  mkdirSync(join(root, ".factory"), { recursive: true });
   mkdirSync(join(base, ".home"), { recursive: true });
+  const git = (cwd, ...a) =>
+    execFileSync("git", a, {
+      cwd,
+      env: { ...process.env, ...GIT_ENV },
+      stdio: "ignore",
+    });
+  git(base, "init", "-q", "--bare", "-b", "main", origin);
+  git(base, "clone", "-q", origin, upstream);
+  git(upstream, "checkout", "-q", "-B", "main");
+  mkdirSync(join(upstream, ".factory"), { recursive: true });
   writeFileSync(
-    join(root, ".factory", "config.mjs"),
+    join(upstream, ".factory", "config.mjs"),
     `import { readFileSync } from "node:fs";
 import { join } from "node:path";
 export default {
@@ -116,22 +135,15 @@ export default {
 };
 `,
   );
-  const setStages = (x) =>
-    writeFileSync(join(root, "stages.json"), JSON.stringify(stages(x)));
+  // A step built on main: a merged PR moves origin/main; the installed checkout is never touched.
+  const setStages = (x) => {
+    writeFileSync(join(upstream, "stages.json"), JSON.stringify(stages(x)));
+    git(upstream, "add", "-A");
+    git(upstream, "commit", "-q", "-m", "the stages");
+    git(upstream, "push", "-q", "origin", "main");
+  };
   setStages(stageState);
-  const git = (...a) => execFileSync("git", a, { cwd: root, stdio: "ignore" });
-  git("init", "-q", "-b", "main");
-  git(
-    "-c",
-    "user.email=f@x",
-    "-c",
-    "user.name=f",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "start",
-  );
+  git(base, "clone", "-q", origin, root);
   const issuesFile = join(base, "issues.json");
   const setIssues = (x) => writeFileSync(issuesFile, JSON.stringify(x));
   setIssues(issues);
