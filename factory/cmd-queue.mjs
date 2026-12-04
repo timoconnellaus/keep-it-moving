@@ -4,12 +4,13 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { commands, gh, P } from "./context.mjs";
 import { noRoom, open, print } from "./line.mjs";
-import { newItem, order } from "./machine.mjs";
+import { FINISHED, newItem, order } from "./machine.mjs";
 import {
   looksLikeScreens,
   parseNeeds,
   pulledForLabel,
   unmetNeeds,
+  unnamedOverlap,
 } from "./plan.mjs";
 import {
   factoryIssues,
@@ -22,6 +23,19 @@ import {
   stepId,
 } from "./queue.mjs";
 import { load, paths, save, sessionsCap } from "./store.mjs";
+
+// An engine issue that may repeat an unfinished item's work isn't added until its body names it.
+function refuseOverlap(s, item, body) {
+  const unfinished = Object.values(s.items).filter(
+    (i) => i.id !== item.id && i.source?.issue && !FINISHED.includes(i.station),
+  );
+  const found = unnamedOverlap(item.title, body, unfinished);
+  if (!found) return;
+  const { id, station, source } = found.item;
+  throw new Error(
+    `overlaps ${id} (#${source.issue}, at ${station}): shares "${found.word}". Check each example against that item and origin/${P.mainBranch}, drop what it covers, then name #${source.issue} in the body.`,
+  );
+}
 
 export const queueCommands = {
   queue(f) {
@@ -124,6 +138,7 @@ export const queueCommands = {
         builderPinned: typeof f.builder === "string",
       });
       item.needs = needs;
+      if (item.kind === "factory") refuseOverlap(s, item, body);
     } else {
       const [stage, step] = (what ?? "").split(".").map(Number);
       if (!P.stages)
