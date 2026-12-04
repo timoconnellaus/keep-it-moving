@@ -25,7 +25,9 @@ import { waitsOn } from "./plan.mjs";
 import { issueNeeds, needsStages } from "./queue.mjs";
 import {
   interfaceProblem,
+  overwrites,
   readManifest,
+  reservedRefusal,
   targetProblem,
   walkthroughProblem,
 } from "./scenarios.mjs";
@@ -140,6 +142,25 @@ export const itemCommands = {
       } catch {
         // Not a checkout: the hold keeps the item's last known commit.
       }
+    // A build with its own file at a scenario's target is refused while its session can still
+    // rename it: the scenario run would refuse it later, as a hold. So `--skip-checks` doesn't
+    // skip this.
+    if (
+      ["built", "fixed"].includes(type) &&
+      existsSync(join(paths.scenarios(id), "manifest.json"))
+    ) {
+      const taken = overwrites({
+        manifest: readManifest(id),
+        id,
+        sha:
+          f.sha ??
+          sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim(),
+        cwd: item.worktree,
+        own: item.scenarioFiles ?? [],
+      });
+      if (taken.length)
+        throw new TransitionError(reservedRefusal(id, type, taken));
+    }
     // Every scenario's file is the item's own (factory-<id>), so it never lands on the builder's.
     if (type === "contract-ok") {
       const m = existsSync(join(paths.scenarios(id), "manifest.json"))
