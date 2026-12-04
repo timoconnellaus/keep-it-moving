@@ -1612,8 +1612,23 @@ const commands = {
           (i) => i.station === "merge" && !i.waiting,
         ))
           step("merge", i.id);
-      // With --feed, a free line takes its next item.
-      if (f.feed) step("feed");
+      // With --feed, a free line fills up to `parallel`: one item a feed, so a raised limit or
+      // several items finishing at once doesn't leave the line half empty until later wakes.
+      if (f.feed) {
+        for (let room = 0; room < 100; room++) {
+          const s = load();
+          const busy = open(s).filter((i) => i.station !== "queued").length;
+          if (s.line !== "running" || busy >= s.parallel) break;
+          const before = Object.keys(s.items).length;
+          step("feed");
+          const after = load();
+          const nowBusy = open(after).filter(
+            (i) => i.station !== "queued",
+          ).length;
+          if (nowBusy <= busy && Object.keys(after.items).length === before)
+            break; // nothing to feed
+        }
+      }
     };
     const sleep = (ms) =>
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
