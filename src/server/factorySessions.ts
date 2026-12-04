@@ -27,6 +27,7 @@ export const SESSIONS_TABLE = `
     title TEXT, content TEXT NOT NULL DEFAULT 'full', state TEXT NOT NULL,
     started_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_message TEXT,
     pending TEXT, last_approval TEXT, snapshot TEXT, exit TEXT, disconnected_at TEXT,
+    turn_started_at TEXT, turn_stopped_at TEXT,
     PRIMARY KEY (factory_id, id)
   );
   CREATE INDEX IF NOT EXISTS factory_sessions_newest ON factory_sessions(factory_id, started_at);
@@ -95,8 +96,8 @@ export class SessionStore {
     if (event.type === "session.started" || event.type === "session.resumed") {
       if (!row) {
         this.sql.all(
-          `INSERT INTO factory_sessions (factory_id, id, item, role, title, content, state, started_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'live', ?, ?)`,
+          `INSERT INTO factory_sessions (factory_id, id, item, role, title, content, state, started_at, updated_at, turn_started_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'live', ?, ?, ?)`,
           factory,
           event.session,
           event.item,
@@ -105,6 +106,7 @@ export class SessionStore {
           event.content,
           event.at,
           time,
+          event.at,
         );
         return { notify: false, dropped: this.prune(factory) };
       }
@@ -119,13 +121,21 @@ export class SessionStore {
         exit: null,
         pending: null,
         disconnected_at: null,
+        turn_started_at: time,
+        turn_stopped_at: null,
         ...(pending ? { last_approval: expired(pending, time) } : {}),
       });
       return { notify: false, dropped: [] };
     }
     if (!row) throw new Error("Session not found: the relay starts it first");
     if (event.type === "session.running") {
-      if (row.state !== "ended") update({ state: "live" });
+      if (row.state === "ended") return { notify: false, dropped: [] };
+      // A new turn starts when a stopped session gets its next message.
+      const turn =
+        row.state === "live" && !row.turn_stopped_at
+          ? {}
+          : { turn_started_at: time, turn_stopped_at: null };
+      update({ state: "live", ...turn });
       return { notify: false, dropped: [] };
     }
     if (event.type === "approval.requested") {
@@ -167,6 +177,7 @@ export class SessionStore {
     if (event.type === "session.stopped") {
       update({
         state: "stopped",
+        turn_stopped_at: time,
         last_message: event.lastMessage,
         pending: null,
         ...settled,
@@ -177,6 +188,7 @@ export class SessionStore {
     if (event.type !== "session.ended") return { notify: false, dropped: [] };
     update({
       state: "ended",
+      turn_stopped_at: optional(row.turn_stopped_at) ?? time,
       pending: null,
       ...settled,
       exit: JSON.stringify({ code: event.code, signal: event.signal }),
@@ -397,6 +409,8 @@ function view(row: Row, connected: boolean, time: number): FactorySession {
     connected,
     content: row.content === "none" ? "none" : "full",
     startedAt: String(row.started_at),
+    turnStartedAt: optional(row.turn_started_at) ?? String(row.started_at),
+    turnStoppedAt: optional(row.turn_stopped_at),
     updatedAt: String(row.updated_at),
     lastMessage: optional(row.last_message),
     pendingApproval: parsed(row.pending),

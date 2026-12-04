@@ -2446,44 +2446,52 @@ a.session-link:hover {
   margin: 0 0 12px;
   font-size: 14px;
 }
-.transcript-list {
+.chat {
+  display: grid;
+  gap: 14px;
   margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.transcript-list > li {
-  min-width: 0;
   padding: 12px 0;
-  border-top: 1px solid var(--line);
+  list-style: none;
   font-size: 14px;
   line-height: 1.55;
 }
-.transcript-list > li:first-child {
-  border-top: 0;
+.chat > li {
+  min-width: 0;
 }
-.turn-user {
-  margin: 4px -10px;
-  padding: 10px !important;
-  border-radius: 12px;
-  border-top: 0 !important;
+/* The agent on the left, the prompt and the owner's replies on the right. */
+.chat-user {
+  display: flex;
+  justify-content: flex-end;
+  padding-left: 18%;
+}
+.chat-user .bubble {
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
   background: var(--blue-soft);
-}
-.turn-user + li {
-  border-top: 0 !important;
-}
-.turn-user p {
-  margin: 2px 0 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.turn-assistant {
+.chat-agent {
+  max-width: 78ch;
+  padding-right: 12%;
   overflow-wrap: anywhere;
 }
-.turn-assistant pre,
-.tool-body pre,
+.chat-agent > :first-child {
+  margin-top: 0;
+}
+.chat-agent > :last-child {
+  margin-bottom: 0;
+}
+.chat-agent pre,
+.sub-words pre,
+.subagent-report pre,
+.tool-output,
+.diff,
 .approval-input {
   max-height: 360px;
-  margin: 4px 0 8px;
+  margin: 4px 0;
   overflow: auto;
   padding: 8px 10px;
   border-radius: 8px;
@@ -2492,66 +2500,245 @@ a.session-link:hover {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.turn-tool {
-  padding: 6px 0 !important;
+.typing p {
+  margin: 0;
+  white-space: pre-wrap;
 }
-.turn-tool summary {
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--ink);
+  animation: factory-pulse 1s steps(2) infinite;
+}
+.thought {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thought-mark {
+  margin-right: 6px;
+  font-style: normal;
+}
+.chat-stop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.chat-stop::before,
+.chat-stop::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+/* A step: its calls folded under one line. */
+.step {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.step > summary,
+.tool > summary {
   display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  padding: 4px 0;
   cursor: pointer;
   list-style: none;
 }
-.turn-tool summary::-webkit-details-marker {
+.step > summary::-webkit-details-marker,
+.tool > summary::-webkit-details-marker {
   display: none;
 }
-.turn-tool summary::before {
+.step > summary {
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.step > summary::before,
+.tool > summary::before {
   content: "▸";
   flex: none;
   color: var(--faint);
   font-size: 11px;
 }
-.turn-tool details[open] summary::before {
+.step[open] > summary::before,
+.tool[open] > summary::before {
   content: "▾";
 }
-.turn-tool summary b {
-  flex: none;
-  font: 600 12.5px var(--mono);
+.step-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.turn-tool.failed summary b {
+.step-bad,
+.tool-bad {
   color: var(--danger);
+}
+.tool-bad {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.step-body {
+  padding: 0 12px 10px;
+  border-top: 1px solid var(--line);
+}
+.step-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 0 0;
+  list-style: none;
+}
+.step-list > li {
+  min-width: 0;
+}
+.tool {
+  min-width: 0;
+  font-size: 13px;
+}
+.tool-read,
+.tool-file {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.tool-verb {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.tool-path,
+.tool-command,
+.tool-summary {
+  min-width: 0;
+  font: 12.5px var(--mono);
+  overflow-wrap: anywhere;
 }
 .tool-summary {
   flex: 1;
-  min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font: 12.5px var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tool-prompt {
+  flex: none;
+  color: var(--faint);
+  font: 12.5px var(--mono);
+}
+.tool-other summary b {
+  flex: none;
+  font: 600 12.5px var(--mono);
+}
+.tool.failed .tool-command,
+.tool.failed .tool-path,
+.tool.failed summary b {
+  color: var(--danger);
+}
+.tool-output.failed {
+  color: var(--danger);
 }
 .tool-pending {
   flex: none;
   color: var(--faint);
 }
-.tool-body {
-  padding: 4px 0 0 19px;
+.tool > .tool-output {
+  margin-left: 19px;
 }
-.turn-stop {
+.diff del,
+.diff ins,
+.diff span {
+  display: block;
+  padding: 0 6px;
+  margin: 0 -6px;
+  text-decoration: none;
+}
+.diff del {
+  background: #fde7e7;
+  color: #8a1c13;
+}
+.diff ins {
+  background: #e3f6ea;
+  color: #12623a;
+}
+.diff del::before {
+  content: "- ";
+}
+.diff ins::before {
+  content: "+ ";
+}
+.diff span::before {
+  content: "  ";
+}
+.tool-todo {
+  display: grid;
+  gap: 4px;
+}
+.todo-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.todo-list li {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--faint);
-  font-size: 12px !important;
+  align-items: baseline;
+  gap: 8px;
 }
-.turn-stop::before,
-.turn-stop::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--line);
+.todo-list li.done > span:last-child {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.todo-box {
+  flex: none;
+  position: relative;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 4px;
+}
+.todo-box[aria-checked="true"] {
+  border-color: var(--green);
+  background: var(--green);
+}
+.todo-box[aria-checked="true"]::after {
+  content: "✓";
+  position: absolute;
+  inset: -3px 0 0;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+.subagent {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+.subagent-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.subagent-body {
+  padding: 4px 0 2px 19px;
+}
+.subagent-report,
+.sub-words {
+  overflow-wrap: anywhere;
 }
 .session-dock {
   position: sticky;
@@ -2636,6 +2823,55 @@ a.session-link:hover {
   min-width: 0;
   box-sizing: border-box;
   resize: vertical;
+}
+.status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.status-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.status-line.working .status-dot {
+  background: var(--green);
+  animation: factory-pulse 1.6s ease-in-out infinite;
+}
+.session-ended {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+@media (max-width: 620px) {
+  .chat-user {
+    padding-left: 10%;
+  }
+  .chat-agent {
+    padding-right: 0;
+  }
+  .status-line {
+    gap: 2px 10px;
+    border-radius: 12px;
+  }
+  .session-dock .reply-box textarea {
+    min-height: 0;
+  }
 }
 .session-row {
   align-items: flex-start;

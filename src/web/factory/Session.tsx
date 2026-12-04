@@ -8,13 +8,22 @@ import { encryption, useEncryption } from "../keys.js";
 import { liveSocket, probeStatus } from "../liveSocket.js";
 import { relativeTime } from "../overview.js";
 import {
+  chat,
+  clockText,
+  endsTyping,
   heldThrough,
   itemUrl,
   mergeLines,
+  modelName,
   sessionBadge,
+  sessionFigures,
   settledWords,
-  transcript,
-  type TranscriptEntry,
+  thousands,
+  type ChatInner,
+  type ChatItem,
+  type ChatStep,
+  type ChatTool,
+  type SessionFigures,
 } from "./logic.js";
 import { floorCrumb, GateHead, Missing, Shell } from "./parts.js";
 import { send, sealText, useFactory, useNow } from "./useFactory.js";
@@ -106,6 +115,8 @@ async function gunzip(bytes: Uint8Array): Promise<string> {
 function useSessionLines(view: FactoryView, session: FactorySession) {
   const keys = useEncryption();
   const [lines, setLines] = useState<Array<string | undefined>>([]);
+  // What the agent is typing now: shown until its finished text lands.
+  const [partial, setPartial] = useState("");
   const [problem, setProblem] = useState("");
   const [loaded, setLoaded] = useState(false);
   const held = heldThrough(lines);
@@ -149,10 +160,22 @@ function useSessionLines(view: FactoryView, session: FactorySession) {
       url: `${protocol}//${location.host}/ws/factories/${encodeURIComponent(id)}/sessions/${encodeURIComponent(session.id)}`,
       probe: probeStatus(`/api/browser/factories/${encodeURIComponent(id)}`),
       onMessage: (data) => {
-        let message: { type?: string; from?: number; lines?: string[] };
+        let message: {
+          type?: string;
+          from?: number;
+          lines?: string[];
+          text?: string;
+        };
         try {
           message = JSON.parse(data) as typeof message;
         } catch {
+          return;
+        }
+        if (message.type === "partial" && typeof message.text === "string") {
+          const sealed = message.text;
+          opening = opening.then(async () =>
+            setPartial(await encryption.unseal(sealed)),
+          );
           return;
         }
         if (message.type !== "lines" || !Array.isArray(message.lines)) return;
@@ -163,14 +186,16 @@ function useSessionLines(view: FactoryView, session: FactorySession) {
             sealed.map((line) => encryption.unseal(line)),
           );
           setLines((current) => mergeLines(current, from, opened));
+          if (opened.some(endsTyping)) setPartial("");
         });
       },
-      onStop: () => undefined,
+      onStop: () => setPartial(""),
     });
   }, [id, session.id, full, connected]);
 
   return {
     lines,
+    partial: connected ? partial : "",
     problem,
     loaded: loaded || !full || session.snapshot === null,
   };
@@ -183,11 +208,15 @@ function SessionPage({
   view: FactoryView;
   session: FactorySession;
 }) {
-  const { lines, problem, loaded } = useSessionLines(view, session);
-  const entries = transcript(lines);
+  const { lines, partial, problem, loaded } = useSessionLines(view, session);
+  const items = chat(lines);
+  const figures = sessionFigures(lines);
   const item = view.state?.items.find((known) => known.id === session.item);
   const badge = sessionBadge(session);
   const now = useNow(30_000);
+  // The steps the owner opened or folded themselves; the rest follow the current one.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const current = items.filter((entry) => entry.kind === "step").pop()?.key;
 
   // Follow the end while the owner is there; not once they scroll up.
   const following = useRef(true);
@@ -199,12 +228,14 @@ function SessionPage({
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+  const size = lines.length + (partial ? 1 : 0);
   useLayoutEffect(() => {
-    if (following.current && entries.length)
+    if (following.current && size)
       window.scrollTo({ top: document.documentElement.scrollHeight });
-  }, [entries.length, session.pendingApproval?.requestId]);
+  }, [size, partial.length, session.pendingApproval?.requestId]);
 
   const live = session.connected && session.state !== "ended";
+  const empty = items.length === 0 && !partial;
   return (
     <div className="session-page">
       <GateHead
@@ -243,7 +274,7 @@ function SessionPage({
           </p>
         ) : !loaded ? (
           <p className="transcript-none">Loading the transcript…</p>
-        ) : entries.length === 0 ? (
+        ) : empty ? (
           <p className="transcript-none">
             {problem ||
               (session.connected
@@ -251,18 +282,38 @@ function SessionPage({
                 : "No transcript yet: it is saved each time a turn ends.")}
           </p>
         ) : (
-          <ol className="transcript-list">
-            {entries.map((entry) => (
-              <Entry key={entry.key} entry={entry} />
-            ))}
+          <ol className="chat">
+            {items.map((entry) =>
+              entry.kind === "step" ? (
+                <li key={entry.key} className="chat-step">
+                  <Step
+                    step={entry}
+                    open={toggled[entry.key] ?? entry.key === current}
+                    onToggle={(open) =>
+                      setToggled((was) => ({ ...was, [entry.key]: open }))
+                    }
+                  />
+                </li>
+              ) : (
+                <ChatRow key={entry.key} entry={entry} />
+              ),
+            )}
+            {partial && (
+              <li className="chat-agent typing" aria-live="polite">
+                <p>
+                  {partial}
+                  <span className="caret" aria-hidden="true" />
+                </p>
+              </li>
+            )}
           </ol>
         )}
-        {problem && entries.length > 0 && (
+        {problem && !empty && (
           <p className="hint error" role="alert">
             {problem}
           </p>
         )}
-        {session.lastMessage && entries.length === 0 && (
+        {session.lastMessage && empty && (
           <div className="transcript-last md">
             <p className="eyebrow">Last message</p>
             <Markdown remarkPlugins={[remarkGfm]}>
@@ -293,63 +344,306 @@ function SessionPage({
         {session.state === "stopped" && (
           <ReplyBox view={view} session={session} />
         )}
+        {session.state === "ended" && (
+          <p className="card session-ended">
+            This session has finished. Replying to a finished session isn't
+            possible from kim yet.
+          </p>
+        )}
+        <StatusLine session={session} figures={figures} />
       </div>
     </div>
   );
 }
 
-function Entry({ entry }: { entry: TranscriptEntry }) {
+// The dock's status line: working or waiting, this turn's time and the
+// total, the cost so far, the context used and the model.
+function StatusLine({
+  session,
+  figures,
+}: {
+  session: FactorySession;
+  figures: SessionFigures;
+}) {
+  const working =
+    session.state === "live" && !session.pendingApproval && session.connected;
+  const now = useNow(1_000, session.state !== "ended");
+  const time = (iso: string | null) => (iso ? Date.parse(iso) : now);
+  const turnEnd = session.state === "live" ? now : time(session.turnStoppedAt);
+  const end =
+    session.state === "ended"
+      ? time(session.turnStoppedAt ?? session.updatedAt)
+      : now;
+  const parts = [
+    `${clockText(turnEnd - Date.parse(session.turnStartedAt))} this turn`,
+    `${clockText(end - Date.parse(session.startedAt))} total`,
+    ...(figures.cost !== null ? [`$${figures.cost.toFixed(2)}`] : []),
+    ...(figures.context !== null
+      ? [`${thousands(figures.context)} context`]
+      : []),
+    ...(figures.model ? [modelName(figures.model)] : []),
+  ];
+  return (
+    <div
+      className={`card status-line${working ? " working" : ""}`}
+      role="group"
+      aria-label="Session status"
+    >
+      <b className="status-state">
+        <span className="status-dot" aria-hidden="true" />
+        {session.state === "ended"
+          ? "Finished"
+          : working
+            ? "Working"
+            : "Waiting"}
+      </b>
+      {parts.map((part) => (
+        <span key={part} className="status-part">
+          {part}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ChatRow({ entry }: { entry: Exclude<ChatItem, { kind: "step" }> }) {
   if (entry.kind === "user")
     return (
-      <li className="turn-user">
-        <span className="eyebrow">Message</span>
-        <p>{entry.text}</p>
+      <li className="chat-user">
+        <p className="bubble">{entry.text}</p>
       </li>
     );
   if (entry.kind === "assistant")
     return (
-      <li className="turn-assistant md">
+      <li className="chat-agent md">
         <Markdown remarkPlugins={[remarkGfm]}>{entry.text}</Markdown>
       </li>
     );
-  if (entry.kind === "stop")
+  if (entry.kind === "thinking")
     return (
-      <li className="turn-stop">
-        <span>{entry.text}</span>
+      <li className="chat-thinking">
+        <Thought text={entry.text} />
       </li>
     );
   return (
-    <li className={`turn-tool${entry.error ? " failed" : ""}`}>
-      <details>
-        <summary>
-          <b>{entry.name}</b>
-          <span className="tool-summary">{entry.summary}</span>
-          {entry.output === null && (
-            <span className="tool-pending" aria-label="Waiting for its result">
-              …
-            </span>
-          )}
-        </summary>
-        <div className="tool-body">
-          <p className="eyebrow">Input</p>
-          <pre>{entry.input}</pre>
-          {entry.output !== null && (
-            <>
-              <p className="eyebrow">{entry.error ? "Error" : "Output"}</p>
-              <pre>{entry.output}</pre>
-            </>
-          )}
-        </div>
-      </details>
+    <li className="chat-stop">
+      <span>{entry.text}</span>
     </li>
   );
 }
 
-/** The input as the card shows it: pretty when it is JSON. */
-const shownInput = (input: string | null) => {
+const Thought = ({ text }: { text: string }) => (
+  <p className="thought">
+    <span className="thought-mark" aria-hidden="true">
+      ✻
+    </span>
+    {text}
+  </p>
+);
+
+// A step: a run of tool calls between words, folded to one line that says
+// what it did, how many calls, and how many failed or were refused.
+function Step({
+  step,
+  open,
+  onToggle,
+}: {
+  step: ChatStep;
+  open: boolean;
+  onToggle: (open: boolean) => void;
+}) {
+  return (
+    <details data-testid="step" className="step" open={open}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          onToggle(!open);
+        }}
+      >
+        <span className="step-line">
+          {step.did}, {step.count}
+          {step.failed > 0 && (
+            <>
+              , <span className="step-bad">{step.failed} failed</span>
+            </>
+          )}
+          {step.refused > 0 && (
+            <>
+              , <span className="step-bad">{step.refused} refused</span>
+            </>
+          )}
+        </span>
+      </summary>
+      <div className="step-body">
+        <Inner entries={step.entries} />
+      </div>
+    </details>
+  );
+}
+
+function Inner({ entries }: { entries: ChatInner[] }) {
+  return (
+    <ul className="step-list">
+      {entries.map((entry) => (
+        <li key={entry.key}>
+          {entry.kind === "thinking" ? (
+            <Thought text={entry.text} />
+          ) : entry.kind === "assistant" ? (
+            <div className="md sub-words">
+              <Markdown remarkPlugins={[remarkGfm]}>{entry.text}</Markdown>
+            </div>
+          ) : (
+            <Tool tool={entry} />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// A file's path as the page shows it: from the project's own folders, not
+// the machine's.
+function shortPath(path: string) {
+  const at = path.search(/\/(src|tests?|e2e|docs|lib|app|packages)\//);
+  if (at >= 0) return path.slice(at + 1);
+  const parts = path.split("/").filter(Boolean);
+  return parts.length > 3 ? `…/${parts.slice(-3).join("/")}` : path;
+}
+
+const Pending = () => (
+  <span className="tool-pending" aria-label="Waiting for its result">
+    …
+  </span>
+);
+
+function ToolOutput({ tool }: { tool: ChatTool }) {
+  if (tool.output === null) return null;
+  return (
+    <pre className={`tool-output${tool.error ? " failed" : ""}`}>
+      {tool.output || "(no output)"}
+    </pre>
+  );
+}
+
+function Tool({ tool }: { tool: ChatTool }) {
+  const failed = tool.error ? " failed" : "";
+  const said = tool.refused ? "Refused" : tool.error ? "Failed" : null;
+  const mark = said && <span className="tool-bad">{said}</span>;
+  if (tool.shape === "bash")
+    return (
+      <details className={`tool tool-bash${failed}`}>
+        <summary>
+          <span className="tool-prompt" aria-hidden="true">
+            $
+          </span>
+          <code className="tool-command">{tool.command}</code>
+          {mark}
+          {tool.output === null && <Pending />}
+        </summary>
+        <ToolOutput tool={tool} />
+      </details>
+    );
+  if (tool.shape === "read")
+    return (
+      <div className={`tool tool-read${failed}`}>
+        <span className="tool-verb">Read</span>
+        <code className="tool-path" title={tool.path!}>
+          {shortPath(tool.path!)}
+        </code>
+        {mark}
+      </div>
+    );
+  if (tool.shape === "edit")
+    return (
+      <div className={`tool tool-edit${failed}`}>
+        <div className="tool-file">
+          <span className="tool-verb">
+            {tool.name === "Write" ? "Wrote" : "Edited"}
+          </span>
+          <code className="tool-path" title={tool.path!}>
+            {shortPath(tool.path!)}
+          </code>
+          {mark}
+        </div>
+        <pre className="diff">
+          {tool.diff!.map((line, at) =>
+            line.kind === "del" ? (
+              <del key={at}>{line.text}</del>
+            ) : line.kind === "ins" ? (
+              <ins key={at}>{line.text}</ins>
+            ) : (
+              <span key={at}>{line.text}</span>
+            ),
+          )}
+        </pre>
+        {tool.error && <ToolOutput tool={tool} />}
+      </div>
+    );
+  if (tool.shape === "todo")
+    return (
+      <div className="tool tool-todo">
+        <span className="tool-verb">Plan</span>
+        <ul className="todo-list">
+          {tool.todos!.map((todo, at) => (
+            <li key={at} className={todo.done ? "done" : undefined}>
+              <span
+                role="checkbox"
+                aria-checked={todo.done}
+                aria-readonly="true"
+                aria-label={todo.content}
+                className="todo-box"
+              />
+              <span>{todo.content}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  if (tool.shape === "agent")
+    return (
+      <details data-testid="subagent" className={`tool subagent${failed}`}>
+        <summary>
+          <span className="tool-verb">Subagent</span>
+          <span className="subagent-name">{tool.description}</span>
+          {mark}
+          {tool.output === null && <Pending />}
+        </summary>
+        <div className="subagent-body">
+          {tool.children!.length > 0 && <Inner entries={tool.children!} />}
+          {tool.output !== null && (
+            <div className="md subagent-report">
+              <Markdown remarkPlugins={[remarkGfm]}>{tool.output}</Markdown>
+            </div>
+          )}
+        </div>
+      </details>
+    );
+  return (
+    <details className={`tool tool-other${failed}`}>
+      <summary>
+        <b>{tool.name}</b>
+        <span className="tool-summary">{tool.summary}</span>
+        {mark}
+        {tool.output === null && <Pending />}
+      </summary>
+      <pre className="tool-output">{tool.input}</pre>
+      <ToolOutput tool={tool} />
+    </details>
+  );
+}
+
+// What the approval card shows of a call: a Bash command, a file, or the
+// input itself for a tool it doesn't know.
+const shownInput = (tool: string, input: string | null) => {
   if (!input) return null;
   try {
-    return JSON.stringify(JSON.parse(input), null, 2);
+    const parsed = JSON.parse(input) as Record<string, unknown> | null;
+    const field = (name: string) =>
+      typeof parsed?.[name] === "string" ? (parsed[name] as string) : null;
+    if (tool === "Bash" && field("command")) return field("command");
+    const path = field("file_path") ?? field("notebook_path");
+    if (path) return path;
+    return JSON.stringify(parsed, null, 2);
   } catch {
     return input;
   }
@@ -396,7 +690,7 @@ function ApprovalCard({
       setBusy(false);
     }
   };
-  const input = shownInput(pending.input);
+  const input = shownInput(pending.tool, pending.input);
   return (
     <section className="card approval-card" aria-label="Approval needed">
       <div className="approval-top">
@@ -534,6 +828,11 @@ function ReplyBox({
             void reply();
         }}
       />
+      {!session.connected && (
+        <p className="hint">
+          The session's relay isn't connected, so a reply can't reach it now.
+        </p>
+      )}
       <div className="reply-actions">
         <button
           type="submit"

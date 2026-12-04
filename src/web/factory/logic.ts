@@ -951,3 +951,452 @@ export function heldThrough(lines: Array<string | undefined>): number {
   while (count < lines.length && lines[count] !== undefined) count++;
   return count;
 }
+
+// ------------------------------------------------------------ the chat view
+
+/** A line of a diff: kept, removed or added. */
+export interface DiffLine {
+  kind: "same" | "del" | "ins";
+  text: string;
+}
+
+/** A tool call as the session page draws it: each tool its own way. */
+export interface ChatTool {
+  kind: "tool";
+  key: string;
+  id: string;
+  name: string;
+  /** How the page draws it. */
+  shape: "bash" | "read" | "edit" | "todo" | "agent" | "other";
+  /** A few words: the command, the file, the pattern. */
+  summary: string;
+  /** Bash: the command. */
+  command: string | null;
+  /** Read, Edit, Write: the file. */
+  path: string | null;
+  /** Edit, Write: the change, line by line. */
+  diff: DiffLine[] | null;
+  /** TodoWrite: the checklist. */
+  todos: Array<{ content: string; done: boolean }> | null;
+  /** A subagent: what it was asked to do, and its own words and calls. */
+  description: string | null;
+  children: ChatInner[] | null;
+  /** An unknown tool's input, folded. */
+  input: string;
+  output: string | null;
+  error: boolean;
+  /** Refused permission (an error after a permission request, or said so). */
+  refused: boolean;
+}
+
+/** What sits inside a step, or a subagent's fold. */
+export type ChatInner =
+  | ChatTool
+  | { kind: "thinking"; key: string; text: string }
+  | { kind: "assistant"; key: string; text: string };
+
+export interface ChatStep {
+  kind: "step";
+  key: string;
+  entries: ChatInner[];
+  tools: ChatTool[];
+  /** What it did, in a few words ("Searched the code"). */
+  did: string;
+  /** "4 commands", "3 calls". */
+  count: string;
+  failed: number;
+  refused: number;
+}
+
+/** One row of the session page's chat. */
+export type ChatItem =
+  | { kind: "user"; key: string; text: string }
+  | { kind: "assistant"; key: string; text: string }
+  | { kind: "thinking"; key: string; text: string }
+  | ChatStep
+  | { kind: "stop"; key: string; text: string };
+
+/** A thought's first sentence: the rest is not shown. */
+export function firstSentence(text: string): string {
+  const flat = text.trim().replace(/\s+/g, " ");
+  const end = flat.search(/[.!?](\s|$)/);
+  const sentence = end >= 0 ? flat.slice(0, end + 1) : flat;
+  return sentence.length > 200 ? `${sentence.slice(0, 199)}…` : sentence;
+}
+
+const SEARCHING = /^\s*(grep|rg|ag|ack|find|fd|git grep|git log -S)\b/;
+
+/** What a tool call did, as a step's line says it. */
+function didWords(tool: ChatTool): string {
+  switch (tool.name) {
+    case "Bash":
+      return SEARCHING.test(tool.command ?? "")
+        ? "Searched the code"
+        : "Ran commands";
+    case "Grep":
+    case "Glob":
+    case "LS":
+      return "Searched the code";
+    case "Read":
+    case "NotebookRead":
+      return "Read files";
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit":
+      return "Changed files";
+    case "TodoWrite":
+      return "Updated the plan";
+    case "Agent":
+    case "Task":
+      return "Asked a subagent";
+    case "WebFetch":
+    case "WebSearch":
+      return "Looked on the web";
+    default:
+      return "Used tools";
+  }
+}
+
+const sentenceList = (parts: string[]) => {
+  const words = parts.map((part, at) =>
+    at === 0 ? part : part[0]!.toLowerCase() + part.slice(1),
+  );
+  return words.length <= 1
+    ? (words[0] ?? "")
+    : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+};
+
+function stepOf(key: string, entries: ChatInner[]): ChatStep {
+  const tools = entries.filter(
+    (entry): entry is ChatTool => entry.kind === "tool",
+  );
+  const did = sentenceList([...new Set(tools.map(didWords))]);
+  const n = tools.length;
+  const noun = tools.every((tool) => tool.name === "Bash") ? "command" : "call";
+  return {
+    kind: "step",
+    key,
+    entries,
+    tools,
+    did,
+    count: `${n} ${noun}${n === 1 ? "" : "s"}`,
+    refused: tools.filter((tool) => tool.refused).length,
+    failed: tools.filter((tool) => tool.error && !tool.refused).length,
+  };
+}
+
+/** Old and new text as lines removed and added, the lines they share kept. */
+export function lineDiff(before: string, after: string): DiffLine[] {
+  const old = before === "" ? [] : before.split("\n");
+  const neu = after === "" ? [] : after.split("\n");
+  let head = 0;
+  while (head < old.length && head < neu.length && old[head] === neu[head])
+    head++;
+  let tail = 0;
+  while (
+    tail < old.length - head &&
+    tail < neu.length - head &&
+    old[old.length - 1 - tail] === neu[neu.length - 1 - tail]
+  )
+    tail++;
+  const same = (text: string): DiffLine => ({ kind: "same", text });
+  return [
+    ...old.slice(0, head).map(same),
+    ...old
+      .slice(head, old.length - tail)
+      .map((text): DiffLine => ({ kind: "del", text })),
+    ...neu
+      .slice(head, neu.length - tail)
+      .map((text): DiffLine => ({ kind: "ins", text })),
+    ...old.slice(old.length - tail).map(same),
+  ];
+}
+
+const str = (value: unknown) => (typeof value === "string" ? value : null);
+
+const REFUSAL =
+  /permission|denied|rejected|refused|doesn't want to proceed|not allowed/i;
+
+function toolOf(block: Json, key: string): ChatTool {
+  const name = String(block.name ?? "Tool");
+  const input = (
+    block.input && typeof block.input === "object" ? block.input : {}
+  ) as Json;
+  const tool: ChatTool = {
+    kind: "tool",
+    key,
+    id: String(block.id ?? ""),
+    name,
+    shape: "other",
+    summary: toolSummary(input),
+    command: null,
+    path: null,
+    diff: null,
+    todos: null,
+    description: null,
+    children: null,
+    input: pretty(input),
+    output: null,
+    error: false,
+    refused: false,
+  };
+  const path = str(input.file_path) ?? str(input.notebook_path);
+  if (name === "Bash") {
+    tool.shape = "bash";
+    tool.command = str(input.command) ?? "";
+  } else if (name === "Read" && path) {
+    tool.shape = "read";
+    tool.path = path;
+  } else if ((name === "Edit" || name === "MultiEdit") && path) {
+    tool.shape = "edit";
+    tool.path = path;
+    const edits = Array.isArray(input.edits)
+      ? (input.edits as Json[])
+      : [input];
+    tool.diff = edits.flatMap((edit) =>
+      lineDiff(str(edit?.old_string) ?? "", str(edit?.new_string) ?? ""),
+    );
+  } else if (name === "Write" && path) {
+    tool.shape = "edit";
+    tool.path = path;
+    tool.diff = lineDiff("", str(input.content) ?? "");
+  } else if (name === "TodoWrite" && Array.isArray(input.todos)) {
+    tool.shape = "todo";
+    tool.todos = (input.todos as Json[]).map((todo) => ({
+      content: String(todo?.content ?? ""),
+      done: todo?.status === "completed",
+    }));
+  } else if (name === "Agent" || name === "Task") {
+    tool.shape = "agent";
+    tool.description =
+      str(input.description) ?? toolSummary({ prompt: input.prompt });
+    tool.children = [];
+  }
+  return tool;
+}
+
+/**
+ * The session page's chat from its stream-json lines: the prompt and the
+ * owner's replies, the agent's words, a thought's first sentence, and its
+ * tool calls in steps (the runs of the main session's calls between words);
+ * a subagent's own lines sit inside its call.
+ */
+export function chat(lines: Array<string | undefined>): ChatItem[] {
+  const items: ChatItem[] = [];
+  const tools = new Map<string, ChatTool>();
+  const asked: Array<{ name: string; input: string; id: string | null }> = [];
+  let step: { key: string; entries: ChatInner[] } | null = null;
+  const close = () => {
+    if (step) items.push(stepOf(step.key, step.entries));
+    step = null;
+  };
+  const open = (key: string) => (step ??= { key: `s${key}`, entries: [] });
+  lines.forEach((line, index) => {
+    if (!line) return;
+    let message: Json;
+    try {
+      message = JSON.parse(line) as Json;
+    } catch {
+      return;
+    }
+    const inner = (message.message ?? {}) as Json;
+    const parent = str(message.parent_tool_use_id);
+    // A subagent's line goes inside its call, or nowhere.
+    const fold = parent ? tools.get(parent)?.children : null;
+    if (parent && !fold && message.type !== "user") return;
+    if (message.type === "control_request") {
+      const request = (message.request ?? {}) as Json;
+      if (request.subtype === "can_use_tool")
+        asked.push({
+          name: String(request.tool_name ?? ""),
+          input: JSON.stringify(request.input ?? null),
+          id: str(request.tool_use_id),
+        });
+      return;
+    }
+    if (message.type === "user") {
+      const content = inner.content;
+      if (Array.isArray(content))
+        for (const block of content as Json[])
+          if (block?.type === "tool_result") {
+            const tool = tools.get(String(block.tool_use_id ?? ""));
+            if (!tool) continue;
+            tool.output = pretty(
+              typeof block.content === "string" || !Array.isArray(block.content)
+                ? (block.content ?? "")
+                : textOf(block.content),
+            );
+            tool.error = block.is_error === true;
+            if (tool.error) {
+              const sent = JSON.stringify(JSON.parse(tool.input));
+              const wasAsked = asked.some(
+                (ask) =>
+                  ask.id === tool.id ||
+                  (!ask.id && ask.name === tool.name && ask.input === sent),
+              );
+              tool.refused = wasAsked || REFUSAL.test(tool.output);
+            }
+          }
+      if (parent) return;
+      const text = Array.isArray(content)
+        ? textOf(
+            (content as Json[]).filter(
+              (block) => block?.type !== "tool_result",
+            ),
+          )
+        : textOf(content);
+      if (text.trim()) {
+        close();
+        items.push({ kind: "user", key: `u${index}`, text });
+      }
+      return;
+    }
+    if (message.type === "assistant" && Array.isArray(inner.content)) {
+      (inner.content as Json[]).forEach((block, at) => {
+        const key = `${index}.${at}`;
+        if (block?.type === "thinking" && typeof block.thinking === "string") {
+          const text = firstSentence(block.thinking);
+          if (!text) return;
+          const entry = { kind: "thinking" as const, key: `k${key}`, text };
+          if (fold) fold.push(entry);
+          else if (step) step.entries.push(entry);
+          else items.push(entry);
+        }
+        if (
+          block?.type === "text" &&
+          typeof block.text === "string" &&
+          block.text.trim()
+        ) {
+          const entry = {
+            kind: "assistant" as const,
+            key: `a${key}`,
+            text: block.text,
+          };
+          if (fold) fold.push(entry);
+          else {
+            close();
+            items.push(entry);
+          }
+        }
+        if (block?.type === "tool_use") {
+          const tool = toolOf(block, `t${key}`);
+          tools.set(tool.id, tool);
+          if (fold) fold.push(tool);
+          else open(key).entries.push(tool);
+        }
+      });
+      return;
+    }
+    if (message.type === "result" && !parent) {
+      close();
+      items.push({
+        kind: "stop",
+        key: `r${index}`,
+        text:
+          message.subtype === "success"
+            ? "Turn ended"
+            : `Turn ended: ${String(message.subtype ?? "stopped").replace(/_/g, " ")}`,
+      });
+    }
+  });
+  close();
+  return items;
+}
+
+/** The status line's figures, from the session's lines. */
+export interface SessionFigures {
+  /** The latest `result`'s running total, in dollars. */
+  cost: number | null;
+  /** Tokens in the main session's latest message: its context. */
+  context: number | null;
+  /** The model's id, as Claude Code names it. */
+  model: string | null;
+}
+
+export function sessionFigures(
+  lines: Array<string | undefined>,
+): SessionFigures {
+  const figures: SessionFigures = { cost: null, context: null, model: null };
+  for (const line of lines) {
+    if (!line) continue;
+    let message: Json;
+    try {
+      message = JSON.parse(line) as Json;
+    } catch {
+      continue;
+    }
+    if (message.type === "system" && message.subtype === "init")
+      figures.model = str(message.model) ?? figures.model;
+    if (message.type === "result" && typeof message.total_cost_usd === "number")
+      figures.cost = message.total_cost_usd;
+    if (message.type === "assistant" && !message.parent_tool_use_id) {
+      const inner = (message.message ?? {}) as Json;
+      figures.model = str(inner.model) ?? figures.model;
+      const usage = inner.usage as Json | undefined;
+      if (usage && typeof usage === "object") {
+        const count = (name: string) =>
+          typeof usage[name] === "number" ? (usage[name] as number) : 0;
+        figures.context =
+          count("input_tokens") +
+          count("cache_read_input_tokens") +
+          count("cache_creation_input_tokens");
+      }
+    }
+  }
+  return figures;
+}
+
+const FAMILIES = ["opus", "sonnet", "haiku", "fable", "mythos"];
+
+/** A model's id as a person reads it: `claude-opus-5-5` → "Opus 5.5". */
+export function modelName(id: string): string {
+  const parts = id
+    .toLowerCase()
+    .replace(/\[.*\]$/, "")
+    .replace(/^claude-/, "")
+    .split(/[-_]/)
+    .filter((part) => part && !/^\d{8}$/.test(part) && part !== "latest");
+  const family = parts.find((part) => FAMILIES.includes(part));
+  const version = parts.filter((part) => /^\d{1,2}$/.test(part)).join(".");
+  if (!family)
+    return (
+      parts
+        .filter((part) => !/^\d+$/.test(part))
+        .map((part) => part[0]!.toUpperCase() + part.slice(1))
+        .join(" ") || "Claude"
+    );
+  const name = family[0]!.toUpperCase() + family.slice(1);
+  return version ? `${name} ${version}` : name;
+}
+
+/** A span of time as the status line says it: 12s, 1m 05s, 2h 03m. */
+export function clockText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${pad(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+}
+
+/** Tokens in thousands: 52,000 → "52k". */
+export const thousands = (tokens: number) =>
+  `${Math.max(0, Math.round(tokens / 1000)).toLocaleString("en")}k`;
+
+/** Whether a stream-json line is the main session's finished text: it ends the typing. */
+export function endsTyping(line: string): boolean {
+  try {
+    const message = JSON.parse(line) as Json;
+    if (message.type === "result") return true;
+    if (message.type !== "assistant" || message.parent_tool_use_id)
+      return false;
+    const content = ((message.message ?? {}) as Json).content;
+    return (
+      Array.isArray(content) &&
+      content.some((block: Json) => block?.type === "text")
+    );
+  } catch {
+    return false;
+  }
+}

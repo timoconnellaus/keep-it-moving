@@ -580,6 +580,36 @@ describe("kim factory relay", () => {
     await r.done;
   });
 
+  it("sends what the agent is typing only while watched, and never spools it", async () => {
+    const k = fakeKim();
+    const r = relay(k.kim);
+    r.user("hello");
+    await until(() =>
+      k.events().some((event) => event.type === "session.stopped"),
+    );
+    const socket = k.sockets[0]!;
+    const partials = () =>
+      socket.messages().filter((message) => message.type === "partial");
+    // Nobody watches: no partials.
+    r.user("typing");
+    await until(() => r.out().includes("The slow tests are fixed."));
+    await new Promise((done) => setTimeout(done, 120));
+    expect(partials()).toEqual([]);
+    socket.tell({ type: "watch", on: true, from: 0 });
+    r.user("typing");
+    await until(() => partials().length > 0);
+    expect(partials().at(-1)).toEqual({
+      type: "partial",
+      text: "The slow tests are",
+    });
+    await until(() => r.out().split("The slow tests are fixed.").length > 3);
+    await new Promise((done) => setTimeout(done, 120));
+    expect(partials()).toHaveLength(1);
+    expect(r.spool()).not.toContain("stream_event");
+    r.stdin.end();
+    await r.done;
+  });
+
   it("sends no words, snapshot or live lines with --content none", async () => {
     const k = fakeKim();
     const r = relay(k.kim, { content: "none" });

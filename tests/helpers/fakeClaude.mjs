@@ -91,6 +91,25 @@ input.on("line", (line) => {
     });
     return;
   }
+  if (text === "typing") {
+    // Text deltas, a pause, then the finished text.
+    for (const part of ["The slow ", "tests are"])
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: part },
+        },
+        parent_tool_use_id: null,
+        session_id: session,
+      });
+    setTimeout(() => {
+      assistant([{ type: "text", text: "The slow tests are fixed." }]);
+      result("The slow tests are fixed.");
+    }, 300);
+    return;
+  }
   if (text === "many") {
     for (let n = 0; n < 300; n++)
       assistant([{ type: "text", text: `line ${n} ${"x".repeat(n * 7)}` }]);

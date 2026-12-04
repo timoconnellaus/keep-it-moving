@@ -165,6 +165,12 @@ export class FactoryStore {
       } catch {
         /* already there */
       }
+    for (const column of ["turn_started_at", "turn_stopped_at"])
+      try {
+        sql.exec(`ALTER TABLE factory_sessions ADD COLUMN ${column} TEXT`);
+      } catch {
+        /* already there */
+      }
   }
 
   /**

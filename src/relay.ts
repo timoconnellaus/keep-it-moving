@@ -79,6 +79,9 @@ export const RELAY_QUEUE_MAX = 500;
 const STRING_MAX = 20_000;
 /** A batch of live lines, at most (under the platform's 1 MiB message). */
 const BATCH_BYTES = 512 * 1024;
+// Partial text: at most this often, and only its last characters.
+const PARTIAL_EVERY_MS = 80;
+const PARTIAL_MAX = 8_000;
 const PING_MS = 30_000;
 const UPLOAD_WAIT_MS = 20_000;
 
@@ -209,6 +212,10 @@ class Relay {
   private liveFrom = 0;
   private liveChain: Promise<void> = Promise.resolve();
   private flushScheduled = false;
+  // The text being typed now, sent to kim (as a whole, a few times a
+  // second) only while the owner watches; never spooled.
+  private partial = "";
+  private partialTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: RelayOptions) {
     const named = sessionFromArgs(options.args);
@@ -365,7 +372,12 @@ class Relay {
       this.session = message.session_id;
       this.begin();
     }
-    if (message.type !== "stream_event") this.append(line.toString("utf8"));
+    if (message.type === "stream_event") this.typing(message);
+    else {
+      if (message.type === "assistant" || message.type === "result")
+        this.stopTyping(message);
+      this.append(line.toString("utf8"));
+    }
     if (
       message.type === "system" &&
       message.subtype === "session_state_changed" &&
@@ -735,6 +747,51 @@ class Relay {
 
   /** A live line, batched with its neighbours. */
   private sendLive(index: number, line: string) {
+    this.liveLine(index, line);
+  }
+
+  // A text delta from the main session: what the agent is typing, for a page that watches.
+  private typing(message: Json) {
+    if (message.parent_tool_use_id) return;
+    const event = message.event as Json | undefined;
+    if (event?.type === "message_start") this.partial = "";
+    const delta = event?.delta as Json | undefined;
+    if (
+      event?.type !== "content_block_delta" ||
+      delta?.type !== "text_delta" ||
+      typeof delta.text !== "string"
+    )
+      return;
+    this.partial += delta.text;
+    if (!this.watching || this.partialTimer) return;
+    this.partialTimer = setTimeout(() => this.sendPartial(), PARTIAL_EVERY_MS);
+  }
+
+  // The finished text (or the turn's end) replaces what was being typed.
+  private stopTyping(message: Json) {
+    if (message.parent_tool_use_id) return;
+    this.partial = "";
+    if (this.partialTimer) clearTimeout(this.partialTimer);
+    this.partialTimer = null;
+  }
+
+  private sendPartial() {
+    this.partialTimer = null;
+    if (!this.watching || !this.partial) return;
+    const typed = this.partial;
+    const text =
+      typed.length > PARTIAL_MAX ? `…${typed.slice(-PARTIAL_MAX)}` : typed;
+    // After the lines before it, so it never lands ahead of them.
+    this.flushLive();
+    this.liveChain = this.liveChain
+      .then(async () => {
+        const sealed = this.key ? await this.key.seal(text) : text;
+        this.open()?.send(JSON.stringify({ type: "partial", text: sealed }));
+      })
+      .catch(() => undefined);
+  }
+
+  private liveLine(index: number, line: string) {
     if (!this.live.length) this.liveFrom = index;
     else if (this.liveFrom + this.live.length !== index) {
       this.flushLive();
