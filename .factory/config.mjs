@@ -14,8 +14,7 @@ export default {
     label: "dev.factory.keep-it-moving",
     log: "~/Library/Logs/keep-it-moving-factory/watch.log",
   },
-  // kim: { factory: "<id>" } is added once `factory kim --init` has made this project's factory
-  // in kim and printed its id. Until then the engine has no factory in kim to push to.
+  kim: { factory: "63f3af0a-a0c7-4907-9274-bcfa4beb2876" }, // made by `factory kim --init`
 
   docs: { readme: ".factory/README.md", roles: ".factory/roles" },
   models: {
