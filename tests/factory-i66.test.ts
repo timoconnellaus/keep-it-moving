@@ -242,7 +242,20 @@ describe("delivering an interview's events", () => {
     const session = (
       await s.call("POST", "/api/sessions", { title: "Long interview" })
     ).json();
-    await s.call("GET", `/api/sessions/${session.id}/events/next?timeout=1`);
+    /** The agent waits for its next batch, as `kim wait` does, over its socket. */
+    const wait = async () => {
+      const response = await s.app.fetch(
+        new Request(
+          `https://hub/api/sessions/${session.id}/socket?mode=wait&idle=0&timeout=1000`,
+          { headers: { upgrade: "websocket" } },
+        ),
+      );
+      expect(response.status).toBe(200);
+      const socket = s.agents.all.at(-1)!;
+      await until(() => socket.sent.length > 0);
+      return socket.messages()[0];
+    };
+    await wait();
     deliveredEvents(s.sql, session.id, 1_000);
     expect(
       (
@@ -254,15 +267,12 @@ describe("delivering an interview's events", () => {
     const pending = s.store.undeliveredEvents(session.id).length;
     expect(pending).toBeGreaterThan(0);
     const written = countEventWrites(s.sql);
-    const batch = (
-      await s.call("GET", `/api/sessions/${session.id}/events/next?timeout=1`)
-    ).json();
-    expect(batch.events.map((event: { type: string }) => event.type)).toContain(
-      "chat.message",
-    );
+    const message = await wait();
+    expect(message.type).toBe("batch");
+    expect(JSON.stringify(message.batch.messages)).toContain("One more thing");
     expect(written()).toBeLessThanOrEqual(pending);
     expect(s.store.undeliveredEvents(session.id)).toEqual([]);
-    // The user's message shows as read.
+    // The user's message is still there for the page.
     const view = (
       await s.call("GET", `/api/browser/${session.token}/session`)
     ).json();
