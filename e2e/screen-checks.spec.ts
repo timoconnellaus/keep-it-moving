@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { setFixture } from "./fixture.js";
 import { checkScene, checksOn } from "./factory-checks.js";
 import { scene } from "./factory-scene.js";
 
@@ -18,7 +19,8 @@ test(
       test.info().outputPath(`scene-0${n}-${width}.${ext}`);
 
     await scene(p, "A clean screen", async () => {
-      await p.setContent(
+      await setFixture(
+        p,
         page("<h1>Plan the launch</h1><p>Wednesday, 3 December</p>"),
       );
     });
@@ -37,7 +39,7 @@ test(
     }
 
     const machine = scene(p, "A screen that shows a key", async () => {
-      await p.setContent(page("<h1>Plan the launch</h1><p>in_progress</p>"));
+      await setFixture(p, page("<h1>Plan the launch</h1><p>in_progress</p>"));
     });
     if (checksOn()) {
       await expect(machine).rejects.toThrow(
@@ -61,7 +63,7 @@ async function fails(
   findings: string[],
 ) {
   const run = scene(p, example, async () => {
-    await p.setContent(page(body));
+    await setFixture(p, page(body));
   });
   if (!checksOn()) return run;
   await expect(run).rejects.toThrow(findings[0]);
@@ -95,7 +97,8 @@ test(
       ['layout: a link in the browser\'s default colour: "Seen before"'],
     );
     await scene(p, "A styled link", async () => {
-      await p.setContent(
+      await setFixture(
+        p,
         page(
           '<h1>Plan</h1><p style="color:#222"><a href="/next" style="color:inherit">See the plan</a></p>',
         ),
@@ -114,7 +117,7 @@ test(
       [`layout: the current page's breadcrumb is cut off: "${long}"`],
     );
     await scene(p, "A current crumb that fits", async () => {
-      await p.setContent(page(crumbs("Floor")));
+      await setFixture(p, page(crumbs("Floor")));
     });
     await fails(
       p,
@@ -124,7 +127,7 @@ test(
       ['machinery text: a plural after 1: "1 steps"'],
     );
     await scene(p, "A count of 1 in the singular", async () => {
-      await p.setContent(page("<h1>Plan</h1><p>0 of 1 step built</p>"));
+      await setFixture(p, page("<h1>Plan</h1><p>0 of 1 step built</p>"));
     });
   },
 );
@@ -141,7 +144,7 @@ test("kim's home is checked", { tag: "@phone" }, async ({ page: p }) => {
 // holding a three-line checklist, spilling over the row below. Every line is 32px, the row's height,
 // so the paragraph sits on the checklist's second line whatever the platform's fonts.
 const checklist = `
-  <style>body { margin: 0; font: 16px/32px sans-serif }</style>
+  <style>body { margin: 0; font-size: 16px; line-height: 32px }</style>
   <div style="display: inline-flex; height: 32px; align-items: flex-start">
     <ul style="margin: 0"><li>Read the brief</li><li>Write the plan</li><li>Ask the owner</li></ul>
   </div>
@@ -160,7 +163,7 @@ test(
   "text over other text, or out of its box, fails the scene",
   { tag: "@phone" },
   async ({ page: p }) => {
-    await p.setContent(page(checklist));
+    await setFixture(p, page(checklist));
     await expect(checkScene(p, "A checklist spills", 1)).rejects.toThrow(
       "layout: text overlaps other text:",
     );
@@ -176,7 +179,8 @@ test(
       ),
     );
 
-    await p.setContent(
+    await setFixture(
+      p,
       page(
         `<div style="height: 20px">First line<br>Second line<br>Third line</div>`,
       ),
@@ -188,7 +192,8 @@ test(
       (await findings(p, 2)).filter((f) => f.includes("overlaps")),
     ).toEqual([]);
 
-    await p.setContent(
+    await setFixture(
+      p,
       page(
         `<div style="position: relative; height: 40px">
            <label style="position: absolute; top: 0">Your name</label>
@@ -252,7 +257,7 @@ test(
       ],
     ];
     for (const [i, [example, body, act]] of scenes.entries()) {
-      await p.setContent(page(body));
+      await setFixture(p, page(body));
       await act?.();
       await checkScene(p, example, i + 1);
       expect(await findings(p, i + 1)).toEqual([]);

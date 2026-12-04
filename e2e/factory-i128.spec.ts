@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
+import { setFixture } from "./fixture.js";
 import { checkScene } from "./factory-checks.js";
 
 // Issue #128: the screen checks fail a scene where text is drawn over other text, or spills out
 // of a box too small for it, and leave alone the layers that cover content on purpose.
 const html = (body: string, css = "") =>
   `<!doctype html><html lang="en"><head><title>Scene</title><style>
-  body { margin: 0; font: 16px/20px system-ui, sans-serif; color: #111; background: #fff; }
+  body { margin: 0; font-size: 16px; line-height: 20px; color: #111; background: #fff; }
   main { padding: 16px; max-width: 340px; }
   ul { margin: 0; padding: 0; list-style: none; }
   ${css}</style></head><body><main>${body}</main></body></html>`;
@@ -50,7 +51,7 @@ test(
   { tag: "@phone" },
   async ({ page }) => {
     await test.step("Given a three-line checklist in a 32px row above another row, when the scene is checked, then it fails naming text that overlaps other text", async () => {
-      await page.setContent(html(CHECKLIST));
+      await setFixture(page, html(CHECKLIST));
       const r = await check(page, "A checklist runs over the next row", 1);
       const overlap = r.findings.filter((f) => f.startsWith(OVERLAP));
       expect(overlap.length, r.findings.join("\n")).toBeGreaterThan(0);
@@ -61,7 +62,7 @@ test(
     });
 
     await test.step("Given the same checklist, when the scene is checked, then it also fails naming the box its text spills out of", async () => {
-      await page.setContent(html(CHECKLIST));
+      await setFixture(page, html(CHECKLIST));
       const r = await check(page, "A checklist spills out of its row", 2);
       const spill = r.findings.filter((f) => f.startsWith(SPILL));
       expect(spill.length, r.findings.join("\n")).toBeGreaterThan(0);
@@ -70,7 +71,8 @@ test(
     });
 
     await test.step("Given a 32px box with three lines of text and nothing below it, when the scene is checked, then it fails for text spilling out of its box but not for overlapping text", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(`<p>Today's plan</p>
         <div class="box" style="height:32px">Read the spec<br>Write the store method<br>Add the route</div>`),
       );
@@ -83,7 +85,8 @@ test(
     });
 
     await test.step("Given two absolutely placed labels drawn on top of each other, when the scene is checked, then it fails for overlapping text", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(`<div style="position:relative;height:60px">
           <span style="position:absolute;left:0;top:10px">Waiting for review</span>
           <span style="position:absolute;left:30px;top:14px">Merged yesterday</span>
@@ -108,7 +111,8 @@ test(
     ).join("");
 
     await test.step("Given a sticky dock over a scrolled list, with items scrolled out of the list above it, when the scene is checked, then it passes", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(`<h1>Answers</h1>
         <div id="list" tabindex="0" role="region" aria-label="Answers" style="height:300px;overflow:auto">
           <ul>${items}</ul>
@@ -124,7 +128,8 @@ test(
     });
 
     await test.step("Given a fixed header over a page scrolled under it, when the scene is checked, then it passes", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(
           `<header style="position:fixed;top:0;left:0;right:0;height:40px;line-height:40px;background:#fff">Keep it moving</header>
           <ul style="padding-top:40px">${items}</ul>`,
@@ -136,7 +141,8 @@ test(
     });
 
     await test.step("Given an open menu drawn over the text below its button, when the scene is checked, then it passes", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(
           `<div style="position:relative">
             <button style="min-height:32px">Actions</button>
@@ -154,7 +160,8 @@ test(
     });
 
     await test.step("Given an open dialog over the page's text, when the scene is checked, then it passes", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(`<p>The interview has seven questions left to answer.</p>
           <p>The owner reads the answers at the end of the week.</p>
           <dialog id="d" aria-label="Archive" style="position:fixed;top:16px;left:16px;margin:0"><p>Archive this interview?</p><button style="min-height:32px">Archive</button></dialog>`),
@@ -167,7 +174,8 @@ test(
     });
 
     await test.step("Given a short box whose overflow holds no text, and text nested in text, when the scene is checked, then it passes", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(`<div style="height:24px">Saved <strong>2 answers</strong> <em>just now</em><div style="height:60px"></div></div>
           <p style="margin-top:60px">Plain text that fits its box.</p>`),
       );
@@ -176,7 +184,8 @@ test(
     });
 
     await test.step("Given a list scrolled inside its own panel, when the scene is checked, then the panel's hidden overflow is not a spill", async () => {
-      await page.setContent(
+      await setFixture(
+        page,
         html(
           `<div tabindex="0" role="region" aria-label="Answers" style="height:120px;overflow:auto"><ul>${items}</ul></div>`,
         ),

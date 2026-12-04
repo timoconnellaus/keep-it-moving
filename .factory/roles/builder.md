@@ -12,6 +12,8 @@ You build one item, in this workspace, as one PR.
 - **Don't diverge.** If the item is wrong, ambiguous or impossible, stop. Ask the owner with
   `kim ask` (the interviewer skill), or say so in your final message. A guess the verifier
   bounces costs more than a question.
+- **Tests:** name your tests after what they test, never `factory-<id>` (those names are reserved for the factory's scenarios).
+  The `factory-<id>` tests already on `main` are those scenarios, adopted.
 - **Spend your context on the change, not on finding it.** An item has a budget (the engine's
   README, "Budget"): over it, the item stops and goes to the coordinator.
   - Start from the contract's map of the work in your prompt, when there is one (the files, the

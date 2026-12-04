@@ -150,3 +150,74 @@ export function reworkLinks(prs) {
     })),
   );
 }
+
+// Whether a session (its record, sessions.mjs) was rework: by its role, and what had happened to
+// its item before it started. A builder after a check sent the item back, or the owner did; every
+// CI fix round; a contract after its scenarios drifted. Anything else is first-time work.
+const BUILDER_REWORK = [
+  "verify-fail",
+  "design-fail",
+  "walkthrough-comment",
+  "owner-send-back",
+];
+export function isRework(item, record) {
+  const role = record?.role;
+  if (role === "ci-fixer") return true;
+  const events =
+    role === "builder"
+      ? BUILDER_REWORK
+      : role === "contract"
+        ? ["contract-drift"]
+        : null;
+  if (!events) return false;
+  const started = Date.parse(record?.startedAt ?? "");
+  return (item?.history ?? []).some(
+    (h) =>
+      events.includes(h.event) &&
+      Number.isFinite(started) &&
+      Date.parse(h.at) < started,
+  );
+}
+
+const KINDS = ["input", "cacheWrite", "cacheRead", "output"];
+const zeroTotals = () => ({
+  input: 0,
+  cacheWrite: 0,
+  cacheRead: 0,
+  output: 0,
+  cost: 0,
+});
+const addTo = (t, kinds, cost) => {
+  for (const k of KINDS) t[k] += kinds[k] ?? 0;
+  t.cost += cost;
+};
+
+// The sessions' tokens (each `{ record, kinds }`, kinds by model as tokens.mjs countKinds gives
+// them), totalled overall, by item, model, role and rework, costed with `cost(kinds, model)`.
+export function tokenTotals({ items = [], sessions = [], cost }) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const out = {
+    total: zeroTotals(),
+    byItem: {},
+    byModel: {},
+    byRole: {},
+    byRework: { first: zeroTotals(), rework: zeroTotals() },
+  };
+  for (const { record, kinds } of sessions) {
+    const models = Object.entries(kinds ?? {});
+    if (!models.length) continue;
+    const rework = isRework(byId.get(record.item), record) ? "rework" : "first";
+    for (const [model, k] of models) {
+      const c = cost(k, model);
+      for (const t of [
+        out.total,
+        (out.byItem[record.item] ??= zeroTotals()),
+        (out.byModel[model] ??= zeroTotals()),
+        (out.byRole[record.role] ??= zeroTotals()),
+        out.byRework[rework],
+      ])
+        addTo(t, k, c);
+    }
+  }
+  return out;
+}

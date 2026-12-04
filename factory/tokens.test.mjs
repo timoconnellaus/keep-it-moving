@@ -14,7 +14,7 @@ const u = {
   output_tokens: 1,
 };
 
-test("a message counts once, without cache reads", () => {
+test("a message counts once, cache reads included", () => {
   const text = [
     line("m1", u),
     line("m1", u),
@@ -22,7 +22,7 @@ test("a message counts once, without cache reads", () => {
     "not json",
     '{"type":"user"}',
   ].join("\n");
-  assert.equal(countTokens(text), 222);
+  assert.equal(countTokens(text), 10222);
 });
 
 test("a workspace's sessions, each counted once across roots, with subagents", () => {
@@ -46,7 +46,7 @@ test("a workspace's sessions, each counted once across roots, with subagents", (
     join(a, projectDir(ws), "s1", "subagents", "x.jsonl"),
     line("m3", u),
   );
-  assert.equal(workspaceTokens(ws, { roots: [a, b] }), 333);
+  assert.equal(workspaceTokens(ws, { roots: [a, b] }), 15333);
   assert.equal(workspaceTokens("/nowhere", { roots: [a, b] }), null);
   assert.equal(workspaceTokens(null, { roots: [a] }), null);
 });
@@ -82,4 +82,53 @@ test("an advisor's turns count on the advisor's model, though the message's tota
   const sonnet = (4 * 2 + 31 * 10) / 1e6;
   const opus = (28377 * 4 + 173 * 20) / 1e6;
   assert.ok(Math.abs(countCost(text) - (sonnet + opus)) < 1e-9);
+});
+
+test("countKinds: each kind by model, each message once, advisors on their own model", async () => {
+  const { countKinds } = await import("./tokens.mjs");
+  const msg = (id, model, usage) =>
+    JSON.stringify({ type: "assistant", message: { id, model, usage } });
+  const text = [
+    msg("m1", "claude-opus-5-5", u),
+    msg("m1", "claude-opus-5-5", u),
+    msg("m2", "claude-sonnet-5-5-20261101", {
+      input_tokens: 3,
+      output_tokens: 4,
+      iterations: [
+        {
+          type: "advisor_message",
+          model: "claude-opus-5-5",
+          input_tokens: 7,
+          cache_read_input_tokens: 9,
+          output_tokens: 1,
+        },
+      ],
+    }),
+    "not json",
+    '{"type":"user","message":{"content":"usage"}}',
+  ].join("\n");
+  assert.deepEqual(countKinds(text), {
+    opus: { input: 17, cacheWrite: 100, cacheRead: 5009, output: 2 },
+    sonnet: { input: 3, cacheWrite: 0, cacheRead: 0, output: 4 },
+  });
+  assert.deepEqual(countKinds(""), {});
+});
+
+test("planCost: list rates × the plan's factor, by short name or id, unknown as Opus", async () => {
+  const { planCost, PRICES } = await import("./tokens.mjs");
+  const { PLAN_FACTOR } = await import("./project.mjs");
+  const k = { input: 1e6, cacheWrite: 1e6, cacheRead: 1e6, output: 1e6 };
+  const list = (p) => p.input + p.write + p.read + p.output;
+  assert.ok(
+    Math.abs(planCost(k, "opus", 1) - list(PRICES["claude-opus-5-5"])) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(
+      planCost(k, "claude-sonnet-5-5") -
+        list(PRICES["claude-sonnet-5-5"]) * PLAN_FACTOR,
+    ) < 1e-9,
+  );
+  assert.equal(planCost(k, "haiku", 0.1), planCost(k, "claude-haiku-5-5", 0.1));
+  assert.equal(planCost(k, "mystery", 1), planCost(k, "opus", 1));
+  assert.equal(PLAN_FACTOR, 0.045);
 });

@@ -3,12 +3,13 @@
 // transcripts in a projects folder named after that path: under ~/.claude, and under each Orca
 // profile's home. The same session can appear in more than one of them; it is counted once.
 // A message's usage is repeated on each of its content lines; it is counted once too.
-// Counted: input, cache writes and output. Cache reads are left out: they are the same context
-// read again every turn and would swamp the number.
+// Counted: input, cache writes, cache reads and output. `countKinds` keeps them apart, by model,
+// for the measures (README.md, "Measures"); `planCost` prices them at the plan's rates.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { PLAN_FACTOR } from "./project.mjs";
 
 // The folder name Claude Code gives a working directory.
 export const projectDir = (path) => path.replace(/[^a-zA-Z0-9]/g, "-");
@@ -65,6 +66,7 @@ export function countTokens(text) {
       total +=
         (x.input_tokens ?? 0) +
         (x.cache_creation_input_tokens ?? 0) +
+        (x.cache_read_input_tokens ?? 0) +
         (x.output_tokens ?? 0);
   }
   return total;
@@ -111,8 +113,80 @@ export const PRICES = {
 };
 const priceOf = (model) =>
   PRICES[model] ??
+  PRICES[idOfShort(model)] ??
   Object.entries(PRICES).find(([id]) => model?.startsWith(id))?.[1] ??
   PRICES["claude-opus-5-5"];
+
+// A model's short name (`opus`, `fable`, `sonnet`, `haiku`) from its id: `claude-opus-5-5` (or an
+// id starting with one in PRICES) is `opus`. Any other id is priced as Opus, so it is named so.
+export function shortModel(model) {
+  const id =
+    (PRICES[model] && model) ??
+    Object.keys(PRICES).find((id) => model?.startsWith(id));
+  if (id) return id.split("-")[1];
+  if (typeof model === "string" && idOfShort(model)) return model;
+  return "opus";
+}
+function idOfShort(name) {
+  return Object.keys(PRICES).find((id) => id.split("-")[1] === name);
+}
+
+const zeroKinds = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+
+// One transcript's tokens by kind, under each model that used them (short names): each message
+// once (by its id), an advisor's turns under the advisor's own model.
+export function countKinds(text) {
+  const seen = new Set();
+  const out = {};
+  for (const line of (text ?? "").split("\n")) {
+    if (!line.includes('"usage"')) continue;
+    let m;
+    try {
+      m = JSON.parse(line).message;
+    } catch {
+      continue;
+    }
+    const u = m?.usage;
+    if (!u || typeof u !== "object" || (m.id && seen.has(m.id))) continue;
+    if (m.id) seen.add(m.id);
+    for (const [x, model] of [
+      [u, m.model],
+      ...advisorTurns(u).map((a) => [a, a.model ?? m.model]),
+    ]) {
+      const k = (out[shortModel(model)] ??= zeroKinds());
+      k.input += x.input_tokens ?? 0;
+      k.cacheWrite += x.cache_creation_input_tokens ?? 0;
+      k.cacheRead += x.cache_read_input_tokens ?? 0;
+      k.output += x.output_tokens ?? 0;
+    }
+  }
+  return out;
+}
+
+// What tokens of each kind cost on the plan: the model's list rates (PRICES) × `factor`
+// (project.mjs, PLAN_FACTOR; 1 gives the list price). `model` is a short name or an id.
+export function planCost(kinds, model, factor = PLAN_FACTOR) {
+  const p = priceOf(model);
+  return (
+    (((kinds?.input ?? 0) * p.input +
+      (kinds?.cacheWrite ?? 0) * p.write +
+      (kinds?.cacheRead ?? 0) * p.read +
+      (kinds?.output ?? 0) * p.output) /
+      1e6) *
+    factor
+  );
+}
+
+// A transcript's kinds, kept while its size and time are unchanged (as fileTokens).
+const kindsCache = new Map();
+export function fileKinds(path) {
+  const { size, mtimeMs } = statSync(path);
+  const hit = kindsCache.get(path);
+  if (hit && hit.size === size && hit.mtimeMs === mtimeMs) return hit.kinds;
+  const kinds = countKinds(readFileSync(path, "utf8"));
+  kindsCache.set(path, { size, mtimeMs, kinds });
+  return kinds;
+}
 
 // The list dollars of one transcript's text, cache reads included (they are paid for).
 export function countCost(text) {

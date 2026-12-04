@@ -17,6 +17,9 @@
   money, the factory's guard or crypto. `docs`: words only (docs, briefs, copy). `routine`:
   everything else. Size by the work you mapped: `small` (a file or two), `normal`, `large` (many
   files or packages, or a new mechanism). When in doubt between routine and risky, say risky.
+- An example that something does not happen asserts the effect is absent and the reason is shown;
+  never that a name or id is absent from the whole output. Leaked text: look only for a made-up
+  marker.
 - The scenario runner checks out a commit in a clean worktree, sets it up and runs the commands:
   `factory scenarios <id> --sha main` shows they fail on today's main.
 - `contract-drift --prevent "…" --detail "…"` when the item no longer holds against main or needs

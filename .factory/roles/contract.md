@@ -26,7 +26,10 @@ at length to fill a gap only the coordinator or the owner can fill.
      HTTP, as the suite's other tests do (`tests/helpers/`)
    - a `node:test` file for the engine (`factory/*.test.mjs`)
    - a Playwright journey for a change on screen (`e2e/`, with `e2e/helpers.ts`), one `test.step`
-     per example, titled with it
+     per example, titled with it. A scenario that sets its own HTML calls `setFixture(page, html)`
+     from `e2e/fixture.ts`, never `page.setContent`: it renders the page in the committed test
+     font, so a layout measures the same on a Mac and on CI's Linux. Its CSS names no system font
+     (`sans-serif`, `serif`, `monospace`, `system-ui`): lint fails an e2e spec that does.
 
    Add `manifest.json` (format in `factory/scenarios.mjs`), with `files[].to` where each test
    belongs in the repo, its file name carrying the item's id as `factory-<id>` (the factory
@@ -56,6 +59,12 @@ at length to fill a gap only the coordinator or the owner can fill.
    the config names with a slot (`npx playwright test`, the `e2e` in `browser`) waits for one of the
    machine's browser slots for as long as it runs. To try a journey in this workspace, use
    `factory browser e2e <spec>`: the guard refuses `npx playwright test` run directly.
+
+   An example saying something does not happen asserts two things: that the forbidden effect is
+   absent (the action's own words, or the state: no item added, none started), and the positive
+   sign of why (the reason shown, such as "waits on 89.5"). Never assert that a name, id or
+   ordinary word is absent from the whole output: a correct build may mention it. A check for
+   leaked text looks only for a made-up marker.
 
 5. **Check they fail now.** Run `factory scenarios <id> --sha main`. On today's `main` they should
    fail for the right reason (the feature is missing), not crash. A scenario that passes before
