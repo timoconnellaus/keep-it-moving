@@ -47,6 +47,7 @@ const ROW = [
   "acked_through",
   "notified",
   "engine_seen_at",
+  "deploy_at",
   "created_at",
   "updated_at",
 ].join(", ");
