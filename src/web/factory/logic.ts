@@ -458,6 +458,13 @@ export const sameOrder = (a: string[], b: string[]) =>
 export const stepsBuilt = (stage: FactoryStage) =>
   stage.steps.filter((step) => step.state === "built").length;
 
+// "2 of 5 steps built", "0 of 1 step built".
+export const builtOfWords = (built: number, total: number) =>
+  `${built} of ${total} ${total === 1 ? "step" : "steps"} built`;
+
+export const stepsBuiltWords = (stage: FactoryStage) =>
+  builtOfWords(stepsBuilt(stage), stage.steps.length);
+
 export const STEP_WORDS: Record<
   FactoryStage["steps"][number]["state"],
   string

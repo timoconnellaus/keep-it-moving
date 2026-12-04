@@ -24,7 +24,7 @@ import {
   shownFloorView,
   stageLists,
   stagesUrl,
-  stepsBuilt,
+  stepsBuiltWords,
   TERMINAL_SHOWN,
   waitingCount,
   withFold,
@@ -611,7 +611,7 @@ function StageNow({ view }: { view: FactoryView }) {
       <span className="eyebrow">Working on</span>
       <span className="stage-now-name">{top.title}</span>
       <span className="stage-now-steps">
-        <Pips stage={top} /> {stepsBuilt(top)} of {top.steps.length} steps built
+        <Pips stage={top} /> {stepsBuiltWords(top)}
       </span>
       {pulled > 0 && (
         <span className="pulled">

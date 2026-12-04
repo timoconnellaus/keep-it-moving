@@ -596,7 +596,7 @@ async function designCommand(action: string | undefined, args: string[]) {
   if (!sessionId) throw new Error("A session id is required");
   if (action === "pull") {
     const paths = args.slice(1).filter((arg, index, all) => {
-      if (arg.startsWith("--")) return false;
+      if (isFlag(arg)) return false;
       const previous = all[index - 1];
       return previous !== "--title" && previous !== "--description";
     });
@@ -4082,11 +4082,20 @@ const BOOLEAN_FLAGS = new Set([
   "--remove",
 ]);
 
+// A session token's shape. Tokens issued before they stopped starting with "-"
+// may start with one or two, so an argument shaped like one is a value.
+const SESSION_TOKEN = /^[A-Za-z0-9_-]{32}$/;
+
+// Whether an argument is a flag (and not a session token).
+function isFlag(arg: string | undefined): boolean {
+  return !!arg?.startsWith("--") && !SESSION_TOKEN.test(arg);
+}
+
 /** The arguments that aren't flags or their values. */
 function positionals(args: string[]): string[] {
   const values: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    if (args[i]?.startsWith("--")) {
+    if (isFlag(args[i])) {
       if (!BOOLEAN_FLAGS.has(args[i]!)) i++;
       continue;
     }

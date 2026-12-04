@@ -43,7 +43,8 @@ private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hi
   `factory browser e2e <spec> --project=desktop --project=phone --checks` (`FACTORY_CHECKS=1`),
   pictures and checks each scene at both widths (`e2e/factory-checks.ts`: machine text from
   `e2e/machinery-text.ts`, accessibility, layout (sideways scroll, cut-off text, text over
-  other text or spilling out of its box, small targets), console errors), leaving
+  other text or spilling out of its box, a cut-off current breadcrumb, links in the browser's
+  default colour, small targets), console errors), leaving
   `test-results/<test>-<project>/scene-<n>-<width>.png`, `.txt` and `.json`, and fails on a
   finding. So a walkthrough has its videos, scenes, pictures and findings. Problems already on
   `main` are in `e2e/factory-known.json`. These files change only in a factory item: if a finding

@@ -52,7 +52,7 @@
     "why": "the stage order's Finished list is faded (opacity) below contrast"
   },
   {
-    "match": ["color-contrast", "steps built</span>"],
+    "match": ["color-contrast", " built</span>"],
     "why": "the stage order's Finished list is faded (opacity) below contrast"
   },
   {

@@ -22,7 +22,7 @@ import {
   safeHref,
   stageLists,
   stagesUrl,
-  stepsBuilt,
+  stepsBuiltWords,
   undoLeft,
 } from "./logic.js";
 import { send, sealText, useNow, type FactoryPage } from "./useFactory.js";
@@ -600,9 +600,7 @@ export function StagePanel({ view }: { view: FactoryView }) {
             </span>
             <span className="sub">
               <Pips stage={stage} />
-              <span>
-                {stepsBuilt(stage)} of {stage.steps.length} steps built
-              </span>
+              <span>{stepsBuiltWords(stage)}</span>
               {index > 0 &&
                 stage.notes.map((note, at) => (
                   <span className="pulled" key={at}>

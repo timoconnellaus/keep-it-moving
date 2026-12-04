@@ -49,4 +49,19 @@ describe("machineryText", () => {
       machineryText("Factory: kim's e2e gets screen checks (#33)"),
     ).toEqual([]);
   });
+
+  it("finds a plural after 1, once per words", () => {
+    expect(machineryText("0 of 1 steps built, then 1 steps again")).toEqual([
+      { rule: "a plural after 1", text: "1 steps" },
+    ]);
+    expect(machineryText("1  sessions waiting, 1 days ago")).toEqual([
+      { rule: "a plural after 1", text: "1 sessions" },
+      { rule: "a plural after 1", text: "1 days" },
+    ]);
+    expect(
+      machineryText(
+        "1 step, 2 steps, 11 steps, 21 items, 1.5 hours, 1 of 3 sessions",
+      ),
+    ).toEqual([]);
+  });
 });

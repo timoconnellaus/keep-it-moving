@@ -1,6 +1,6 @@
 import type { FactorySummary } from "../../shared/factory.js";
 import { relativeTime } from "../overview.js";
-import { factoryUrl, lineView, waitingKey } from "./logic.js";
+import { builtOfWords, factoryUrl, lineView, waitingKey } from "./logic.js";
 
 const WAITS_AT = {
   video: "Walkthrough",
@@ -45,8 +45,8 @@ export function FactoryRows({ factories }: { factories: FactorySummary[] }) {
                 )}
                 {factory.current && (
                   <span>
-                    {factory.current.title}, {factory.current.built} of{" "}
-                    {factory.current.total} steps built
+                    {factory.current.title},{" "}
+                    {builtOfWords(factory.current.built, factory.current.total)}
                   </span>
                 )}
                 {factory.account && <span>In {factory.account}</span>}
