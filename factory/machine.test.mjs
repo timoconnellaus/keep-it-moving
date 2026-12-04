@@ -88,14 +88,30 @@ test("a CI fix is verified again, and the fourth failure waits for the owner", (
   for (let n = 1; n <= LIMITS.ciFixes; n++) {
     i = run(i, "ci-failed");
     assert.equal(i.station, "ci-fix");
-    i = run(i, { type: "fixed", sha: SHA2 });
+    const fix = `${SHA2}${n}`;
+    i = run(i, { type: "fixed", sha: fix });
     assert.equal(i.station, "verify");
     assert.equal(i.verdict, null);
-    i = run(i, { type: "verify-pass", sha: SHA2 });
+    i = run(i, { type: "verify-pass", sha: fix });
   }
   i = run(i, "ci-failed");
   assert.equal(i.station, "ci");
   assert.match(i.waiting.reason, /stuck/);
+});
+
+test("a CI re-run with no new commit goes back to ci with the verdict kept", () => {
+  const atFix = run(toVerify(), { type: "verify-pass", sha: SHA }, "ci-failed");
+  const rerun = apply(atFix, { type: "fixed", sha: SHA });
+  assert.equal(rerun.station, "ci");
+  assert.equal(rerun.verdict.sha, SHA);
+  assert.equal(rerun.ciFixes, 1);
+  assert.equal(rerun.history.at(-1).event, "fixed");
+  assert.equal(run(rerun, { type: "ci-passed", sha: SHA }).station, "merge");
+  const fix = apply(atFix, { type: "fixed", sha: SHA2 });
+  assert.equal(fix.station, "verify");
+  assert.equal(fix.verdict, null);
+  // A conflict resolved by merging main sends no commit it knows: verified again.
+  assert.equal(apply(atFix, { type: "fixed" }).station, "verify");
 });
 
 test("a new commit after the verdict means verifying again", () => {

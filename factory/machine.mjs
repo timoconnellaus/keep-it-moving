@@ -289,6 +289,11 @@ export function apply(item, e) {
     case "fixed":
       // A CI fix is a new commit after the verdict, so it is verified again.
       expect(item, "ci-fix");
+      // A re-run with no new commit keeps the verdict: the commit is the one verified.
+      if (e.sha && item.verdict?.sha === e.sha)
+        return move(item, "ci", "fixed", {
+          detail: `a re-run of ${e.sha}, no new commit`,
+        });
       return move(item, "verify", "fixed", { verdict: null, detail: e.sha });
 
     case "head-moved":
