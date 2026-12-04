@@ -181,7 +181,7 @@ const url = URL.createObjectURL(
 );
 ```
 
-Use the object URL for `<video>` and `<img>`. Frame an HTML mockup with `srcdoc` and `sandbox="allow-scripts"` (never `allow-same-origin`), as encrypted interviews frame their mockups. Blob ids are hashes of the files, so a fetched blob can be cached for the page's life. Videos are about 1.25 MB a part; files are at most 25 MB.
+Use the object URL for `<video>` and `<img>`. Frame an HTML mockup with `srcdoc` and `sandbox="allow-scripts"` (never `allow-same-origin`), as encrypted interviews frame their mockups. Blob ids are hashes of the files, so a fetched blob can be cached for the page's life. The Worker serves it from the bucket after asking the hub that the file is this factory's; it never passes through the hub. Videos are about 1.25 MB a part; files are at most 25 MB.
 
 ## Live updates
 
@@ -281,7 +281,7 @@ kim factory push --file state.json         # after every change: the whole state
 kim factory wait --ack <cursor>            # blocks until events; prints {factory, cursor, events}
 ```
 
-`push` reads the snapshot above. Where a gate needs a file, write `"file": "<path>"` (relative to the JSON) instead of `"blob"`: the CLI seals it with the factory's key, uploads it once (its id is a hash of the file) and puts the `blob` in its place. A push replaces everything, gates included, so the engine keeps its open gates in its own state. History is the engine's to trim: the snapshot is one row of at most 1.9 MB (a few hundred items with their last few dozen events fit easily).
+`push` reads the snapshot above. Where a gate needs a file, write `"file": "<path>"` (relative to the JSON) instead of `"blob"`: the CLI seals it with the factory's key, uploads it once (its id is a hash of the file) and puts the `blob` in its place. One `POST …/blobs/missing` asks which of a push's files the factory lacks, the CLI keeps each file's hash by its size and modified time (`factory-file-hashes.json` in its config folder), and an upload that fails on the way is sent once more. `PUT …/blobs/<blob>` streams to the bucket from the Worker: it asks the hub first, with no body (the factory is the caller's, there is room, the file isn't there already), then has it record the file, so the hub never reads a file's bytes. A push replaces everything, gates included, so the engine keeps its open gates in its own state. History is the engine's to trim: the snapshot is one row of at most 1.9 MB (a few hundred items with their last few dozen events fit easily).
 
 `wait` hibernates on a WebSocket until there is an event, then prints them. Events stay until acknowledged: pass the last `cursor` as `--ack` on the next wait (or `kim factory ack <cursor>`), so an engine that was offline gets everything on reconnect. The newest wait replaces an older one. Events:
 
