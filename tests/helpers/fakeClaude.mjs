@@ -4,6 +4,7 @@
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { createInterface } from "node:readline";
+import { setTimeout } from "node:timers";
 
 const args = process.argv.slice(2);
 const named = (flag) => {
@@ -89,6 +90,25 @@ input.on("line", (line) => {
         tool_use_id: `tool-${id}`,
       },
     });
+    return;
+  }
+  if (text === "typing") {
+    // Text deltas, a pause, then the finished text.
+    for (const part of ["The slow ", "tests are"])
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: part },
+        },
+        parent_tool_use_id: null,
+        session_id: session,
+      });
+    setTimeout(() => {
+      assistant([{ type: "text", text: "The slow tests are fixed." }]);
+      result("The slow tests are fixed.");
+    }, 300);
     return;
   }
   if (text === "many") {

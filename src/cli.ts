@@ -1395,6 +1395,8 @@ async function factoryWebhook(id: string, path: string, args: string[]) {
   if (args.includes("--remove"))
     return api(`${path}/webhook`, { method: "DELETE" });
   const hook = (await api(`${path}/webhook`, { method: "POST" })) as {
+    hookId: string;
+    previous?: string | null;
     url: string;
     secret: string;
     events: string[];
@@ -1410,25 +1412,46 @@ async function factoryWebhook(id: string, path: string, args: string[]) {
       throw new Error("Name the GitHub repo with --repo <owner/repo>");
     repo = match[1]!;
   }
-  const registered = JSON.parse(
-    execFileSync(
-      "gh",
-      ["api", `repos/${repo}/hooks`, "-X", "POST", "--input", "-"],
-      {
-        input: JSON.stringify({
-          name: "web",
-          active: true,
-          events: hook.events,
-          config: {
-            url: hook.url,
-            secret: hook.secret,
-            content_type: "json",
-            insecure_ssl: "0",
-          },
-        }),
+  // The repo's hook to the previous address, if any, takes the new address,
+  // secret and events: registering again updates it rather than adding one.
+  const gh = (ghArgs: string[], input?: unknown) =>
+    JSON.parse(
+      execFileSync("gh", ["api", ...ghArgs], {
+        input: input === undefined ? undefined : JSON.stringify(input),
         encoding: "utf8",
-      },
-    ),
+      }) || "null",
+    ) as unknown;
+  const previousUrl = hook.previous
+    ? `${hook.url.slice(0, -hook.hookId.length)}${hook.previous}`
+    : null;
+  const existing = previousUrl
+    ? (
+        (gh([`repos/${repo}/hooks?per_page=100`]) ?? []) as Array<{
+          id?: number;
+          config?: { url?: string };
+        }>
+      ).find((known) => known.config?.url === previousUrl)
+    : undefined;
+  const settings = {
+    active: true,
+    events: hook.events,
+    config: {
+      url: hook.url,
+      secret: hook.secret,
+      content_type: "json",
+      insecure_ssl: "0",
+    },
+  };
+  const registered = (
+    existing?.id
+      ? gh(
+          [`repos/${repo}/hooks/${existing.id}`, "-X", "PATCH", "--input", "-"],
+          settings,
+        )
+      : gh([`repos/${repo}/hooks`, "-X", "POST", "--input", "-"], {
+          name: "web",
+          ...settings,
+        })
   ) as { id?: number };
   return { ...hook, registered: { repo, hookId: registered.id ?? null } };
 }

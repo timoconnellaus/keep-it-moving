@@ -24,9 +24,30 @@ export default {
       builder: "opus",
       design: "fable",
       "ci-fixer": "sonnet",
-      retro: "opus",
+      // The retro classifies from a record and its transcripts: Sonnet is enough (cost, 2026-12-04).
+      retro: "sonnet",
+      // The verifier runs on Opus too, for cost (owner, 2026-12-04), rather than the other model.
+      verifier: "opus",
     },
+    // Model by the work (owner, 2026-12-04; the engine's README, "Models"): the contract tags each
+    // item at contract-ok. Builders are Opus except docs and small routine work, which build on
+    // Sonnet (small routine with Opus advice) (owner, 2026-12-04, after trying Sonnet for all
+    // routine work).
+    byWork: {
+      screens: { designer: "fable", design: "fable", builder: "opus" },
+      risky: { builder: "opus" },
+      routine: {
+        builder: "opus",
+        small: { builder: "sonnet", advisor: "opus" },
+      },
+      docs: { builder: "sonnet" },
+    },
+    bySize: { large: { builder: "opus" } },
   },
+  // What one item's sessions may cost, in list dollars, before it is held (owner, 2026-12-04).
+  budget: { item: 40 },
+  // Claude Code's code mode in every factory session (owner, 2026-12-04).
+  sessions: { codeMode: true },
 
   commands: {
     install: "npm ci",
@@ -44,7 +65,12 @@ export default {
   // and `npm run test:factory` finds factory/*.test.mjs by glob, so nothing needs listing.
 
   // What `factory browser` runs for a session, under the factory's sandbox. The e2e server
-  // (e2e/server.mjs) builds first, then runs the Worker under `wrangler dev --local`.
+  // (e2e/server.mjs) builds first, then runs the Worker under `wrangler dev --local`. This is the
+  // old name of the `run` setting: the engine that knows slot pools reads it as `run` with
+  // `slot: "browser"`, so e2e waits for one of the machine's browser slots, in a session and in a
+  // scenario run alike, and the guard refuses `npx playwright test` run directly. It moves to
+  // `run: { e2e: { run: [...], slot: "browser" } }` only after `factory install` has run with that
+  // engine: the engine before it refuses a setting it doesn't know (.factory/README.md, Deploys).
   browser: {
     e2e: { run: ["npx", "playwright", "test"] },
   },
@@ -74,5 +100,6 @@ export default {
   guard: {
     tests: /(^|\/)(tests|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$/,
   },
-  ci: { workflow: "ci.yml" },
+  // Two CI fix rounds without CI passing, then the coordinator looks (owner, 2026-12-04).
+  ci: { workflow: "ci.yml", fixRounds: 2 },
 };

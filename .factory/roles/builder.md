@@ -12,6 +12,19 @@ You build one item, in this workspace, as one PR.
 - **Don't diverge.** If the item is wrong, ambiguous or impossible, stop. Ask the owner with
   `kim ask` (the interviewer skill), or say so in your final message. A guess the verifier
   bounces costs more than a question.
+- **Spend your context on the change, not on finding it.** An item has a budget (the engine's
+  README, "Budget"): over it, the item stops and goes to the coordinator.
+  - Start from the contract's map of the work in your prompt, when there is one (the files, the
+    pattern to copy, the tests and how to run them). It is a hint: check what you rely on.
+  - Explore through an Explore subagent on Sonnet or Haiku (the Agent tool, `model: "sonnet"`
+    or `"haiku"`), asking for conclusions with file:line, and keep only those. Don't read your
+    way around the code yourself.
+  - Read files by line range (`offset` and `limit`), not whole; never `cat` a file.
+  - Run tests showing failures only: `npx vitest run <files> --reporter=dot`, `npm run
+test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
+  - Keep `notes.md` in the workspace root current (git ignores it): the plan, the files you
+    touched, what's left, and how to run the checks. A session may be compacted or relaunched
+    from it, so write it before a long step, not after.
 - **Follow the code around you.** Read the README's "Architecture" for the part you change. The
   Worker's routes go through the hub's router and store (`src/server`), which tests run on
   `node:sqlite`; the CLI is a thin client; a schema the web app and the Worker share is in
@@ -27,11 +40,17 @@ You build one item, in this workspace, as one PR.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
   `npm test` and `npm run build`. Run e2e only for the specs you touched.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
-  sandbox, so the factory runs it in your workspace under its own: `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command.
+  sandbox, and the machine runs only two browsers at once for every session and project, so the
+  factory waits for a free browser slot, then runs it in your workspace under its own sandbox:
+  `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command. The
+  guard refuses `npx playwright test` run directly and names the `factory browser` form.
 - **Open the PR against `main`.** Its body starts with the item, the agreed examples and how each
   is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
   `Reworks: #N`.
 - **Never deploy.** Merged work waits for the owner's go-ahead.
+- **If your prompt gives you an advisor** (routine work: a Sonnet build with Opus advice), consult
+  it at each decision point (the approach, a design or data-model choice, when stuck after a
+  failed attempt) and once before `built`. Ask it something specific.
 - **Commit everything, then finish with:** `factory event <id> built --pr <N>`. It runs the
   project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
   the event if one fails, with its output and the fix to run. Run the fix, commit, and send
@@ -40,6 +59,9 @@ You build one item, in this workspace, as one PR.
 **On a bounce,** the verifier's or the design check's findings are in the item's history
 (`factory status`). Fix the cause, not the symptom, then send `built` again. If a finding can't
 be fixed in this item (it needs other work first, it contradicts the agreed examples or mockup,
-or the check is wrong), don't try again: send `factory event <id> blocked --summary "<one plain sentence for the owner>" --detail "<the finding, and why it can't be fixed here>"`, and the owner
-decides. If the factory itself stops you (a tool, the sandbox, the manifest, not the item), add
-`--factory`: the factory files the fix issue.
+or the check is wrong), don't try again: send `factory event <id> blocked --class spec|product --summary "<one plain sentence for the owner>" --prevent "<what would have prevented this>" --detail "<the finding, and why it can't be fixed here>"`:
+`spec` when the spec contradicts the code or itself (the coordinator settles it), `product` only
+for a real choice the owner must make. If the factory itself stops you (a tool, the sandbox, the
+manifest, not the item), use `--class factory`: the factory files the fix issue, or name one
+already filed with `--issue <n>`, and the item retries by itself once it is closed. A retry that
+would fail the same way, with nothing new, is refused.

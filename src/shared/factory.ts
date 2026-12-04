@@ -134,6 +134,21 @@ function schemas(text: Text) {
         reason: text(1_000),
         since: IsoSchema,
         gate: FactoryIdSchema.nullable().default(null),
+        /**
+         * What kind of hold: the factory's own fault (it waits on a fix), a
+         * spec defect (it waits on the coordinator) or a product choice (the
+         * owner's). Null for a hold from before holds were classed, taken as
+         * the owner's.
+         */
+        class: z.enum(["factory", "spec", "product"]).nullable().default(null),
+        /** It repeats the hold before it: no retry without something new. */
+        repeat: z.boolean().default(false),
+        /** What would have prevented it, as the session that raised it said. */
+        prevent: text(1_000).nullable().default(null),
+        /** The factory-fix issues it waits on; it retries when they close. */
+        issues: z.array(z.number().int().positive()).max(10).default([]),
+        /** What waits behind it: items held on the same fix, steps that need it. */
+        behind: z.array(text(300)).max(50).default([]),
       })
       .nullable()
       .default(null),
@@ -335,6 +350,34 @@ function schemas(text: Text) {
       /** Agent sessions working now. */
       working: z.number().int().min(0).max(1_000).nullable().default(null),
     }),
+    /**
+     * The machine the engine runs on, shared by every project on it: each
+     * slot pool (how many of its runs go at once, how many run and wait now)
+     * and the items every project works, against the machine's cap.
+     */
+    machine: z
+      .object({
+        pools: z
+          .array(
+            z.object({
+              name: text(30),
+              size: z.number().int().min(0).max(1_000),
+              running: z.number().int().min(0).max(1_000),
+              waiting: z.number().int().min(0).max(10_000),
+            }),
+          )
+          .max(20)
+          .default([]),
+        sessions: z
+          .object({
+            busy: z.number().int().min(0).max(10_000),
+            max: z.number().int().min(0).max(10_000),
+          })
+          .nullable()
+          .default(null),
+      })
+      .nullable()
+      .default(null),
     measures: z
       .object({
         window: text(100).nullable().default(null),
@@ -551,6 +594,11 @@ export interface FactorySummary {
 
 /** A factory whole: what its pages show. */
 export interface FactoryView extends FactorySummary {
+  /**
+   * Counts the factory's changes: a page whose view is older than a
+   * `{ type: "factory", version }` message refetches it.
+   */
+  version: number;
   state: FactorySnapshot | null;
   /** The stages' ids in the order the factory works them: the owner's first. */
   order: string[];

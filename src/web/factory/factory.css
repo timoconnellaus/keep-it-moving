@@ -306,6 +306,11 @@ div.home-row:hover {
   color: var(--muted);
   font-size: 13px;
 }
+.line-machine {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .line-bar.is-stopped {
   border-color: #f3c7c2;
   background: #fff8f7;
@@ -2430,7 +2435,11 @@ a.session-link:hover {
   animation: factory-pulse 1.6s ease-in-out infinite;
 }
 .transcript {
+  min-width: 0;
   padding: 6px 18px;
+  /* A line too long to wrap never widens the page: on a phone it would widen the layout
+     viewport and leave the dock below the screen. */
+  overflow-x: clip;
 }
 .transcript-none {
   margin: 12px 0;
@@ -2441,44 +2450,53 @@ a.session-link:hover {
   margin: 0 0 12px;
   font-size: 14px;
 }
-.transcript-list {
+.session-chat {
+  display: grid;
+  gap: 14px;
   margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.transcript-list > li {
-  min-width: 0;
   padding: 12px 0;
-  border-top: 1px solid var(--line);
+  list-style: none;
   font-size: 14px;
   line-height: 1.55;
 }
-.transcript-list > li:first-child {
-  border-top: 0;
+.session-chat > li {
+  min-width: 0;
 }
-.turn-user {
-  margin: 4px -10px;
-  padding: 10px !important;
-  border-radius: 12px;
-  border-top: 0 !important;
+/* The agent on the left, the prompt and the owner's replies on the right. */
+.chat-user {
+  display: flex;
+  justify-content: flex-end;
+  padding-left: 18%;
+}
+.chat-user .bubble {
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
   background: var(--blue-soft);
-}
-.turn-user + li {
-  border-top: 0 !important;
-}
-.turn-user p {
-  margin: 2px 0 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.turn-assistant {
+.chat-agent {
+  max-width: 78ch;
+  padding-right: 12%;
   overflow-wrap: anywhere;
 }
-.turn-assistant pre,
-.tool-body pre,
+.chat-agent > :first-child {
+  margin-top: 0;
+}
+.chat-agent > :last-child {
+  margin-bottom: 0;
+}
+.chat-agent pre,
+.sub-words pre,
+.subagent-report pre,
+.call-script,
+.call-output,
+.diff,
 .approval-input {
   max-height: 360px;
-  margin: 4px 0 8px;
+  margin: 4px 0;
   overflow: auto;
   padding: 8px 10px;
   border-radius: 8px;
@@ -2487,87 +2505,295 @@ a.session-link:hover {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.turn-tool {
-  padding: 6px 0 !important;
+.typing p {
+  margin: 0;
+  white-space: pre-wrap;
 }
-.turn-tool summary {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  padding: 4px 0;
-  cursor: pointer;
-  list-style: none;
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--ink);
+  animation: factory-pulse 1s steps(2) infinite;
 }
-.turn-tool summary::-webkit-details-marker {
-  display: none;
-}
-.turn-tool summary::before {
-  content: "▸";
-  flex: none;
-  color: var(--faint);
-  font-size: 11px;
-}
-.turn-tool details[open] summary::before {
-  content: "▾";
-}
-.turn-tool summary b {
-  flex: none;
-  font: 600 12.5px var(--mono);
-}
-.turn-tool.failed summary b {
-  color: var(--danger);
-}
-.tool-summary {
-  flex: 1;
-  min-width: 0;
+.thought {
+  margin: 0;
   overflow: hidden;
   color: var(--muted);
-  font: 12.5px var(--mono);
+  font-style: italic;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tool-pending {
-  flex: none;
-  color: var(--faint);
+.thought-mark {
+  margin-right: 6px;
+  font-style: normal;
 }
-.tool-body {
-  padding: 4px 0 0 19px;
-}
-.turn-stop {
+.chat-stop {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--faint);
-  font-size: 12px !important;
+  color: var(--muted);
+  font-size: 12px;
 }
-.turn-stop::before,
-.turn-stop::after {
+.chat-stop::before,
+.chat-stop::after {
   content: "";
   flex: 1;
   height: 1px;
   background: var(--line);
+}
+/* A step: its calls folded under one line. */
+.step {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.step > summary,
+.call > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  list-style: none;
+}
+.step > summary::-webkit-details-marker,
+.call > summary::-webkit-details-marker {
+  display: none;
+}
+.call > summary {
+  /* A row tall enough to aim at: 24px or more. */
+  padding: 4px 0;
+}
+.step > summary {
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.step > summary::before,
+.call > summary::before {
+  content: "▸";
+  flex: none;
+  width: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.step[open] > summary::before,
+.call[open] > summary::before {
+  content: "▾";
+}
+.step-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.step-bad,
+.call-bad {
+  color: var(--danger);
+}
+.call-bad {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.step-body {
+  padding: 0 12px 10px;
+  border-top: 1px solid var(--line);
+}
+.step-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 0 0;
+  list-style: none;
+}
+.step-list > li {
+  min-width: 0;
+}
+.call {
+  min-width: 0;
+  font-size: 13px;
+}
+.call-read,
+.call-file {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.call-verb {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.call-path,
+.call-command,
+.call-summary {
+  min-width: 0;
+  white-space: pre-wrap;
+  font: 12.5px var(--mono);
+  overflow-wrap: anywhere;
+}
+.call-more {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.call-summary {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-prompt {
+  flex: none;
+  color: var(--muted);
+  font: 12.5px var(--mono);
+}
+.call-other summary b {
+  flex: none;
+  font: 600 12.5px var(--mono);
+}
+.call.failed .call-command,
+.call.failed .call-path,
+.call.failed summary b {
+  color: var(--danger);
+}
+.call-output.failed {
+  color: var(--danger);
+}
+.call-pending {
+  flex: none;
+  color: var(--muted);
+}
+.call > .call-script,
+.call > .call-output {
+  margin-left: 19px;
+}
+.diff del,
+.diff ins,
+.diff span {
+  display: block;
+  padding: 0 6px;
+  margin: 0 -6px;
+  text-decoration: none;
+}
+.diff del {
+  background: #fde7e7;
+  color: #8a1c13;
+}
+.diff ins {
+  background: #e3f6ea;
+  color: #12623a;
+}
+.diff del::before {
+  content: "- ";
+}
+.diff ins::before {
+  content: "+ ";
+}
+.diff span::before {
+  content: "  ";
+}
+.call-todo {
+  display: grid;
+  gap: 4px;
+}
+.todo-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.todo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+.todo-list li.done .todo-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.todo-box {
+  flex: none;
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 4px;
+}
+.todo[aria-checked="true"] .todo-box {
+  border-color: var(--green);
+  background: var(--green);
+}
+.todo[aria-checked="true"] .todo-box::after {
+  content: "✓";
+  position: absolute;
+  inset: -3px 0 0;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+.subagent {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+.subagent-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.subagent-body {
+  padding: 4px 0 2px 19px;
+}
+.subagent-report,
+.sub-words {
+  overflow-wrap: anywhere;
 }
 .session-dock {
   position: sticky;
   bottom: 0;
   z-index: 2;
   display: grid;
+  min-width: 0;
+  /* Never taller than the screen, or its bottom would run past it. The padding leaves the
+     approval card's ring unclipped. */
+  max-height: 100dvh;
+  overflow-y: auto;
   gap: 10px;
-  margin-top: 12px;
-  padding-bottom: 12px;
+  margin: 12px -4px 0;
+  padding: 8px 4px 12px;
+  /* Opaque, with a short fade above it, so the transcript never reads through. */
+  /* The surface it sits on: opaque over the transcript, invisible at rest. */
+  background: var(--panel);
+  box-shadow: 0 -12px 12px -4px var(--panel);
 }
 .session-dock:empty {
   display: none;
 }
-.settled {
-  justify-self: start;
-  margin: 0;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--panel);
+.call-decision {
+  margin: 4px 0 0 19px;
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.call-decision b {
+  font-weight: 600;
+}
+.call-decision.refused b {
+  color: var(--danger);
+}
+.call-reason {
+  color: var(--ink);
 }
 .approval-card {
   display: grid;
@@ -2591,6 +2817,8 @@ a.session-link:hover {
 }
 .approval-description {
   min-width: 0;
+  max-height: 4.5em;
+  overflow-y: auto;
   color: var(--muted);
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -2620,17 +2848,90 @@ a.session-link:hover {
 .reply-box {
   display: grid;
   gap: 8px;
+  margin-top: 12px;
   padding: 14px 16px;
-  box-shadow: var(--shadow-pop);
 }
 .reply-box .answer-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
   margin: 0;
+}
+.home-page textarea.field:disabled,
+.home-page input.field:disabled {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: not-allowed;
 }
 .reply-box textarea {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
   resize: vertical;
+}
+.status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.status-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.status-line.working .status-dot {
+  background: var(--green);
+  animation: factory-pulse 1.6s ease-in-out infinite;
+}
+.session-ended {
+  margin: 12px 0 0;
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+@media (max-width: 620px) {
+  .chat-user {
+    padding-left: 10%;
+  }
+  .chat-agent {
+    padding-right: 0;
+  }
+  .status-line {
+    gap: 2px 10px;
+    border-radius: 12px;
+  }
+  .reply-box textarea {
+    min-height: 0;
+  }
+  /* A folded call's line is a tap's height. */
+  .call > summary {
+    align-items: center;
+    min-height: 40px;
+  }
+  /* The card stays compact so it and the status line fit the screen. */
+  .approval-card {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .approval-input {
+    max-height: 96px;
+  }
 }
 .session-row {
   align-items: flex-start;
@@ -3197,6 +3498,14 @@ a.step-row:focus-visible {
 }
 .spec-doc > * {
   max-width: 78ch;
+}
+.spec-doc h2.spec-title {
+  color: inherit;
+  font-family: var(--display);
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: normal;
+  text-transform: none;
 }
 .spec-doc .doc-table {
   overflow-x: auto;

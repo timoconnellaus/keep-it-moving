@@ -38,8 +38,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WIDTHS } from "./gates.mjs";
-import { takeSlot } from "./slots.mjs";
-import { browserSlots, home, paths } from "./store.mjs";
+import { slotOf, slottedIn } from "./browser.mjs";
+import { takePoolSlot } from "./slots.mjs";
+import { home, paths } from "./store.mjs";
 
 export function readManifest(id) {
   const file = join(paths.scenarios(id), "manifest.json");
@@ -84,6 +85,17 @@ export const interfaceFile = (id) => join(paths.scenarios(id), "interface.md");
 // The interface's text, trimmed; null when the file is missing or holds only whitespace.
 export function interfaceText(id) {
   const file = interfaceFile(id);
+  if (!existsSync(file)) return null;
+  const text = readFileSync(file, "utf8").trim();
+  return text || null;
+}
+
+// The contract's map of the work (map.md beside interface.md): the files to change, the pattern to
+// copy (file:line), the tests to run and how, the commands. A hint for the builder, so it needn't
+// explore the code the contract already read; contract-ok goes without it. Null when missing or empty.
+export const mapFile = (id) => join(paths.scenarios(id), "map.md");
+export function mapText(id) {
+  const file = mapFile(id);
   if (!existsSync(file)) return null;
   const text = readFileSync(file, "utf8").trim();
   return text || null;
@@ -176,8 +188,18 @@ function run(cmd, cwd, logFile, ports = null) {
   };
 }
 
+// The pool a scenario step takes a slot in: the pool of the slotted command it runs (the
+// project's `run`, browser.mjs), or none. A project that names no slotted command at all keeps
+// the old rule: the whole run holds a browser slot (`whole`).
+export function stepPool(cmd, run = {}) {
+  return slottedIn(cmd, run)[0]?.slot ?? null;
+}
+const slotsNamed = (run) => Object.values(run ?? {}).some((e) => slotOf(e));
+
 // Runs the item's scenarios at `sha` in a fresh worktree under the factory's home. `setup` sets
-// the checkout up first; `browsers` is how many browser runs may run at once.
+// the checkout up first. Each step that runs a slotted command (the project's `run`) waits for a
+// slot in its pool for as long as it runs, as `factory run` does; a walkthrough takes a browser
+// slot.
 export function runScenarios({
   id,
   sha,
@@ -186,8 +208,8 @@ export function runScenarios({
   keep = false,
   setup = null,
   ports = null,
-  browsers = 2,
   own = [],
+  run: commands = {},
 }) {
   const manifest = readManifest(id);
   const dir = join(home(), "runs", `${id}-${sha.slice(0, 12)}`);
@@ -215,13 +237,22 @@ export function runScenarios({
   // The step that failed, with its whole output: every failing test's name and message is in it,
   // however many there are (s89-5's verifier saw only the last 40 lines of the log).
   let failure = null;
-  const step = (cmd) => {
-    const r = run(cmd, dir, log, ports);
-    if (!r.ok) failure = { command: r.command, exit: r.exit, output: r.output };
-    return r.ok;
+  const whole = !slotsNamed(commands);
+  const step = (cmd, pool = whole ? null : stepPool(cmd, commands)) => {
+    const slot = pool ? takePoolSlot(pool, { label: `${id} scenarios` }) : null;
+    try {
+      const r = run(cmd, dir, log, ports);
+      if (!r.ok)
+        failure = { command: r.command, exit: r.exit, output: r.output };
+      return r.ok;
+    } finally {
+      slot?.release();
+    }
   };
-  // The run's e2e takes a browser slot (slots.mjs) for as long as it runs.
-  const slot = takeSlot(browserSlots(), browsers, { label: `${id} scenarios` });
+  // A project that names no slotted command: the whole run holds a browser slot, as before.
+  const slot = whole
+    ? takePoolSlot("browser", { label: `${id} scenarios` })
+    : null;
   try {
     // A clean checkout: set it up the way a contributor would.
     passed = setup ? step(setup) : true;
@@ -232,14 +263,17 @@ export function runScenarios({
     }
     for (const cmd of manifest.commands) if (passed) passed = step(cmd);
     if (passed && walkthrough && manifest.walkthrough) {
-      passed = step(`FACTORY_VIDEO=1 ${manifest.walkthrough.command}`);
+      passed = step(
+        `FACTORY_VIDEO=1 ${manifest.walkthrough.command}`,
+        whole ? null : "browser",
+      );
       videos = join(paths.walkthroughs(id), sha.slice(0, 12));
       const from = join(dir, manifest.walkthrough.videos);
       if (existsSync(from)) cpSync(from, videos, { recursive: true });
       shrinkVideos(videos, log);
     }
   } finally {
-    slot.release();
+    slot?.release();
     if (!keep)
       execFileSync("git", ["worktree", "remove", "--force", dir], {
         cwd: repoRoot,
@@ -253,23 +287,95 @@ export function runScenarios({
 // its whole output, so every failing test's name and message is there, however many failed (the
 // run's log is in the factory's home, closed to the verifier). Stack frames inside Node itself
 // (`node:internal/...`) say nothing about the item and are left out.
+//
+// A browser step (issue #94) puts the test runner's failures first, each with its title, error and
+// location, and leaves out the web server's lines (`[WebServer] ...`, thousands of them in a
+// Composable OS run), saying how many; when the web server itself didn't start, its last 40 lines
+// are shown, since they say why. A step with no web server lines is reported as it was.
 export function failureReport(failure) {
   if (!failure) return "";
-  const output = String(failure.output ?? "")
+  const lines = String(failure.output ?? "")
     .split("\n")
     // The last frame before an error's own fields ends with their opening brace: keep that.
     .flatMap((l) => {
       const m = NODE_FRAME.exec(l);
       return !m ? [l] : m[2] ? [`${m[1]}{`] : [];
-    })
-    .join("\n")
-    .trimEnd();
+    });
+  const head = `The step that failed: ${failure.command} (exit ${failure.exit})`;
+  const server = lines.filter((l) => WEB_SERVER.test(l));
+  if (!server.length) {
+    const output = lines.join("\n").trimEnd();
+    return [
+      head,
+      "Its whole output:",
+      "",
+      output || "(it printed nothing)",
+    ].join("\n");
+  }
+  const rest = lines.filter((l) => !WEB_SERVER.test(l));
+  const dropped = `(${server.length} web server line${server.length > 1 ? "s" : ""} left out)`;
+  if (serverDidNotStart(failure.output)) {
+    const tail = server.slice(-40);
+    return [
+      head,
+      `The web server didn't start. Its last ${tail.length} lines${server.length > tail.length ? ` (${server.length - tail.length} before them left out)` : ""}:`,
+      "",
+      ...tail,
+      "",
+      "The rest of its output:",
+      "",
+      rest.join("\n").trim() || "(nothing else)",
+    ].join("\n");
+  }
+  const { failures, others } = runnerFailures(rest);
   return [
-    `The step that failed: ${failure.command} (exit ${failure.exit})`,
-    "Its whole output:",
+    head,
+    ...(failures.length
+      ? [
+          `The test runner's failures (${failures.length}):`,
+          "",
+          ...failures.flatMap((f) => [...f, ""]),
+          `The rest of its output, without the web server's lines ${dropped}:`,
+        ]
+      : [`Its output, without the web server's lines ${dropped}:`]),
     "",
-    output || "(it printed nothing)",
+    others.join("\n").trim() || "(nothing else)",
   ].join("\n");
+}
+
+// A web server's line, as Playwright prints it (`[WebServer] ...`), with colour codes or not.
+// eslint-disable-next-line no-control-regex -- a colour code is an escape character
+const WEB_SERVER = /^\s*(?:\x1b\[[0-9;]*m)*\[WebServer\]/;
+
+// Whether Playwright's web server failed to start: "Timed out waiting 120000ms from
+// config.webServer", "Process from config.webServer was not able to start" or "... exited early".
+export const serverDidNotStart = (output) =>
+  /Timed out waiting \d+ms from config\.webServer|Process from config\.webServer (?:was not able to start|exited early)/.test(
+    String(output ?? ""),
+  );
+
+// Playwright's failures, each a block from its heading (`  1) [desktop] › e2e/a.spec.ts:12:3 ›
+// title ───`) to the next heading or the summary (`  3 failed`), and every other line.
+const FAILURE_HEAD = /^\s*\d+\) .*›/;
+const SUMMARY =
+  /^\s*\d+ (?:failed|passed|flaky|skipped|did not run|interrupted)\b/;
+function runnerFailures(lines) {
+  const failures = [];
+  const others = [];
+  let block = null;
+  for (const l of lines) {
+    if (FAILURE_HEAD.test(l)) {
+      block = [l.replace(/\s*─+\s*$/, "").trim()];
+      failures.push(block);
+    } else if (block && SUMMARY.test(l)) {
+      block = null;
+      others.push(l);
+    } else if (block) {
+      if (l.trim() || block.at(-1) !== "") block.push(l.trimEnd());
+    } else others.push(l);
+  }
+  for (const b of failures) while (b.at(-1) === "") b.pop();
+  return { failures, others };
 }
 // A frame inside Node ends in its location, `node:PATH:LINE` with an optional `:COL`. Some Node
 // versions print a frame without its `at`: then it is `Name (LOCATION)`, or the bare location

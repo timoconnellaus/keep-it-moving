@@ -12,6 +12,17 @@ test("the factory floor", { tag: "@phone" }, async ({ page }) => {
     ).toBeVisible();
   });
 
+  await scene(
+    page,
+    "The line shows the machine every project shares: its sessions and slot pools",
+    async () => {
+      const line = page.getByRole("region", { name: "The line" });
+      await expect(line).toContainText("Sessions 18 of 20 on this machine");
+      await expect(line).toContainText("heavy: 3 running, 1 waiting");
+      await expect(line).toContainText("browser: 1 running");
+    },
+  );
+
   const build = page.getByRole("region", { name: "Build" });
   const sheet = page.getByRole("dialog", {
     name: "F-113: Trades product: menu and words",

@@ -68,6 +68,13 @@
     "parallel": 3,
     "working": 3
   },
+  "machine": {
+    "pools": [
+      { "name": "browser", "size": 2, "running": 1, "waiting": 0 },
+      { "name": "heavy", "size": 3, "running": 3, "waiting": 1 }
+    ],
+    "sessions": { "busy": 18, "max": 20 }
+  },
   "measures": {
     "window": "last 30 days",
     "list": [

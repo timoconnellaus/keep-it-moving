@@ -55,6 +55,10 @@ export interface FactorySession {
   /** "none": the relay sends no words, no snapshot and no live lines. */
   content: "full" | "none";
   startedAt: string;
+  // When this turn began (its user message went in), and when it stopped:
+  // null while it runs.
+  turnStartedAt: string;
+  turnStoppedAt: string | null;
   updatedAt: string;
   /** The last assistant text of the last turn (sealed). */
   lastMessage: string | null;
@@ -163,7 +167,9 @@ export const replyInputSchema = (encrypted: boolean) =>
  */
 export type FromRelay =
   | { type: "event"; event: Record<string, unknown> }
-  | { type: "lines"; from: number; lines: string[] };
+  | { type: "lines"; from: number; lines: string[] }
+  // What the agent is typing (sealed), only while a page watches.
+  | { type: "partial"; text: string };
 export type ToRelay =
   | { type: "watch"; on: boolean; from?: number }
   | {
@@ -176,4 +182,6 @@ export type ToRelay =
   | { type: "replaced"; message: string };
 
 /** What a session page's socket hears: live lines, as the relay sent them. */
-export type ToViewer = { type: "lines"; from: number; lines: string[] };
+export type ToViewer =
+  | { type: "lines"; from: number; lines: string[] }
+  | { type: "partial"; text: string };

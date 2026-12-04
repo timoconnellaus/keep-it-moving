@@ -1,0 +1,296 @@
+// The commands that fill and order the line: queue, add, next, feed, parallel, screens, rank, line.
+
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { commands, gh, P } from "./context.mjs";
+import { noRoom, open, print } from "./line.mjs";
+import { newItem, order } from "./machine.mjs";
+import {
+  looksLikeScreens,
+  parseNeeds,
+  pulledForLabel,
+  unmetNeeds,
+} from "./plan.mjs";
+import {
+  factoryIssues,
+  issueItem,
+  needsStages,
+  readySteps,
+  refreshNeeds,
+  stagePlan,
+  stagesFromMain,
+  stepId,
+} from "./queue.mjs";
+import { load, paths, save, sessionsCap } from "./store.mjs";
+
+export const queueCommands = {
+  queue(f) {
+    const s = load();
+    const have = new Set(Object.keys(s.items));
+    const open_ = f["no-gh"] ? [] : factoryIssues();
+    if (!f["no-gh"]) refreshNeeds(s, open_);
+    const plan = stagePlan(s, f["no-gh"] ? undefined : open_);
+    const steps = plan.ready
+      .filter((x) => !have.has(stepId(x.stage, x.step)))
+      .map((x) => ({
+        ...newItem({
+          id: stepId(x.stage, x.step),
+          kind: "step",
+          title: x.title,
+          source: { stage: x.stage, step: x.step },
+          builderModel: P.models.roles.builder,
+        }),
+      }));
+    const issues = open_
+      .filter((x) => !have.has(`i${x.issue}`))
+      .map((x) => ({
+        ...issueItem(x),
+        waits: plan.waits[`i${x.issue}`] ?? null,
+      }));
+    const all = order([...issues, ...steps], plan.ranking, plan.pulls);
+    if (f.json) return console.log(JSON.stringify(all, null, 2));
+    for (const i of all) {
+      const pulled =
+        i.source?.stage && plan.pulls[`${i.source.stage}.${i.source.step}`];
+      console.log(
+        `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${i.waits ? `  (${i.waits})` : ""}`,
+      );
+    }
+    console.log(
+      `\nworking order: ${plan.ranking.join(", ") || "(no ranking: factory rank)"}`,
+    );
+    console.log(
+      `\n${all.length} not yet items. Add one: factory add <stage>.<step> | issue <n>`,
+    );
+  },
+
+  add(f) {
+    const s = load();
+    const [what, n] = f._;
+    let item;
+    if (what === "brief") {
+      // A private item: its brief stays in the factory's home (a security fix, say).
+      if (!/^[a-z0-9-]{2,24}$/.test(n ?? ""))
+        throw new Error("add brief <id> needs a short id");
+      if (!f.title || !f.file)
+        throw new Error("add brief <id> needs --title and --file");
+      mkdirSync(dirname(paths.brief(n)), { recursive: true });
+      copyFileSync(f.file, paths.brief(n));
+      item = newItem({
+        id: n,
+        kind: f.kind ?? "change",
+        title: f.title,
+        source: { brief: true },
+        screens: !!f.screens,
+        mockupAgreed: !!f["mockup-agreed"],
+        builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
+      });
+    } else if (what === "issue") {
+      const issue = Number(n);
+      const { title, labels, body } = JSON.parse(
+        gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
+      );
+      // What it needs built first (its `Needs:` line): a step no spec has is refused here.
+      const needs = parseNeeds(body);
+      const { unknown, unreadable, unchecked } = unmetNeeds(
+        needs,
+        needsStages(),
+      );
+      if (unreadable.length)
+        throw new Error(
+          `issue ${issue} has a Needs: line the factory can't read (${unreadable.map((x) => `"${x}"`).join(", ")}): write it as "Needs: stage 89 step 5" (or "stage 89" for a whole stage)`,
+        );
+      // Its needs can't be checked while the stages can't be read: not added, and not blamed.
+      if (unchecked.length)
+        throw new Error(
+          `issue ${issue} can't be added yet: it needs ${unchecked.join(", ")}, and the stages weren't read from origin/${P.mainBranch} (${stagesFromMain().error}). Try again once they can be read`,
+        );
+      if (unknown.length)
+        throw new Error(
+          `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
+        );
+      const has = (name) => labels.some((l) => l.name === name);
+      item = newItem({
+        id: `i${issue}`,
+        kind:
+          f.kind ??
+          (has("bug") ? "bug" : has("factory-fix") ? "factory" : "change"),
+        title,
+        source: { issue },
+        screens: !!f.screens || has("screens"),
+        mockupAgreed: !!f["mockup-agreed"] || has("mockup-agreed"),
+        builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
+      });
+      item.needs = needs;
+    } else {
+      const [stage, step] = (what ?? "").split(".").map(Number);
+      if (!P.stages)
+        throw new Error(`${P.name} has no stages: add issue <n> or brief <id>`);
+      const { error } = stagesFromMain();
+      if (error)
+        throw new Error(
+          `stage ${stage} step ${step} can't be added: the stages weren't read from origin/${P.mainBranch} (${error})`,
+        );
+      const ready = readySteps().find(
+        (x) => x.stage === stage && x.step === step,
+      );
+      if (!ready)
+        throw new Error(
+          `stage ${stage} step ${step} is not ready${P.stages.next ? ` (${P.stages.next})` : ""}`,
+        );
+      item = newItem({
+        id: stepId(stage, step),
+        kind: f.kind ?? "step",
+        title: ready.title,
+        source: { stage, step },
+        screens: !!f.screens,
+        mockupAgreed: !!f["mockup-agreed"],
+        builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
+      });
+    }
+    if (s.items[item.id]) throw new Error(`${item.id} is already an item`);
+    item.urgent = !!f.urgent;
+    s.items[item.id] = item;
+    save(s);
+    console.log(print(item, stagePlan(s).waits[item.id]));
+  },
+
+  next() {
+    const s = load();
+    if (s.line !== "running")
+      return console.log(`The line is stopped (${s.line}). factory line run`);
+    const full = noRoom(s);
+    if (full) return console.log(full);
+    refreshNeeds(s);
+    const plan = stagePlan(s);
+    const queued = open(s).filter((i) => i.station === "queued");
+    const [first] = order(
+      queued.filter((i) => !plan.waits[i.id]),
+      plan.ranking,
+      plan.pulls,
+    );
+    const waiting = queued
+      .filter((i) => plan.waits[i.id])
+      .map((i) => `${i.id} ${plan.waits[i.id]}`);
+    console.log(
+      first
+        ? print(first)
+        : `Nothing queued${waiting.length ? ` that can start (${waiting.join("; ")})` : ""}. factory queue lists what can be added.`,
+    );
+  },
+
+  // Keep the line supplied: when there is room, start the next queued item, or else add and
+  // start the next ready step of a ranked stage. Screen steps wait until screens are proved
+  // (`factory screens proved`); bugs and factory fixes come in through `add`.
+  feed(f) {
+    const s = load();
+    if (s.line !== "running")
+      return console.log(`The line is stopped (${s.line}).`);
+    const full = noRoom(s);
+    if (full) return console.log(full);
+    // Open factory issues (bugs, the retros' factory fixes) go before stage steps. One that needs
+    // a step not yet built waits (issue #48), queued or not, until the step is built.
+    const openIssues = f["no-gh"] ? null : factoryIssues();
+    refreshNeeds(s, openIssues, !f["no-gh"]);
+    const plan = stagePlan(s, openIssues ?? undefined);
+    const waiting = Object.entries(plan.waits).map(([id, w]) => `${id} ${w}`);
+    // What waits is said whatever is fed, so an issue held by its Needs: line is never skipped
+    // without a word.
+    const sayWaiting = () => {
+      for (const w of waiting) console.log(`${w} (not fed until then)`);
+    };
+    let [item] = order(
+      open(s).filter((i) => i.station === "queued" && !plan.waits[i.id]),
+      plan.ranking,
+      plan.pulls,
+    );
+    if (!item) {
+      const ranked = new Set(plan.ranking);
+      const candidates = plan.ready
+        .filter((x) => !s.items[stepId(x.stage, x.step)])
+        .filter(
+          (x) =>
+            ranked.has(x.stage) ||
+            plan.pulls[`${x.stage}.${x.step}`] !== undefined,
+        )
+        .filter(
+          (x) =>
+            s.screensProved ||
+            !looksLikeScreens(x.text, P.screens.words ?? undefined),
+        )
+        .map((x) =>
+          newItem({
+            id: stepId(x.stage, x.step),
+            kind: "step",
+            title: x.title,
+            source: { stage: x.stage, step: x.step },
+            builderModel: P.models.roles.builder,
+          }),
+        );
+      const issues = (openIssues ?? [])
+        .filter((x) => !s.items[`i${x.issue}`])
+        .filter((x) => !plan.waits[`i${x.issue}`])
+        .map(issueItem);
+      [item] = order([...issues, ...candidates], plan.ranking, plan.pulls);
+      if (!item)
+        return console.log(
+          `Nothing to feed: no ready step in a ranked stage${waiting.length ? `, and ${waiting.join("; ")}` : ""}.`,
+        );
+      sayWaiting();
+      if (f["dry-run"])
+        return console.log(`would add and start ${item.id}: ${item.title}`);
+      s.items[item.id] = item;
+      save(s);
+      console.log(`added ${item.id}: ${item.title}`);
+    } else {
+      sayWaiting();
+      if (f["dry-run"])
+        return console.log(`would start ${item.id}: ${item.title}`);
+    }
+    commands.start({ _: [item.id] });
+  },
+
+  // How many items this project works at once: `factory parallel 10`. Every project together
+  // works at most `factory sessions` (machine-wide).
+  parallel(f) {
+    const n = Number(f._[0]);
+    if (!Number.isInteger(n) || n < 1)
+      throw new Error("factory parallel <n>, n at least 1");
+    const s = load();
+    s.parallel = n;
+    save(s);
+    console.log(
+      `${n} items at a time; every project on this machine ${sessionsCap()} at a time`,
+    );
+  },
+
+  screens(f) {
+    const s = load();
+    s.screensProved = f._[0] === "proved";
+    save(s);
+    console.log(
+      `screen steps ${s.screensProved ? "may be fed" : "wait for small fixes first"}`,
+    );
+  },
+
+  rank(f) {
+    const s = load();
+    s.ranking = f._.map(Number);
+    save(s);
+    console.log(`ranking: ${s.ranking.join(", ") || "(none)"}`);
+  },
+
+  line(f) {
+    const s = load();
+    s.line =
+      f._[0] === "run"
+        ? "running"
+        : `stopped${f.detail ? `: ${f.detail}` : ""}`;
+    s.lineSince = new Date().toISOString();
+    save(s);
+    console.log(`line ${s.line}`);
+  },
+};

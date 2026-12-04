@@ -20,14 +20,18 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { engineHome } from "./store.mjs";
+import { FINISHED, LIMITS } from "./machine.mjs";
+import { validateWork } from "./models.mjs";
+import { engineHome, POOL_NAME } from "./store.mjs";
 
 export const CONFIG = ".factory/config.mjs";
 
 export class ConfigError extends Error {}
 
 // The models a role may name, and what each role runs on unless the config says otherwise. The
-// verifier is always the other model from the builder (machine.mjs, verifierModel).
+// verifier is the other model from the builder (machine.mjs, verifierModel) unless the config's
+// `models.roles.verifier` names one. `judge` is the verifier's short session on a failed scenario
+// run, and `reverify` its session on a CI fix after a reviewed build (README.md, "Verify").
 export const MODEL_IDS = {
   opus: "claude-opus-5-5",
   fable: "claude-fable-5-2",
@@ -41,12 +45,24 @@ export const ROLE_MODELS = {
   design: "fable",
   "ci-fixer": "sonnet",
   retro: "opus",
+  judge: "opus",
+  reverify: "sonnet",
 };
 
 // The commands a project names for its sessions (they go in every session's prompt). Any other
 // name is allowed too; these are the ones the engine itself may run.
 //   install  sets up a fresh checkout (the scenario runner runs it, unless scenarios.setup is set)
 //   format   formats files, given as arguments (the scenarios' commit is formatted with it)
+// What one item may cost, in list dollars of its sessions (tokens.mjs, workspaceCost), before the
+// factory holds it for the coordinator: about three times the median merged item (README.md,
+// "Budget"; $7.56 for kim and $9.64 for Composable OS on 2026-12-04).
+export const ITEM_BUDGET = 30;
+
+// Each role's reasoning effort, passed to `orca agent launch --effort` (unset: Orca's default,
+// medium). The short, mechanical stations run low.
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const ROLE_EFFORT = { "ci-fixer": "low", retro: "low", reverify: "low" };
+
 export const COMMAND_NAMES = [
   "install",
   "test",
@@ -71,6 +87,7 @@ const KNOWN = {
     "commands",
     "scenarios",
     "browser",
+    "run",
     "ports",
     "stages",
     "screens",
@@ -78,12 +95,14 @@ const KNOWN = {
     "ci",
     "deploy",
     "checks",
+    "budget",
+    "sessions",
   ],
   paths: ["state", "home"],
   launchd: ["label", "log", "path"],
   kim: ["factory"],
   docs: ["readme", "roles"],
-  models: ["ids", "roles"],
+  models: ["ids", "roles", "effort", "byWork", "bySize"],
   scenarios: ["setup", "listTests"],
   "scenarios.listTests": ["script", "pattern"],
   ports: ["env", "browser", "scenarios"],
@@ -91,9 +110,11 @@ const KNOWN = {
   screens: ["words", "widths", "checks"],
   "screens.checks": ["files", "note"],
   guard: ["tests"],
-  ci: ["workflow"],
+  ci: ["workflow", "fixRounds"],
   deploy: ["run"],
   checks: ["built"],
+  budget: ["item"],
+  sessions: ["skills", "codeMode"],
 };
 
 const isObj = (v) =>
@@ -199,10 +220,10 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   for (const [r, m] of Object.entries(
     models.roles === undefined ? {} : models.roles,
   )) {
-    if (!(r in ROLE_MODELS))
+    if (!(r in ROLE_MODELS) && r !== "verifier")
       bad(
         `models.roles.${r}`,
-        `is not a role (roles: ${Object.keys(ROLE_MODELS).join(", ")})`,
+        `is not a role (roles: ${[...Object.keys(ROLE_MODELS), "verifier"].join(", ")})`,
       );
     else if (!(m in ids))
       bad(`models.roles.${r}`, `names ${m}, which isn't in models.ids`);
@@ -260,6 +281,63 @@ export function validate(raw, { root, file = CONFIG } = {}) {
         if (v.chromium !== undefined && typeof v.chromium !== "boolean")
           bad(`browser.${k}.chromium`, "must be true or false");
         browser[k] = { run: [...v.run], chromium: v.chromium !== false };
+      }
+  }
+
+  // The commands `factory run` may run, each in the pool it takes a slot in (`slot`), or none.
+  // The old `browser` section is the same thing: there `chromium` (true unless it says false)
+  // means `slot: "browser"`.
+  const run = {};
+  for (const [k, v] of Object.entries(browser))
+    run[k] = { run: v.run, slot: v.chromium ? "browser" : null };
+  if (raw.run !== undefined && raw.run !== null) {
+    if (!isObj(raw.run))
+      bad(
+        "run",
+        'must be an object of { name: { run: [...], slot: "<pool>" } }',
+      );
+    else
+      for (const [k, v] of Object.entries(raw.run)) {
+        if (
+          !isObj(v) ||
+          !Array.isArray(v.run) ||
+          !v.run.length ||
+          !v.run.every(isStr)
+        ) {
+          bad(
+            `run.${k}`,
+            'must be { run: ["command", "arg", ...], slot: "<pool>" } (slot is optional)',
+          );
+          continue;
+        }
+        for (const x of Object.keys(v))
+          if (!["run", "slot", "chromium"].includes(x))
+            bad(
+              `run.${k}.${x}`,
+              "is not a setting (known: run, slot, chromium)",
+            );
+        if (
+          v.slot !== undefined &&
+          v.slot !== null &&
+          (typeof v.slot !== "string" || !POOL_NAME.test(v.slot))
+        )
+          bad(
+            `run.${k}.slot`,
+            'must name a pool: lower case letters, digits and -, e.g. "browser" or "heavy"',
+          );
+        if (v.chromium !== undefined && typeof v.chromium !== "boolean")
+          bad(`run.${k}.chromium`, "must be true or false");
+        if (Object.hasOwn(browser, k))
+          bad(`run.${k}`, "is named in browser too: name each command once");
+        run[k] = {
+          run: [...v.run],
+          slot:
+            typeof v.slot === "string"
+              ? v.slot
+              : v.slot === undefined && v.chromium === true
+                ? "browser"
+                : null,
+        };
       }
   }
 
@@ -394,13 +472,14 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       readme: docsReadme && root ? resolve(root, docsReadme) : docsReadme,
       roles: root ? resolve(root, docsRoles) : docsRoles,
     },
-    models: { ids, roles },
+    models: { ids, roles, ...validateWork(models, ids, bad) },
     commands,
     scenarios: {
       setup: str("scenarios.setup", scenarios.setup, commands.install ?? null),
       listTests,
     },
     browser,
+    run,
     ports,
     stages,
     screens: {
@@ -409,10 +488,57 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       checks,
     },
     guard: { tests: regex("guard.tests", guard.tests, null) },
-    ci: { workflow: str("ci.workflow", ci.workflow, null) },
+    ci: {
+      workflow: str("ci.workflow", ci.workflow, null),
+      fixRounds: LIMITS.ciFixes,
+    },
     deploy,
     checks: { built },
   };
+  const budgetSection = section("budget", raw.budget);
+  let itemBudget = ITEM_BUDGET;
+  if (budgetSection.item !== undefined) {
+    if (
+      typeof budgetSection.item !== "number" ||
+      !Number.isFinite(budgetSection.item) ||
+      budgetSection.item <= 0
+    )
+      bad("budget.item", "must be a number of dollars above 0, e.g. 30");
+    else itemBudget = budgetSection.item;
+  }
+  config.budget = { item: itemBudget };
+  // How many CI fix rounds an item gets before it is held for the coordinator (machine.mjs).
+  if (ci.fixRounds !== undefined) {
+    if (!Number.isInteger(ci.fixRounds) || ci.fixRounds < 0)
+      bad("ci.fixRounds", "must be a whole number of rounds, e.g. 2");
+    else config.ci.fixRounds = ci.fixRounds;
+  }
+  const effort = { ...ROLE_EFFORT };
+  const rawEffort = section("models.effort", models.effort);
+  for (const [r, e] of Object.entries(rawEffort)) {
+    if (!(r in ROLE_MODELS) && r !== "verifier")
+      bad(`models.effort.${r}`, "is not a role");
+    else if (e === null) delete effort[r];
+    else if (!EFFORTS.includes(e))
+      bad(`models.effort.${r}`, `must be one of ${EFFORTS.join(", ")}`);
+    else effort[r] = e;
+  }
+  config.models.effort = effort;
+  // Factory sessions (session.mjs): the project's own skills they may see (null: all of them;
+  // no one else's ever), and Claude Code's experimental code mode (off).
+  const sessions = section("sessions", raw.sessions);
+  let skills = null;
+  if (sessions.skills !== undefined && sessions.skills !== null) {
+    if (
+      !Array.isArray(sessions.skills) ||
+      !sessions.skills.every((n) => isStr(n))
+    )
+      bad("sessions.skills", "must be a list of skill names, or null for all");
+    else skills = sessions.skills;
+  }
+  if (sessions.codeMode !== undefined && typeof sessions.codeMode !== "boolean")
+    bad("sessions.codeMode", "must be true or false");
+  config.sessions = { skills, codeMode: sessions.codeMode === true };
   if (problems.length)
     throw new ConfigError(
       `${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`,
@@ -486,6 +612,53 @@ export function register(project, { commonDir } = {}) {
   writeFileSync(tmp, `${JSON.stringify(r, null, 2)}\n`);
   renameSync(tmp, file);
   return r;
+}
+
+// An item that holds a session's place: started and not finished (queued ones haven't started; a
+// merged item waiting for the owner's Deploy is off the line, machine.mjs's FINISHED).
+export const isBusy = (i) =>
+  i.station !== "queued" && !FINISHED.includes(i.station);
+
+// How many items every installed project works now, for the machine's sessions cap (`factory
+// sessions`). `me` is the project asking, by its name, state folder or kim factory: its own
+// `state`, as it has it loaded, counts in place of its file. A state that can't be read counts
+// none.
+export function machineBusy({
+  name = null,
+  stateDir = null,
+  kim = null,
+  state = null,
+} = {}) {
+  const byProject = {};
+  const busyIn = (s) => Object.values(s?.items ?? {}).filter(isBusy).length;
+  const ids = (s) =>
+    Object.keys(s?.items ?? {})
+      .sort()
+      .join(" ");
+  // Named, or else (with nothing to name it) the project whose state on disk has the same items.
+  const named = name || stateDir || kim;
+  const mine = (p, disk) =>
+    named
+      ? (name && p.name === name) ||
+        (stateDir && p.state && resolve(p.state) === resolve(stateDir)) ||
+        (kim && p.kim === kim)
+      : disk && ids(disk) === ids(state);
+  let counted = false;
+  for (const p of Object.values(readRegistry().projects)) {
+    let disk = null;
+    try {
+      disk = JSON.parse(readFileSync(join(p.state, "state.json"), "utf8"));
+    } catch {
+      // Not readable: it counts none.
+    }
+    if (state && !counted && mine(p, disk)) {
+      byProject[p.name] = busyIn(state);
+      counted = true;
+    } else byProject[p.name] = busyIn(disk);
+  }
+  if (state && !counted) byProject[name ?? "this project"] = busyIn(state);
+  const busy = Object.values(byProject).reduce((a, b) => a + b, 0);
+  return { busy, byProject };
 }
 
 export function gitCommonDir(dir) {
@@ -586,7 +759,7 @@ ${args.map((a) => `    <string>${esc(a)}</string>`).join("\n")}
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>${esc(project.launchd.path ?? path)}</string>
+    <string>${esc(project.launchd.path ?? [...new Set(path.split(":"))].join(":"))}</string>
     <key>HOME</key><string>${esc(homedir())}</string>
   </dict>
   <key>WorkingDirectory</key><string>${esc(project.root)}</string>

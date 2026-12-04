@@ -217,10 +217,16 @@ test("a screen item whose mockup was agreed at intake goes straight to build", (
 test("a session that can't finish holds the item for the owner, saying why", () => {
   const i = run(toVerify(), {
     type: "blocked",
+    class: "product",
     detail: "the failure is in a test",
   });
   assert.equal(i.station, "verify");
   assert.match(i.waiting.reason, /blocked: the failure is in a test/);
+  assert.equal(i.waiting.class, "product");
+  assert.throws(
+    () => run(toVerify(), { type: "blocked", detail: "no class" }),
+    /--class factory\|spec\|product/,
+  );
   assert.equal(apply(i, { type: "resolve" }).waiting, null);
 });
 
@@ -238,7 +244,7 @@ test("a clean item has no troubles; one with a bounce, a CI fix or a block has t
     "built",
     { type: "verify-pass", sha: SHA },
     { type: "ci-failed", sha: SHA },
-    { type: "blocked", detail: "the test is wrong" },
+    { type: "blocked", class: "spec", detail: "the test is wrong" },
   );
   assert.deepEqual(troubles(rough), [
     "1 verifier bounce",
@@ -350,6 +356,10 @@ test("a held item's choices: send back and pass the design check only where they
     i = run(i, { type: "design-fail", detail: "z" });
     if (!i.waiting) i = verifyAgain(i);
   }
+  // Stuck is the factory's to fix: no decision for the owner until it is reclassed as theirs.
+  assert.equal(i.waiting.class, "factory");
+  assert.deepEqual(decisionOptions(i), []);
+  i = run(i, { type: "reclass", class: "product" });
   const options = decisionOptions(i);
   assert.deepEqual(
     options.map((o) => o.id),
@@ -358,10 +368,12 @@ test("a held item's choices: send back and pass the design check only where they
   assert.equal(options.find((o) => o.primary).id, "send-back");
   for (const o of options) assert.ok(DECISION_EVENTS[o.id], o.id);
   // Held at the contract (drift): nothing built, so nothing to send back.
-  const drift = run(step(), "start", {
-    type: "contract-drift",
-    detail: "spec moved",
-  });
+  const drift = run(
+    step(),
+    "start",
+    { type: "contract-drift", detail: "spec moved" },
+    { type: "reclass", class: "product" },
+  );
   assert.deepEqual(
     decisionOptions(drift).map((o) => o.id),
     ["retry", "drop"],
@@ -421,4 +433,63 @@ test("noteLast adds facts to the event just logged, leaving out empty ones", () 
   assert.equal("factory" in noted.history.at(-1), false);
   assert.equal(noteLast(i, { summary: "" }), i);
   assert.deepEqual(NEEDS_SUMMARY, ["verify-fail", "design-fail", "blocked"]);
+});
+
+test("contract-ok keeps the contract's tag of the work; a return from scenarios-wrong keeps it unless it gives a new one", () => {
+  const work = { kind: "routine", size: "normal" };
+  const i = run(step(), "start", { type: "contract-ok", work });
+  assert.deepEqual(i.work, work);
+  assert.equal(i.station, "build");
+  const back = run(
+    i,
+    "built",
+    { type: "scenarios-wrong", detail: "scenario 2" },
+    "contract-ok",
+  );
+  assert.equal(back.station, "verify");
+  assert.deepEqual(back.work, work);
+  assert.equal(run(step(), "start", "contract-ok").work, undefined);
+});
+
+test("CI fix rounds: after the limit without CI passing, no next fixer; CI passing starts the count again; a resolve allows another set", () => {
+  assert.equal(LIMITS.ciFixes, 2);
+  const fail = { type: "ci-failed", fixRounds: 2 };
+  let i = run(toVerify(), { type: "verify-pass", sha: SHA });
+  for (let n = 1; n <= 2; n++) {
+    i = run(
+      i,
+      fail,
+      { type: "fixed", sha: `${SHA2}${n}` },
+      {
+        type: "verify-pass",
+        sha: `${SHA2}${n}`,
+      },
+    );
+    assert.equal(i.ciRounds, n);
+  }
+  const held = run(i, fail);
+  assert.equal(held.station, "ci");
+  assert.equal(held.waiting.reason, "stuck: CI failed after 2 fix rounds");
+  assert.equal(held.waiting.class, "factory");
+  // A project's own limit comes on the event.
+  assert.equal(run(i, { ...fail, fixRounds: 3 }).station, "ci-fix");
+  // Resolved: another set of rounds.
+  const again = run(
+    held,
+    { type: "resolve", detail: "main fixed the flake" },
+    fail,
+  );
+  assert.equal(again.station, "ci-fix");
+  assert.equal(again.ciRounds, 1);
+  // CI passing (on any commit) resets the rounds, not the item's total.
+  const passed = run(
+    toVerify(),
+    { type: "verify-pass", sha: SHA },
+    fail,
+    { type: "fixed", sha: SHA2 },
+    { type: "verify-pass", sha: SHA2 },
+    { type: "ci-passed", sha: "0000000" },
+  );
+  assert.equal(passed.ciRounds, 0);
+  assert.equal(passed.ciFixes, 1);
 });

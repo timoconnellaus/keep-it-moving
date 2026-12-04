@@ -6,7 +6,11 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { DECISION_EVENTS, decisionOptions } from "./machine.mjs";
+import {
+  DECISION_CLASSES,
+  DECISION_EVENTS,
+  decisionOptions,
+} from "./machine.mjs";
 
 // The machine's events for each gate's decision.
 export const GATES = {
@@ -275,6 +279,11 @@ export function gateEvent(gate, payload) {
       return null;
     return {
       type: DECISION_EVENTS[option.id],
+      ...(DECISION_CLASSES[option.id]
+        ? { class: DECISION_CLASSES[option.id] }
+        : {}),
+      // Whether the owner said anything of their own: only that is something new for a retry.
+      answered: !!comment,
       detail: [
         `The owner chose: ${option.label}.`,
         ...(comment ? [comment] : []),
@@ -325,7 +334,7 @@ export function gateEvent(gate, payload) {
 }
 
 // A decision gate for an item held for the owner with no walkthrough or mockup to decide on (a
-// check that sent it back too often, a blocked session, CI that never ran): the reason it is
+// product hold: a blocked session's choice for the owner, or one the coordinator reclassed): the reason it is
 // held, what held it (the last event's detail), and the choices decisionOptions gives. Null when
 // there is nothing to choose. A new hold is the gate's next round.
 export function decisionGate(item, { previous = null, now }) {

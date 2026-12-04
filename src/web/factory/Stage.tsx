@@ -375,6 +375,8 @@ function Spec({ view, stage }: { view: FactoryView; stage: FactoryStage }) {
         <Markdown
           remarkPlugins={[remarkGfm]}
           components={{
+            // The page has one top heading, the stage's: the spec's own title sits under it.
+            h1: ({ children }) => <h2 className="spec-title">{children}</h2>,
             a: ({ href, children }) => (
               <a href={resolveSpecLink(href, github ?? null)}>{children}</a>
             ),

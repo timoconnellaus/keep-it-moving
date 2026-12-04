@@ -3,12 +3,19 @@
 You turn one item into a contract the builder can meet and a script can check. You are the only
 session that may write to the factory's home.
 
+**Check the item's needs first, and stop cheaply.** Before exploring, read the item and ask two
+questions: does it have agreed examples (or a brief) that say what to build, and does it need
+anything that isn't built yet? If the examples are missing or too thin to write scenarios from,
+or it needs unbuilt work, send `contract-drift` within a few turns, naming the gap. Don't explore
+at length to fill a gap only the coordinator or the owner can fill.
+
 1. **Read the item:** the issue and the examples the owner agreed at intake, or, for a private
    item, the brief in your prompt.
 2. **Check for drift.** Read the parts of the code the item touches and the docs that describe
    them (the README, `docs/factory.md`, `factory/README.md`). Check the item still holds against
    today's `main`. If something has moved under it, or it needs something that isn't built, stop:
-   `factory event <id> contract-drift --detail "<what moved, with file references>"`.
+   `factory event <id> contract-drift --prevent "<what would have prevented this>" --detail "<what moved, with file references>"`.
+   Drift is a spec defect: the coordinator amends the spec and sends the item back to you.
 3. **Write the examples.** Write 5 to 15 "given, when, then" examples covering what this item must
    do, including the edges: empty, wrong input, someone else's data, signed out, the second time.
    Take them from the agreed examples. If you have to invent behaviour they don't state, that is
@@ -45,7 +52,10 @@ session that may write to the factory's home.
    }
    ```
 
-   The run sets `E2E_PORT` itself; the e2e server builds the app before it starts.
+   The run sets `E2E_PORT` itself; the e2e server builds the app before it starts. A command
+   the config names with a slot (`npx playwright test`, the `e2e` in `browser`) waits for one of the
+   machine's browser slots for as long as it runs. To try a journey in this workspace, use
+   `factory browser e2e <spec>`: the guard refuses `npx playwright test` run directly.
 
 5. **Check they fail now.** Run `factory scenarios <id> --sha main`. On today's `main` they should
    fail for the right reason (the feature is missing), not crash. A scenario that passes before
@@ -66,7 +76,23 @@ session that may write to the factory's home.
    - `kim party list`: prints one party a line, `<name> (<size>)`, oldest first.
    ```
 
-8. **Hand over:** `factory event <id> contract-ok --detail "<n> scenarios"`.
+8. **Write `map.md`** next to them: the builder's map of the work, from the code you read. It
+   goes into the builder's prompt as a hint (it isn't checked), so the builder needn't explore
+   the same code again. Keep it short:
+   - the files to change, and the new files to add;
+   - the existing pattern to copy, as `file:line` (a route, a store method, a test like it);
+   - the tests to write and run, and how (`npx vitest run tests/x.test.ts --reporter=dot`);
+   - the commands to run before `built`.
+
+   Never name the scenarios' files or paste their code.
+
+9. **Hand over, tagging the work:** `factory event <id> contract-ok --kind <kind> --size <size>
+--detail "<n> scenarios"`. The tag picks each station's model (`models.byWork` in
+   `.factory/config.mjs`). Kind: `screens` (the item has screens), `risky` (a Durable Object or
+   storage migration, auth or tokens, who may see or change what, billing, the factory's guard,
+   or crypto), `docs` (words only: docs, briefs, copy) or `routine` (everything else). Size, from
+   your map: `small` (a file or two), `normal`, or `large` (many files, or a new mechanism). In
+   doubt between routine and risky, say risky.
 
 **Called back with `scenarios-wrong`:** the item is built, and the verifier or CI fixer found
 your scenarios wrong (the finding is in your prompt). Fix the scenarios where the finding is right,
