@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { checksOn } from "./factory-checks.js";
 import { scene } from "./factory-scene.js";
@@ -50,6 +50,82 @@ test(
     } else {
       await machine;
     }
+  },
+);
+
+// A scene that should fail the checks with exactly these findings (and pass when they're off).
+async function fails(
+  p: import("@playwright/test").Page,
+  example: string,
+  body: string,
+  findings: string[],
+) {
+  const run = scene(p, example, async () => {
+    await p.setContent(page(body));
+  });
+  if (!checksOn()) return run;
+  await expect(run).rejects.toThrow(findings[0]);
+  const width = p.viewportSize()!.width;
+  const files = readdirSync(test.info().outputPath()).filter(
+    (f) => f.endsWith(`-${width}.json`) && f.startsWith("scene-"),
+  );
+  const json = JSON.parse(
+    readFileSync(test.info().outputPath(files.sort().at(-1)!), "utf8"),
+  );
+  expect(json.findings).toEqual(findings);
+}
+
+const crumbs = (current: string) =>
+  `<h1>Plan</h1><nav aria-label="Where you are" style="display:flex;width:200px"><a href="/" style="color:#333;flex:none;padding:6px 0">Home</a><span aria-current="page" style="overflow:hidden;white-space:nowrap">${current}</span></nav>`;
+
+test(
+  "links, crumbs and counts are checked",
+  { tag: "@phone" },
+  async ({ page: p }) => {
+    await fails(
+      p,
+      "A link in the browser's blue",
+      '<h1>Plan</h1><p><a href="/next">See the plan</a></p>',
+      ['layout: a link in the browser\'s default colour: "See the plan"'],
+    );
+    await fails(
+      p,
+      "A visited link in the browser's purple",
+      '<h1>Plan</h1><p><a href="/next" style="color:#551a8b">Seen before</a></p>',
+      ['layout: a link in the browser\'s default colour: "Seen before"'],
+    );
+    await scene(p, "A styled link", async () => {
+      await p.setContent(
+        page(
+          '<h1>Plan</h1><p style="color:#222"><a href="/next" style="color:inherit">See the plan</a></p>',
+        ),
+      );
+    });
+    const long = "Keep it moving's factory floor and every stage on it";
+    await fails(p, "A cut-off current crumb", crumbs(long), [
+      `layout: the current page's breadcrumb is cut off: "${long}"`,
+    ]);
+    await fails(
+      p,
+      "A cut-off current crumb behind an ellipsis",
+      crumbs(
+        `<span style="display:block;overflow:hidden;text-overflow:ellipsis">${long}</span>`,
+      ),
+      [`layout: the current page's breadcrumb is cut off: "${long}"`],
+    );
+    await scene(p, "A current crumb that fits", async () => {
+      await p.setContent(page(crumbs("Floor")));
+    });
+    await fails(
+      p,
+      "A count of 1 with a plural",
+      // React draws {built} of {total} steps built as four text nodes side by side.
+      '<h1>Plan</h1><p id="count"></p><script>document.getElementById("count").append("0", " of ", "1", " steps built")</script>',
+      ['machinery text: a plural after 1: "1 steps"'],
+    );
+    await scene(p, "A count of 1 in the singular", async () => {
+      await p.setContent(page("<h1>Plan</h1><p>0 of 1 step built</p>"));
+    });
   },
 );
 

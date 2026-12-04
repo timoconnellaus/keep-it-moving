@@ -7,7 +7,7 @@ import {
   sameOrder,
   stageLists,
   stageUrl,
-  stepsBuilt,
+  stepsBuiltWords,
   STEP_WORDS,
   type Box,
 } from "./logic.js";
@@ -313,9 +313,7 @@ function Stages({ view }: { view: FactoryView }) {
                     </li>
                   ))}
                 </ol>
-                <span>
-                  {stepsBuilt(stage)} of {stage.steps.length} steps built
-                </span>
+                <span>{stepsBuiltWords(stage)}</span>
               </div>
               {stage.notes.length > 0 && (
                 <ul className="stage-notes">
@@ -382,9 +380,7 @@ function Stages({ view }: { view: FactoryView }) {
                   {stage.title}
                 </a>
                 <span className="home-row-meta">
-                  <span>
-                    {stepsBuilt(stage)} of {stage.steps.length} steps built
-                  </span>
+                  <span>{stepsBuiltWords(stage)}</span>
                   {stage.finishedAt && (
                     <span>
                       finished{" "}

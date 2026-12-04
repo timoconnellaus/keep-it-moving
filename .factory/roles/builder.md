@@ -36,7 +36,9 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   station made it), in the look of `src/web/styles.css` and `docs/design/reference.html`. Write
   each user journey as an e2e test (`e2e/<journey>.spec.ts`, one `scene` per agreed example,
   from `e2e/factory-scene.ts`), then run it at both widths with the screen checks: `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone --checks`. The screen must show people's words, not keys, ids, raw
-  dates or empty values, and work at 390 wide.
+  dates or empty values, and work at 390 wide. Before built, Read the scene pictures at both
+  widths beside the agreed mockup. Match it, or list each departure and why in the PR body. Never
+  drop one of its rules or parts silently.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
   `npm test` and `npm run build`. Run e2e only for the specs you touched.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your

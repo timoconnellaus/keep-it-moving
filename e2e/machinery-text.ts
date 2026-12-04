@@ -24,6 +24,8 @@ const RULES: {
   rule: string;
   re: RegExp;
   keep?: (m: RegExpExecArray) => boolean;
+  // The words a finding names, when not the match as it stands.
+  words?: (m: RegExpExecArray) => string;
 }[] = [
   { rule: "a key in snake_case", re: /\b[a-z][a-z0-9]*_[a-z0-9_]+\b/g },
   {
@@ -51,6 +53,12 @@ const RULES: {
     keep: (m) => Number(m[1]) >= 120 && Number(m[1]) % 60 === 0,
   },
   {
+    // "1 steps": a count printed with no singular. Not 11, 21 or 1.5, and not "1 of 3 sessions".
+    rule: "a plural after 1",
+    re: /(?<![\d.])\b1\s+(steps|items|stages|sessions|examples|files|days|hours|minutes)\b/g,
+    words: (m) => `1 ${m[1]}`,
+  },
+  {
     rule: "a weekday as a number",
     re: /\b(?:weekday|day of (?:the )?week)\s*[:=]?\s*[0-6]\b/gi,
   },
@@ -68,13 +76,14 @@ const RULES: {
 export function machineryText(text: string): MachineryFinding[] {
   const found: MachineryFinding[] = [];
   const seen = new Set<string>();
-  for (const { rule, re, keep } of RULES) {
+  for (const { rule, re, keep, words } of RULES) {
     for (const m of text.matchAll(re)) {
       if (keep && !keep(m)) continue;
-      const key = `${rule}:${m[0]}`;
+      const said = words ? words(m) : m[0];
+      const key = `${rule}:${said}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      found.push({ rule, text: m[0] });
+      found.push({ rule, text: said });
     }
   }
   return found;
