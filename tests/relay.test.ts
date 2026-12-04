@@ -643,7 +643,15 @@ describe("kim factory relay", () => {
     const k = fakeKim({ late: kim.promise });
     const r = relay(k.kim);
     r.user("hello");
-    await until(() => r.out().includes("You said: hello"));
+    // Count only after the stop itself: the assistant line comes first and
+    // the result line may reach the relay in a later chunk.
+    await until(
+      () =>
+        r
+          .out()
+          .split("\n")
+          .filter((line) => line.includes('"result"')).length === 1,
+    );
     const first = r.spool().split("\n").filter(Boolean).length;
     // A later turn stops before kim is reached too.
     r.user("again");
