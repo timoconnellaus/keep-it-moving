@@ -4,6 +4,8 @@
 // src/shared/factory.ts). Pure: the caller gathers the stage plan and the measures. Nothing hidden
 // (scenarios, private briefs) goes in it.
 
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { FINISHED, order, role, STATIONS } from "./machine.mjs";
 import { workspaceTokens } from "./tokens.mjs";
 
@@ -272,10 +274,89 @@ const stepTitle = (text) => {
   return first.length > 300 ? `${first.slice(0, 299)}…` : first;
 };
 
+// A stage's summary, and its spec as a file to upload, are cut to what kim takes.
+const MAX_SUMMARY = 2_000;
+const MAX_SPEC = 1024 * 1024;
+
+// Over MAX_SUMMARY characters, a summary is cut at the last paragraph break before it, with "…".
+export function cutSummary(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return null;
+  if (s.length <= MAX_SUMMARY) return s;
+  const at = s.lastIndexOf("\n\n", MAX_SUMMARY - 2);
+  const kept = (
+    at > 0 ? s.slice(0, at) : s.slice(0, MAX_SUMMARY - 1)
+  ).trimEnd();
+  return `${kept}…`;
+}
+
+// The text under a spec's first `## Goal` heading, up to the next `## ` heading.
+export function goalOf(markdown) {
+  const lines = String(markdown ?? "").split(/\r?\n/);
+  const start = lines.findIndex((l) => /^## +Goal\s*$/.test(l));
+  if (start < 0) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^## /.test(l));
+  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim() || null;
+}
+
+// The stage's spec on disk (`file` relative to `root`): its summary, the file to upload (none over
+// MAX_SPEC), and its address on GitHub.
+function specOf(s, { root, repo, mainBranch }) {
+  const file = typeof s.file === "string" && s.file ? s.file : null;
+  const path = file && root ? join(root, file) : null;
+  let size = null;
+  try {
+    if (path) size = statSync(path).size;
+  } catch {
+    size = null;
+  }
+  let summary = typeof s.summary === "string" ? s.summary : null;
+  if (summary === null && size !== null) {
+    try {
+      summary = goalOf(readFileSync(path, "utf8"));
+    } catch {
+      summary = null;
+    }
+  }
+  return {
+    summary: cutSummary(summary),
+    spec:
+      size !== null && size <= MAX_SPEC
+        ? { file: path, contentType: "text/markdown" }
+        : null,
+    url:
+      file && repo
+        ? `https://github.com/${repo}/blob/${mainBranch}/${file
+            .split("\\")
+            .join("/")
+            .replace(/^\.?\//, "")}`
+        : null,
+  };
+}
+
+// The item a step links to: its open item; else its done item that finished most recently.
+function stepItems(state) {
+  const open = new Map();
+  const done = new Map();
+  for (const i of Object.values(state.items ?? {})) {
+    if (i.source?.stage === undefined) continue;
+    const k = `${i.source.stage}.${i.source.step}`;
+    if (!FINISHED.includes(i.station)) {
+      if (!open.has(k)) open.set(k, i.id);
+    } else if (i.station === "done") {
+      const at = finishedAt(i) ?? "";
+      if (!done.has(k) || at.localeCompare(done.get(k).at) > 0)
+        done.set(k, { id: i.id, at });
+    }
+  }
+  return (k) => open.get(k) ?? done.get(k)?.id ?? null;
+}
+
 // Every unfinished stage, in the order the factory works them: the ranking (started stages
-// first, plan.mjs), then the rest by number. Each step is built, building (an open item),
-// pulled (forward, for a better-ranked stage) or not built.
-function toStages(state, { stages, ranking, pulls }) {
+// first, plan.mjs), then the rest by number; then the finished ones, highest first. Each step is
+// built, building (an open item), pulled (forward, for a better-ranked stage) or not built.
+function toStages(state, { stages, ranking, pulls, root, repo, mainBranch }) {
   const open = new Set(
     Object.values(state.items ?? {})
       .filter(
@@ -286,7 +367,14 @@ function toStages(state, { stages, ranking, pulls }) {
   const unfinished = stages.filter((s) => s.built < s.total);
   const pos = (s) =>
     ranking.includes(s.stage) ? ranking.indexOf(s.stage) : 1000 + s.stage;
-  const sorted = [...unfinished].sort((a, b) => pos(a) - pos(b));
+  const finished = stages
+    .filter((s) => s.built >= s.total)
+    .sort((a, b) => b.stage - a.stage);
+  const sorted = [
+    ...[...unfinished].sort((a, b) => pos(a) - pos(b)),
+    ...finished,
+  ];
+  const itemOf = stepItems(state);
   const byStage = new Map(stages.map((s) => [s.stage, s]));
   const title = (stage, step) =>
     stepTitle(
@@ -317,6 +405,7 @@ function toStages(state, { stages, ranking, pulls }) {
           title: stepTitle(st.text) || `Step ${st.id}`,
           state,
           note,
+          item: itemOf(k),
         };
       })
       .slice(0, 100);
@@ -348,8 +437,14 @@ function toStages(state, { stages, ranking, pulls }) {
     return {
       id: String(s.stage),
       title: cut(`Stage ${s.stage}: ${s.name}`, 200),
-      state: started ? "in-progress" : "not-started",
+      state:
+        s.built >= s.total
+          ? "finished"
+          : started
+            ? "in-progress"
+            : "not-started",
       finishedAt: null,
+      ...specOf(s, { root, repo, mainBranch }),
       steps,
       notes,
     };
@@ -434,7 +529,11 @@ function toDeploy(state, items) {
 
 // The whole snapshot. `plan` is { stages (stage-status's summarise), ranking, pulls } from the
 // factory's stagePlan; `measures` is measures.mjs's result, or null when it couldn't be read.
-export function toSnapshot(state, { plan, measures = null, repo = null }) {
+// `root` is the checkout the stages were read from (their `file`s are relative to it).
+export function toSnapshot(
+  state,
+  { plan, measures = null, repo = null, mainBranch = "main", root = null },
+) {
   const gates = state.gates ?? {};
   const pulls = plan.pulls ?? {};
   const items = Object.values(state.items ?? {});
@@ -463,6 +562,9 @@ export function toSnapshot(state, { plan, measures = null, repo = null }) {
       stages: plan.stages ?? [],
       ranking: plan.ranking ?? [],
       pulls,
+      root,
+      repo,
+      mainBranch,
     }),
     gates: Object.values(gates)
       .filter((g) => ids.has(g.item))

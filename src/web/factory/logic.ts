@@ -677,6 +677,30 @@ export const factoryUrl = (id: string) => `/f/${id}`;
 export const stagesUrl = (id: string) => `/f/${id}/stages`;
 export const itemUrl = (id: string, item: string) =>
   `/f/${id}/items/${encodeURIComponent(item)}`;
+// A stage's page, at one of its steps when `step` is given.
+export const stageUrl = (id: string, stage: string, step?: string) =>
+  `/f/${id}/stages/${encodeURIComponent(stage)}${step ? `#step-${encodeURIComponent(step)}` : ""}`;
+// An item's source as its stage and step ("Stage 91, step 3"), or null.
+export function stageStepOf(
+  source: string | null | undefined,
+): { stage: string; step: string } | null {
+  const m = /^Stage (\S+), step (\S+)$/.exec(source ?? "");
+  return m ? { stage: m[1]!, step: m[2]! } : null;
+}
+// A spec's link, resolved against the spec's own address on GitHub.
+export function resolveSpecLink(
+  href: string | undefined,
+  base: string | null,
+): string | undefined {
+  if (!href) return undefined;
+  if (href.startsWith("#") && !base) return href;
+  try {
+    const url = base ? new URL(href, base) : new URL(href);
+    return /^(https?|mailto):$/.test(url.protocol) ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /** The floor with an item's sheet open: what a click on an item opens. */
 export const sheetUrl = (id: string, item: string) =>
   `/f/${id}?${SHEET_PARAM}=${encodeURIComponent(item)}`;
@@ -688,6 +712,7 @@ export const sessionUrl = (id: string, session: string) =>
 export type FactoryRoute =
   | { page: "floor"; factory: string }
   | { page: "stages"; factory: string }
+  | { page: "stage"; factory: string; stage: string }
   | { page: "item"; factory: string; item: string }
   | { page: "gate"; factory: string; gate: string }
   | { page: "session"; factory: string; session: string };
@@ -700,6 +725,8 @@ export function parseRoute(pathname: string): FactoryRoute | null {
   if (parts.length === 2) return { page: "floor", factory };
   if (parts.length === 3 && parts[2] === "stages")
     return { page: "stages", factory };
+  if (parts.length === 4 && parts[2] === "stages")
+    return { page: "stage", factory, stage: parts[3]! };
   if (parts.length === 4 && parts[2] === "items")
     return { page: "item", factory, item: parts[3]! };
   if (parts.length === 4 && parts[2] === "gates")

@@ -6,6 +6,7 @@ import {
   moveTo,
   sameOrder,
   stageLists,
+  stageUrl,
   stepsBuilt,
   STEP_WORDS,
   type Box,
@@ -285,7 +286,9 @@ function Stages({ view }: { view: FactoryView }) {
             </span>
             <div className="stage-body">
               <div className="stage-title">
-                <b data-rank={index + 1}>{stage.title}</b>
+                <b data-rank={index + 1}>
+                  <a href={stageUrl(view.id, stage.id)}>{stage.title}</a>
+                </b>
                 {index === 0 && stage.state === "in-progress" ? (
                   <span className="state-badge state-agent">In progress</span>
                 ) : (
@@ -372,7 +375,12 @@ function Stages({ view }: { view: FactoryView }) {
           {finished.map((stage) => (
             <div className="home-row stopped" key={stage.id}>
               <span className="home-row-main">
-                <span className="home-row-title">{stage.title}</span>
+                <a
+                  className="home-row-title"
+                  href={stageUrl(view.id, stage.id)}
+                >
+                  {stage.title}
+                </a>
                 <span className="home-row-meta">
                   <span>
                     {stepsBuilt(stage)} of {stage.steps.length} steps built

@@ -208,11 +208,15 @@ test("items: source, stage, PR, counts, tags, activity and history in kim's word
   });
 });
 
-test("stages: every unfinished one, in the working order, with each step's state and pulled notes", () => {
+test("stages: every unfinished one, in the working order, with each step's state and pulled notes, then the finished", () => {
   const snap = toSnapshot(state(), { plan });
   assert.deepEqual(
-    snap.stages.map((s) => s.id),
-    ["91", "89"],
+    snap.stages.map((s) => [s.id, s.state]),
+    [
+      ["91", "in-progress"],
+      ["89", "in-progress"],
+      ["10", "finished"],
+    ],
   );
   const [s91, s89] = snap.stages;
   assert.equal(s91.title, "Stage 91: Trades setup");

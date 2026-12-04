@@ -310,6 +310,9 @@ function kimSnapshot(s) {
     plan: stagePlan(s),
     measures: floorMeasures(s),
     repo: s.kim.repo ?? P.repo,
+    mainBranch: P.mainBranch,
+    // The stages' specs are read from the engine's checkout of main (stagesFromMain).
+    root: MAIN_CHECKOUT(),
   });
   // A gate whose files are gone (its item's workspace cleaned up) is left out, not the push.
   snapshot.gates = snapshot.gates.filter((g) =>

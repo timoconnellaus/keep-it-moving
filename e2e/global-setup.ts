@@ -81,6 +81,14 @@ function exampleState(dir: string) {
         delete option.blob;
       }
   }
+  // A stage's spec, from docs/factory/specs/<stage>.md, uploaded as the engine's would be.
+  for (const stage of state.stages) {
+    if (!stage.spec) continue;
+    stage.spec = {
+      file: join(REPO, "docs/factory/specs", `${stage.id}.md`),
+      contentType: "text/markdown",
+    };
+  }
   const iso = /^\d{4}-\d\d-\d\dT/;
   const times: number[] = [];
   JSON.stringify(state, (_, value) => {
