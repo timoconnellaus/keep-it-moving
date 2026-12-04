@@ -306,6 +306,11 @@ div.home-row:hover {
   color: var(--muted);
   font-size: 13px;
 }
+.line-machine {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .line-bar.is-stopped {
   border-color: #f3c7c2;
   background: #fff8f7;

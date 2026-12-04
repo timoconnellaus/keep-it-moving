@@ -20,8 +20,9 @@
 //     bin/                  the installed engine (`factory install`)
 //     shim/claude           the stand-in claude (session.mjs), for every installed project
 //     projects.json         the installed projects (project.mjs)
-//     settings.json         machine-wide settings: how many browser runs at once
-//     browser-slots/        the browser slots (slots.mjs), shared by every project
+//     settings.json         machine-wide settings: each slot pool's size, and the sessions cap
+//     <pool>-slots/         each pool's slots (slots.mjs: browser-slots/, heavy-slots/...), shared
+//                           by every project
 
 import {
   existsSync,
@@ -66,8 +67,10 @@ export function engineHome() {
   );
 }
 
-// The browser slots' folder (slots.mjs): one for the machine, whichever project runs.
-export const browserSlots = () => join(engineHome(), "browser-slots");
+// A slot pool's folder (slots.mjs): one for the machine, whichever project runs. The browser
+// pool's is browser-slots/, as it was before there were other pools.
+export const poolDir = (pool) => join(engineHome(), `${pool}-slots`);
+export const browserSlots = () => poolDir("browser");
 
 export const paths = {
   state: () => join(shared(), "state.json"),
@@ -177,25 +180,63 @@ export function save(state) {
   });
 }
 
-// Machine-wide settings (the engine's home): how many browser runs at once, for every project.
+// Machine-wide settings (the engine's home), for every project: how many slots each pool has
+// (`factory slots <pool> <n>`), and how many items all projects work at once (`factory sessions`).
+//   { "slots": { "browser": 2, "heavy": 3 }, "sessions": 20 }
 const settingsFile = () => join(engineHome(), "settings.json");
 export function settings() {
   const file = settingsFile();
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 }
+// `next`'s settings replace those saved; one set to undefined is removed.
 export function saveSettings(next) {
   mkdirSync(engineHome(), { recursive: true });
   const file = settingsFile();
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(
-    tmp,
-    `${JSON.stringify({ ...settings(), ...next }, null, 2)}\n`,
-  );
+  const merged = { ...settings(), ...next };
+  for (const [k, v] of Object.entries(next))
+    if (v === undefined) delete merged[k];
+  writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`);
   renameSync(tmp, file);
 }
-// How many browser runs at once: the machine's setting, else the project's (set before the
-// slots were shared), else two.
-export const browsers = (state) => settings().browsers ?? state?.browsers ?? 2;
+
+// The pools every machine has, and their sizes until the owner sets them (agreed 2026-12-04):
+// browser runs (Chromium) two at a time, heavy ones (integration tests, workerd) three. A pool a
+// project's config names that isn't set here has one slot.
+export const DEFAULT_POOLS = { browser: 2, heavy: 3 };
+export const DEFAULT_SESSIONS = 20;
+export const POOL_NAME = /^[a-z][a-z0-9-]{0,29}$/;
+
+// How many slots `pool` has: the machine's setting; for browser, the setting from before there
+// were pools (`browsers`), else the project's from before the slots were shared; else the default.
+export function poolSize(pool, state = null) {
+  const s = settings();
+  return (
+    s.slots?.[pool] ??
+    (pool === "browser" ? (s.browsers ?? state?.browsers) : undefined) ??
+    DEFAULT_POOLS[pool] ??
+    1
+  );
+}
+export function setPoolSize(pool, n) {
+  const s = settings();
+  saveSettings({
+    slots: { ...s.slots, [pool]: n },
+    // The old key is read only while the pool isn't set: it goes once it is.
+    ...(pool === "browser" ? { browsers: undefined } : {}),
+  });
+}
+// Every pool the machine knows: the defaults and those the owner set.
+export const poolNames = () => [
+  ...new Set([
+    ...Object.keys(DEFAULT_POOLS),
+    ...Object.keys(settings().slots ?? {}),
+  ]),
+];
+// How many browser runs at once (the browser pool).
+export const browsers = (state) => poolSize("browser", state);
+// How many items every project on the machine works at once, together.
+export const sessionsCap = () => settings().sessions ?? DEFAULT_SESSIONS;
 
 // A path with symlinks resolved as far as it exists (/tmp and /private/tmp are one place).
 export function real(path) {

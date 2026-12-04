@@ -45,7 +45,10 @@ session that may write to the factory's home.
    }
    ```
 
-   The run sets `E2E_PORT` itself; the e2e server builds the app before it starts.
+   The run sets `E2E_PORT` itself; the e2e server builds the app before it starts. A command
+   the config names with a slot (`npx playwright test`, the `e2e` in `browser`) waits for one of the
+   machine's browser slots for as long as it runs. To try a journey in this workspace, use
+   `factory browser e2e <spec>`: the guard refuses `npx playwright test` run directly.
 
 5. **Check they fail now.** Run `factory scenarios <id> --sha main`. On today's `main` they should
    fail for the right reason (the feature is missing), not crash. A scenario that passes before

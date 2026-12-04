@@ -72,6 +72,16 @@ checkout of `main`). The config doesn't set it yet: an engine from before Deploy
 config with `deploy`, so add it only after `factory install` has run with that engine. Until then,
 once the owner says go, the coordinator runs `npm run deploy` from an up-to-date `main`.
 
+## Slots
+
+kim's e2e starts Chromium, so it waits for one of the machine's browser slots, shared with every
+project (the engine's README, "Slots and sessions"). The config names it in its `browser` section,
+the old name of `run`, which both the engine before slot pools and the one after read: the new one
+takes it as `run: { e2e: { …, slot: "browser" } }`. Sessions call `factory browser e2e`, which is
+`factory run e2e` in the new engine. After `factory install` has run with the engine that knows
+`run`, the config moves to `run` and the briefs to `factory run e2e`; not before, since the engine
+before it refuses a setting it doesn't know and has no `factory run`.
+
 ## The owner's settings
 
 Models are the engine's defaults, as Composable OS's: Opus for intake, the contract, building and

@@ -110,6 +110,7 @@ An item that waits at a gate the owner has decided (in the current round) is no 
 
 - `stations[]`: `{ id, label (text), terminal }`, in floor order. Terminal stations (done, dropped) hold finished items: the floor shows the last few and "Show N more".
 - `line`: `{ state: "running" | "stopped", reason (text|null), since, parallel, working }`: "Running · 3 at a time · 3 sessions working now".
+- `machine` (or null): the machine the engine runs on, which every project on it shares. `{ pools[]: { name (text), size, running, waiting }, sessions: { busy, max } | null }`: each slot pool (heavy commands such as e2e or integration tests wait for a slot in theirs) and the items every project works against the machine's cap. The line bar shows it after the line's detail: "Sessions 18 of 20 on this machine · heavy: 3 running, 1 waiting · browser: 1 running".
 - `measures`: `{ window (text, "last 30 days"), list[]: { id, label, value, detail } }` (all text but `id`): the four tiles.
 - `items[]`:
   - `id` ("F-112"), `title`, `kind` (text: feature, bug, change, factory…), `station`, `activity` (the line under the title: "Walkthrough recorded in 3 parts"), `updatedAt`.

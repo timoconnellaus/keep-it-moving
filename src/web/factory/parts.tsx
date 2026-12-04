@@ -236,6 +236,28 @@ export function Missing({ what, view }: { what: string; view: FactoryView }) {
 // ------------------------------------------------------------------ the line
 
 /**
+ * The machine every project shares, in a line: "Sessions 18 of 20 on this
+ * machine · heavy: 3 running, 1 waiting · browser: 1 running". Null when the
+ * engine sent none.
+ */
+export function machineLine(
+  machine: NonNullable<FactoryView["state"]>["machine"] | null,
+): string | null {
+  if (!machine) return null;
+  const parts = [
+    machine.sessions
+      ? `Sessions ${machine.sessions.busy} of ${machine.sessions.max} on this machine`
+      : null,
+    ...machine.pools.map((pool) =>
+      pool.running === 0 && pool.waiting === 0
+        ? `${pool.name}: none running`
+        : `${pool.name}: ${pool.running} running${pool.waiting ? `, ${pool.waiting} waiting` : ""}`,
+    ),
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/**
  * The line's state, with the owner's control beside it: Stop (which asks
  * why) or Run. `control` is off where the bar only reports.
  */
@@ -353,6 +375,7 @@ export function LineBar({ view }: { view: FactoryView }) {
   ]
     .filter(Boolean)
     .join(" · ");
+  const machine = machineLine(view.state?.machine ?? null);
 
   return (
     <section
@@ -367,6 +390,7 @@ export function LineBar({ view }: { view: FactoryView }) {
         {line.word}
       </span>
       <span className="line-detail">{detail}</span>
+      {machine && <span className="line-machine">{machine}</span>}
       {line.reason && <span className="line-reason">{line.reason}</span>}
       <span className="spacer" />
       {!asking &&

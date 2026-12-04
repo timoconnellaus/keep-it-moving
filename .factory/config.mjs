@@ -44,7 +44,12 @@ export default {
   // and `npm run test:factory` finds factory/*.test.mjs by glob, so nothing needs listing.
 
   // What `factory browser` runs for a session, under the factory's sandbox. The e2e server
-  // (e2e/server.mjs) builds first, then runs the Worker under `wrangler dev --local`.
+  // (e2e/server.mjs) builds first, then runs the Worker under `wrangler dev --local`. This is the
+  // old name of the `run` setting: the engine that knows slot pools reads it as `run` with
+  // `slot: "browser"`, so e2e waits for one of the machine's browser slots, in a session and in a
+  // scenario run alike, and the guard refuses `npx playwright test` run directly. It moves to
+  // `run: { e2e: { run: [...], slot: "browser" } }` only after `factory install` has run with that
+  // engine: the engine before it refuses a setting it doesn't know (.factory/README.md, Deploys).
   browser: {
     e2e: { run: ["npx", "playwright", "test"] },
   },
