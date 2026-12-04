@@ -84,6 +84,6 @@ before it refuses a setting it doesn't know and has no `factory run`.
 
 ## The owner's settings
 
-Models are the engine's defaults, as Composable OS's: Opus for intake, the contract, building and
-retros; Fable for the designer and the design check (and for a screen build, `factory add … --builder fable`); Sonnet for CI fixes; the verifier always the other of Opus and Fable from the
+Models are the engine's defaults, as Composable OS's: Opus for intake, the contract and building;
+Sonnet for retros (for cost, 2026-12-04); Fable for the designer and the design check (and for a screen build, `factory add … --builder fable`); Sonnet for CI fixes; the verifier always the other of Opus and Fable from the
 builder.

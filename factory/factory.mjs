@@ -63,6 +63,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { flags } from "./args.mjs";
+import { overBudget } from "./budget.mjs";
 import { browserCommand } from "./browser.mjs";
 import { checkRefusal, runChecks } from "./checks.mjs";
 import {
@@ -99,6 +100,7 @@ import {
   failureReport,
   interfaceProblem,
   interfaceText,
+  mapText,
   overwriteRefusal,
   overwrites,
   readManifest,
@@ -122,6 +124,7 @@ import {
 } from "./project.mjs";
 import { standIn } from "./session.mjs";
 import { readMainStages } from "./stages.mjs";
+import { workspaceCost } from "./tokens.mjs";
 import { poolStatus, takePoolSlot } from "./slots.mjs";
 import {
   engineHome,
@@ -957,6 +960,22 @@ function deploy(s, { askedAt = null } = {}) {
 // How long the heartbeat waits on kim before it reconciles anyway (the owner's choice, 2026-12-03).
 const WAIT_MS = 30 * 60_000;
 
+// The per-item budget (README.md, "Budget"; budget.mjs), checked when an item moves to a station
+// with a session: an item whose sessions have cost more than its limit is held for the
+// coordinator as a factory problem; its retro follows (below, after the command). Returns the held item, or null.
+function budgetHold(s, item) {
+  let cost = null;
+  try {
+    cost = workspaceCost(item.worktree);
+  } catch {
+    // Transcripts that can't be read: no cost, no hold.
+  }
+  const e = overBudget(item, cost, P.budget.item);
+  if (!e) return null;
+  console.log(`${item.id} ${e.reason}: held for the coordinator`);
+  return apply(item, e);
+}
+
 // Each open item that moved to a station with a session (a CI fix, a build after the owner's
 // comments, another round of mockups) gets its session, as `event` does. `before` maps ids to the
 // items as they were; `again` names items to launch even at the same station.
@@ -966,6 +985,12 @@ function launchMoved(s, before, again = new Set()) {
     if (!was || item.waiting) continue;
     if (was.station === item.station && !again.has(item.id)) continue;
     if (["idle", null].includes(role(item))) continue;
+    const held = budgetHold(s, item);
+    if (held) {
+      s.items[item.id] = held;
+      save(s);
+      continue;
+    }
     try {
       const l = launch(item);
       console.log(`launched ${l.role} for ${item.id} on ${l.model}`);
@@ -1061,6 +1086,16 @@ function rolePrompt(item, r) {
         iface,
       ]
     : [];
+  // The contract's map of the work (map.md): a hint for the builder, not a rule.
+  const map = r === "builder" && mapText(item.id);
+  const mapped = map
+    ? [
+        "",
+        "The contract's map of the work (a hint, not a rule: the contract read the code before you; check what you rely on, and go your own way where it is wrong):",
+        "",
+        map,
+      ]
+    : [];
   return [
     `You are the ${r} for factory item ${item.id}: ${item.title}. ${src}`,
     `Read ${readmes()} and your role below before anything else. When you`,
@@ -1073,6 +1108,7 @@ function rolePrompt(item, r) {
     ...request,
     ...design,
     ...assumed,
+    ...mapped,
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
@@ -1910,6 +1946,13 @@ const commands = {
       next = { ...next, gate: openWalkthroughGate(s, next) };
     if (type === "mockup-ready")
       next = { ...next, gate: openMockupGate(s, next, round) };
+    // A move to a station with a session first checks the item's budget.
+    if (
+      !next.waiting &&
+      next.station !== item.station &&
+      !["idle", null].includes(role(next))
+    )
+      next = budgetHold(s, next) ?? next;
     s.items[id] = next;
     save(s);
     console.log(print(next));
@@ -2644,9 +2687,12 @@ try {
     }
     save(after);
   }
-  // An item that finished with trouble gets its quick retro, once.
+  // An item that finished with trouble gets its quick retro, once; so does one held over budget.
   const needRetro = Object.values(after.items).filter(
-    (i) => FINISHED.includes(i.station) && !i.retro && troubles(i).length,
+    (i) =>
+      !i.retro &&
+      ((FINISHED.includes(i.station) && troubles(i).length) ||
+        (i.waiting && i.budgetHolds)),
   );
   if (
     needRetro.length &&

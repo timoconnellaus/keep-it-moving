@@ -157,6 +157,7 @@ export default {
 | `ci.workflow`                                  | the workflow whose runs on the main branch are its health                                                                                                                                                                                                                                                                                                                    | every workflow                                               |
 | `deploy.run`                                   | the shell command that deploys the project, run from a clean checkout of the main branch when the owner presses Deploy ("Deploys"). Set, a merged item waits at Deployable until a deploy succeeds; with no `deploy`, merging is done.                                                                                                                                       | none                                                         |
 | `checks.built`                                 | `[{ run, fix }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built")                                                                                                                                                                                                                             | none                                                         |
+| `budget.item`                                  | what one item's sessions may cost, in list dollars, before the item is held for the coordinator ("Budget")                                                                                                                                                                                                                                                                   | 30                                                           |
 
 ### Stages
 
@@ -255,7 +256,7 @@ proved on small fixes: `factory screens proved` lets them in.
 | Station     | Who                                                                                                                                                                                                                      | Ends with                                                                                                |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | intake      | the coordinator (Opus), with the owner                                                                                                                                                                                   | 5 to 15 examples the owner agrees, plus a mockup for screens; then an issue or a stage                   |
-| contract    | `roles/contract.md`: writes the hidden scenarios and `interface.md`, the interface they assume                                                                                                                           | `contract-ok`, or `contract-drift`, which holds the item for the owner                                   |
+| contract    | `roles/contract.md`: writes the hidden scenarios, `interface.md` (the interface they assume) and `map.md`                                                                                                                | `contract-ok`, or `contract-drift`, which holds the item for the owner                                   |
 | mockup      | screens without a mockup agreed at intake: the designer (`roles/designer.md`) writes a brief from the job, draws 2 or 3 real options, has a critic on another model score them against the project's rubric, and revises | `mockup-ready`, which holds the item for the owner: `mockup-approve`, or `mockup-change` (design rework) |
 | build       | the builder (`roles/builder.md`)                                                                                                                                                                                         | `built --pr N --sha S`                                                                                   |
 | verify      | the scenario runner (a script) plus the verifier (the other model; `roles/verifier.md`)                                                                                                                                  | `verify-pass --sha S` (needs a passing scenario run at S), `verify-fail`, or `scenarios-wrong`           |
@@ -330,6 +331,22 @@ the scenarios are already in the PR, so the next verdict's commit changes only w
 fixed, and takes out a scenario file the factory added before that the manifest no longer names
 (renamed or removed). The commit is checked before it is pushed.
 
+## Budget
+
+Each item has a budget: what its sessions may cost, in list dollars (`budget.item`, default $30,
+about three times the median merged item on 2026-12-04: $7.56 for kim, $9.64 for Composable OS).
+The cost is read from the transcripts of every session in the item's workspace, subagents included
+(`tokens.mjs`, `workspaceCost`), priced at the published API rates in `PRICES`, cache reads
+included; it is what the work would cost at list price, not what the account pays.
+
+- **Checked on every station change** to a station with a session (`budget.mjs`; `event`, and
+  `launchMoved` after the heartbeat's events and reconcile), before the session is launched.
+- **Over it, the item is held** for the coordinator as a factory problem ("over budget: $X of
+  $Y"), its retro is launched once, and it is never relaunched by itself.
+- **The coordinator** looks at why, then drops it, splits it, or sends `resolve --detail`, which
+  lets it carry on to the next multiple of the budget: held once, it may reach twice the budget
+  before it is held again (`budgetHolds`).
+
 ## Checks before built
 
 Some checks are easy for a builder to miss, such as a test of generated files that only a wider
@@ -369,6 +386,11 @@ the builder doesn't guess a name the scenarios use, as Composable OS s89-5's `pa
 holds. Its text goes into the builder's and the verifier's prompts under "The interface the
 examples assume"; the scenarios themselves stay hidden. The project's role briefs say how each
 role uses it.
+
+**The map of the work.** Beside it the contract writes `map.md`: the files to change, the existing
+pattern to copy (file:line), the tests to run and how, and the commands, from the code it read
+while writing the scenarios. Its text goes into the builder's prompt only, labelled a hint, not a
+rule, so the builder needn't explore the same code again. `contract-ok` goes without it.
 
 A failing run prints the step that failed (the setup, a command or the walkthrough) and its whole
 output, less Node's own stack frames, so the verifier sees every failing test's name and message

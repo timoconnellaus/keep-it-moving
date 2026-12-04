@@ -49,6 +49,11 @@ export const ROLE_MODELS = {
 // name is allowed too; these are the ones the engine itself may run.
 //   install  sets up a fresh checkout (the scenario runner runs it, unless scenarios.setup is set)
 //   format   formats files, given as arguments (the scenarios' commit is formatted with it)
+// What one item may cost, in list dollars of its sessions (tokens.mjs, workspaceCost), before the
+// factory holds it for the coordinator: about three times the median merged item (README.md,
+// "Budget"; $7.56 for kim and $9.64 for Composable OS on 2026-12-04).
+export const ITEM_BUDGET = 30;
+
 export const COMMAND_NAMES = [
   "install",
   "test",
@@ -81,6 +86,7 @@ const KNOWN = {
     "ci",
     "deploy",
     "checks",
+    "budget",
   ],
   paths: ["state", "home"],
   launchd: ["label", "log", "path"],
@@ -97,6 +103,7 @@ const KNOWN = {
   ci: ["workflow"],
   deploy: ["run"],
   checks: ["built"],
+  budget: ["item"],
 };
 
 const isObj = (v) =>
@@ -474,6 +481,18 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     deploy,
     checks: { built },
   };
+  const budgetSection = section("budget", raw.budget);
+  let itemBudget = ITEM_BUDGET;
+  if (budgetSection.item !== undefined) {
+    if (
+      typeof budgetSection.item !== "number" ||
+      !Number.isFinite(budgetSection.item) ||
+      budgetSection.item <= 0
+    )
+      bad("budget.item", "must be a number of dollars above 0, e.g. 30");
+    else itemBudget = budgetSection.item;
+  }
+  config.budget = { item: itemBudget };
   if (problems.length)
     throw new ConfigError(
       `${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`,
