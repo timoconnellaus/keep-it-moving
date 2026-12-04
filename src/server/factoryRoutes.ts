@@ -278,6 +278,10 @@ export function factoryRoutes(deps: Deps) {
     const ids = Array.isArray(input.ids) ? input.ids.map(String) : [];
     return c.json({ missing: factories.missingBlobs(id, ids.slice(0, 1_000)) });
   });
+  // In production the Worker answers this route itself and streams the
+  // file to the bucket (src/worker/factoryBlobs.ts), asking the hub only
+  // through the /internal routes below; this one serves a hub without a
+  // Worker in front, as the tests' does.
   app.put("/api/sessions/factories/:id/blobs/:blob", async (c) => {
     const id = factory(c);
     if (!blobs)
@@ -494,6 +498,7 @@ export function factoryRoutes(deps: Deps) {
     return c.json({ ok: true });
   });
   // A file as stored: sealed bytes the page opens, never a page on this site.
+  // In production the Worker serves it from the bucket (src/worker/factoryBlobs.ts).
   app.get("/api/browser/factories/:id/blobs/:blob", async (c) => {
     const id = factory(c);
     const blobId = c.req.param("blob");
@@ -512,6 +517,43 @@ export function factoryRoutes(deps: Deps) {
         "cache-control": "private, max-age=31536000, immutable",
       },
     });
+  });
+
+  // ------------------------------------------------- the Worker, for files
+
+  // A file's bytes go between the Worker and the bucket, never through the
+  // Durable Object: it asks here first (no body), then records the file.
+  const sizeOf = (c: Context) => {
+    const size = Number(c.req.query("size"));
+    if (!Number.isSafeInteger(size) || size < 0)
+      throw new Error("Give the file's size in bytes");
+    return size;
+  };
+  app.get("/internal/factories/:id/blobs/:blob/check", (c) => {
+    const id = factory(c);
+    const blobId = BlobIdSchema.parse(c.req.param("blob"));
+    const size = sizeOf(c);
+    const kid = factories.kidOf(id);
+    if (factories.blob(id, blobId)) return c.json({ stored: true, kid });
+    factories.checkBlob(id, size);
+    return c.json({ stored: false, kid });
+  });
+  app.post("/internal/factories/:id/blobs/:blob", (c) => {
+    const id = factory(c);
+    const blobId = BlobIdSchema.parse(c.req.param("blob"));
+    const contentType = BlobTypeSchema.parse(c.req.query("type"));
+    const size = sizeOf(c);
+    if (!factories.blob(id, blobId)) {
+      factories.checkBlob(id, size);
+      factories.addBlob(id, blobId, contentType, size);
+    }
+    return c.json({ ok: true, id: blobId, size });
+  });
+  app.get("/internal/factories/:id/blobs/:blob", (c) => {
+    const id = factory(c);
+    const known = factories.blob(id, c.req.param("blob"));
+    if (!known) throw new Error("File not found");
+    return c.json({ ...known, sealed: Boolean(factories.kidOf(id)) });
   });
 
   // ---------------------------------------------------------------- GitHub
