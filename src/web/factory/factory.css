@@ -2563,6 +2563,10 @@ a.session-link:hover {
 .call > summary::-webkit-details-marker {
   display: none;
 }
+.call > summary {
+  /* A row tall enough to aim at: 24px or more. */
+  padding: 4px 0;
+}
 .step > summary {
   padding: 8px 12px;
   font-size: 14px;
@@ -2572,8 +2576,10 @@ a.session-link:hover {
 .call > summary::before {
   content: "▸";
   flex: none;
-  color: var(--faint);
-  font-size: 11px;
+  width: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
 }
 .step[open] > summary::before,
 .call[open] > summary::before {
@@ -2767,8 +2773,9 @@ a.session-link:hover {
   margin: 12px -4px 0;
   padding: 8px 4px 12px;
   /* Opaque, with a short fade above it, so the transcript never reads through. */
-  background: var(--card);
-  box-shadow: 0 -12px 12px -4px var(--card);
+  /* The surface it sits on: opaque over the transcript, invisible at rest. */
+  background: var(--ground);
+  box-shadow: 0 -12px 12px -4px var(--ground);
 }
 .session-dock:empty {
   display: none;
@@ -2845,7 +2852,18 @@ a.session-link:hover {
   padding: 14px 16px;
 }
 .reply-box .answer-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
   margin: 0;
+}
+.home-page textarea.field:disabled,
+.home-page input.field:disabled {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: not-allowed;
 }
 .reply-box textarea {
   width: 100%;

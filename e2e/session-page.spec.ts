@@ -413,6 +413,19 @@ test(
         "The owner replies to the stopped session",
         async () => {
           const reply = page.getByRole("form", { name: "Reply" });
+          // The label's two parts don't touch: a space, and a gap on screen.
+          const label = reply.locator("label");
+          await expect(label).toHaveText(
+            "Reply the session waits for its next message",
+          );
+          const gap = await label.evaluate((el) => {
+            const note = el.querySelector("span")!.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(el.firstChild!);
+            const word = range.getBoundingClientRect();
+            return note.top >= word.bottom - 1 ? 8 : note.left - word.right;
+          });
+          expect(gap).toBeGreaterThanOrEqual(6);
           await reply.getByRole("textbox").fill("Also check the build");
           await reply.getByRole("button", { name: "Send" }).click();
           await expect(
@@ -584,6 +597,20 @@ test(
             reply.getByRole("button", { name: "Send" }),
           ).toBeDisabled();
           await expect(reply.getByRole("textbox")).toBeDisabled();
+          // The off field looks off: the panel's grey, not the white of one to type in.
+          expect(
+            await reply
+              .getByRole("textbox")
+              .evaluate((el) => getComputedStyle(el).backgroundColor),
+          ).not.toBe("rgb(255, 255, 255)");
+          // The dock wears the page's ground, so at rest it can't be told from it.
+          const [dockBg, groundBg] = await page.evaluate(() => [
+            getComputedStyle(document.querySelector(".session-dock")!)
+              .backgroundColor,
+            getComputedStyle(document.querySelector(".home-page")!)
+              .backgroundColor,
+          ]);
+          expect(dockBg).toBe(groundBg);
           // Said once, not three ways.
           await expect(reply).not.toContainText("waits for its next message");
           // The reply box is in the page under the last message, not docked over it.

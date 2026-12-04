@@ -856,7 +856,7 @@ function ReplyBox({
       }}
     >
       <label htmlFor={replyId} className="answer-label">
-        Reply
+        Reply{" "}
         {session.connected && (
           <span>the session waits for its next message</span>
         )}
