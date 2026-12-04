@@ -1098,12 +1098,12 @@ const ROLE_EVENTS = {
 };
 
 // A role's model: the project's (its config's `models.roles`), but the builder's is the item's
-// own and the verifier's is always the other model from the builder's.
+// own and the verifier's is the config's, or else the other model from the builder's.
 const ROLE_MODEL = (item, r) =>
   r === "builder"
     ? (item.builderModel ?? P.models.roles.builder)
     : r === "verifier"
-      ? verifierModel(item)
+      ? (P.models.roles.verifier ?? verifierModel(item))
       : P.models.roles[r];
 
 function launch(item, { dryRun } = {}) {
@@ -1865,6 +1865,7 @@ const commands = {
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
     let next = apply(item, {
       type,
+      model: type === "verify-pass" ? ROLE_MODEL(item, "verifier") : undefined,
       sha: f.sha,
       pr: f.pr ? Number(f.pr) : undefined,
       detail: words(f.detail),
