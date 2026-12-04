@@ -1399,6 +1399,8 @@ const commands = {
     if (!item) throw new Error(`no item ${id}`);
     // A session in an item's workspace may send only its own role's events: a builder cannot
     // declare its own work verified. The owner and the bot, outside item workspaces, may send any.
+    // `--detail` with no text parses as true; a detail is always words.
+    if (f.detail === true) throw new Error("--detail needs its text");
     const caller = itemAt(s, process.cwd());
     if (caller) {
       const r = role(caller);
@@ -1904,7 +1906,7 @@ main: ${m.mainGreen} of the last finished CI runs green`);
           `\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`,
         );
         if (h.summary) console.log(`  ${h.summary}`);
-        if (h.detail) console.log(h.detail.replace(/^/gm, "    "));
+        if (h.detail) console.log(String(h.detail).replace(/^/gm, "    "));
       }
       return;
     }
