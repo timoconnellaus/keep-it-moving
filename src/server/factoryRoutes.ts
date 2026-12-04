@@ -480,6 +480,12 @@ export function factoryRoutes(deps: Deps) {
     queued(id);
     return c.json(deploy);
   });
+  app.post("/api/browser/factories/:id/fixes", async (c) => {
+    const id = factory(c);
+    const fix = factories.requestFix(id, await body(c));
+    queued(id);
+    return c.json(fix);
+  });
   app.post("/api/browser/factories/:id/gates/:gate/comments", async (c) => {
     const id = factory(c);
     const comment = factories.addComment(
