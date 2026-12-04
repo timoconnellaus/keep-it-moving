@@ -178,6 +178,22 @@ export function factoryRoutes(deps: Deps) {
       );
       return;
     }
+    if (message.type === "partial") {
+      // What the agent is typing, for the pages watching: never kept.
+      const { text } = message as { text?: unknown };
+      if (
+        typeof text !== "string" ||
+        data.length > SESSION_LIMITS.relayMessage ||
+        !sessions.hasContent(id, session)
+      )
+        return;
+      sessionSockets?.sendViewers(
+        id,
+        session,
+        JSON.stringify({ type: "partial", text }),
+      );
+      return;
+    }
     if (message.type !== "event") return;
     try {
       const applied = sessions.event(id, session, message.event);

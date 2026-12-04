@@ -134,7 +134,10 @@ describe("a factory's sessions", () => {
       content: "full",
       pendingApproval: null,
       snapshot: null,
+      turnStoppedAt: null,
     });
+    // The first turn starts with the session.
+    expect(session.turnStartedAt).toBe(session.startedAt);
     s.says(id, {
       type: "session.stopped",
       subtype: "success",
@@ -147,8 +150,15 @@ describe("a factory's sessions", () => {
       lastMessage: "Done",
       snapshot: { bytes: 120, lines: 8 },
     });
+    const stopped = session.turnStoppedAt;
+    expect(stopped).toEqual(expect.any(String));
     s.says(id, { type: "session.running" });
-    expect((await s.view(id)).sessions[0].state).toBe("live");
+    session = (await s.view(id)).sessions[0];
+    // The next message starts a new turn.
+    expect(session).toMatchObject({ state: "live", turnStoppedAt: null });
+    expect(Date.parse(session.turnStartedAt)).toBeGreaterThanOrEqual(
+      Date.parse(stopped),
+    );
     s.says(id, { type: "session.ended", code: 0, signal: null });
     session = (await s.view(id)).sessions[0];
     expect(session).toMatchObject({
@@ -393,6 +403,17 @@ describe("a factory's sessions", () => {
       { type: "lines", from: 12, lines: ["{}", "{}"] },
     ]);
     expect(two.socket.messages()).toHaveLength(1);
+    // What the agent is typing goes to the pages too.
+    s.hub.relayMessage(
+      id,
+      SESSION,
+      JSON.stringify({ type: "partial", text: "The slow tests are" }),
+    );
+    expect(one.socket.messages().at(-1)).toEqual({
+      type: "partial",
+      text: "The slow tests are",
+    });
+    expect(two.socket.messages()).toHaveLength(2);
     one.close();
     expect(watches()).toHaveLength(2);
     two.close();

@@ -60,9 +60,15 @@ import {
   waitingCount,
   mergeLines,
   sessionBadge,
-  settledWords,
   toolSummary,
-  transcript,
+  chat,
+  decisionWords,
+  sessionFigures,
+  modelName,
+  clockText,
+  thousands,
+  lineDiff,
+  firstSentence,
   moveBy,
   moveTo,
   parseRoute,
@@ -1550,6 +1556,8 @@ function session(overrides: Partial<FactorySession> = {}): FactorySession {
     connected: true,
     content: "full",
     startedAt: "2026-12-03T03:00:00Z",
+    turnStartedAt: "2026-12-03T03:10:00Z",
+    turnStoppedAt: "2026-12-03T03:20:00Z",
     updatedAt: "2026-12-03T03:20:00Z",
     lastMessage: "Done",
     pendingApproval: null,
@@ -1565,23 +1573,6 @@ function session(overrides: Partial<FactorySession> = {}): FactorySession {
 }
 
 describe("a session's transcript", () => {
-  it("shows messages and folded tool calls, without thinking, system lines or the control protocol", () => {
-    const entries = transcript(SESSION_LINES);
-    expect(entries.map((entry) => entry.kind)).toEqual([
-      "user",
-      "assistant",
-      "tool",
-      "stop",
-    ]);
-    expect(entries[2]).toMatchObject({
-      name: "Bash",
-      summary: "ls -la src",
-      output: "cli.ts\nweb",
-      error: false,
-    });
-    expect(JSON.stringify(entries)).not.toContain("secret plan");
-  });
-
   it("sums a tool call up by its command, file or pattern", () => {
     expect(toolSummary({ file_path: "/a/b.ts", content: "x" })).toBe("/a/b.ts");
     expect(toolSummary({ pattern: "TODO", path: "src" })).toBe("src");
@@ -1599,7 +1590,7 @@ describe("a session's transcript", () => {
     expect(heldThrough(lines)).toBe(5);
   });
 
-  it("names a session's state and who settled its last request", () => {
+  it("names a session's state", () => {
     expect(sessionBadge(session()).label).toBe("Stopped");
     expect(sessionBadge(session({ state: "live" })).label).toBe("Working");
     expect(sessionBadge(session({ state: "lost" })).label).toBe("Lost");
@@ -1617,16 +1608,6 @@ describe("a session's transcript", () => {
         }),
       ).label,
     ).toBe("Needs approval");
-    const last = { requestId: "r", tool: "Bash", at: "" };
-    expect(settledWords({ ...last, behavior: "allow", by: "orca" })).toBe(
-      "Allowed Bash in Orca",
-    );
-    expect(settledWords({ ...last, behavior: "deny", by: "owner" })).toBe(
-      "Denied Bash by you",
-    );
-    expect(settledWords({ ...last, behavior: "expired", by: null })).toMatch(
-      /expired/,
-    );
   });
 
   it("reads a session page's address, and words an approval that waits", () => {
@@ -1648,6 +1629,243 @@ describe("a session's transcript", () => {
     };
     expect(gateAction(thing)).toBe("Approve");
     expect(waitingNote(thing)).toBe("Builder needs approval: Bash");
+  });
+});
+
+const line = (value: object) => JSON.stringify(value);
+const said = (block: object, extra: object = {}, usage = { input_tokens: 0 }) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      model: "claude-opus-5-5",
+      content: [block],
+      usage,
+    },
+    parent_tool_use_id: null,
+    ...extra,
+  });
+const result = (id: string, content: string, is_error = false, extra = {}) =>
+  line({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: id, content, is_error }],
+    },
+    parent_tool_use_id: null,
+    ...extra,
+  });
+const bash = (id: string, command: string, extra: object = {}) =>
+  said({ type: "tool_use", id, name: "Bash", input: { command } }, extra);
+
+const CHAT_LINES = [
+  line({ type: "system", subtype: "init", model: "claude-opus-5-5" }),
+  line({ type: "user", message: { role: "user", content: "Fix the timeout" } }),
+  said({
+    type: "thinking",
+    thinking:
+      "I should find where the tool timeout is set first. Then change it.",
+  }),
+  bash("b1", "grep -rn timeout src/server"),
+  result("b1", "src/server/tools.ts:4"),
+  bash("b2", "rg timeout tests"),
+  result("b2", "nothing", true),
+  said({ type: "text", text: "Found it." }),
+  said({
+    type: "tool_use",
+    id: "e1",
+    name: "Edit",
+    input: {
+      file_path: "/work/kim/src/server/tools.ts",
+      old_string: "const a = 1;\n  timeout: 30000,\n}",
+      new_string: "const a = 1;\n  timeout: 60000,\n}",
+    },
+  }),
+  result("e1", "ok"),
+  said({
+    type: "tool_use",
+    id: "w1",
+    name: "Write",
+    input: { file_path: "/work/kim/notes.txt", content: "one\ntwo" },
+  }),
+  said({
+    type: "tool_use",
+    id: "td",
+    name: "TodoWrite",
+    input: {
+      todos: [
+        { content: "Find it", status: "completed" },
+        { content: "Fix it", status: "in_progress" },
+      ],
+    },
+  }),
+  said({
+    type: "tool_use",
+    id: "ag",
+    name: "Agent",
+    input: {
+      description: "Find callers of the timeout",
+      subagent_type: "Explore",
+      prompt: "Look",
+    },
+  }),
+  bash("sub1", "grep -rn callers src", { parent_tool_use_id: "ag" }),
+  result("sub1", "three", false, { parent_tool_use_id: "ag" }),
+  said({ type: "text", text: "Three callers." }, { parent_tool_use_id: "ag" }),
+  result("ag", "Three callers found"),
+  line({
+    type: "control_request",
+    request_id: "r1",
+    request: {
+      subtype: "can_use_tool",
+      tool_name: "Bash",
+      input: { command: "npm run build" },
+    },
+  }),
+  bash("b3", "npm run build"),
+  line({
+    type: "permission_decision",
+    request_id: "r1",
+    behavior: "deny",
+    by: "owner",
+    message: "Not now",
+  }),
+  result("b3", "Not now"),
+  said(
+    { type: "text", text: "Done." },
+    {},
+    {
+      input_tokens: 2_000,
+      cache_read_input_tokens: 40_000,
+      cache_creation_input_tokens: 10_000,
+    },
+  ),
+  line({ type: "result", subtype: "success", total_cost_usd: 0.4249 }),
+];
+// The refused call's result is an error.
+CHAT_LINES[CHAT_LINES.length - 3] = result("b3", "Not now", true);
+
+describe("a session's chat", () => {
+  it("counts a command's own permission error as failed, and only Claude's refusals as refused", () => {
+    const items = chat([
+      line({ type: "user", message: { role: "user", content: "Go" } }),
+      bash("x1", "./run.sh"),
+      result("x1", "bash: ./run.sh: Permission denied", true),
+      bash("x2", "git push"),
+      result("x2", "git@github.com: Permission denied (publickey).", true),
+      bash("x3", "curl -X POST localhost"),
+      result("x3", "curl: (7) Failed to connect: Connection refused", true),
+      bash("x4", "rm -rf dist"),
+      result(
+        "x4",
+        "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+        true,
+      ),
+      bash("x5", "npm publish"),
+      result(
+        "x5",
+        "Permission to use Bash with command npm publish has been denied.",
+        true,
+      ),
+    ]);
+    const step = items.find((item) => item.kind === "step")!;
+    expect(step).toMatchObject({ failed: 3, refused: 2 });
+    expect(
+      step.kind === "step" && step.tools.map((tool) => tool.refused),
+    ).toEqual([false, false, false, true, true]);
+  });
+
+  it("groups the main session's calls into steps between words", () => {
+    const items = chat(CHAT_LINES);
+    expect(items.map((item) => item.kind)).toEqual([
+      "user",
+      "thinking",
+      "step",
+      "assistant",
+      "step",
+      "assistant",
+      "stop",
+    ]);
+    const [first, second] = items.filter((item) => item.kind === "step");
+    expect(first).toMatchObject({
+      did: "Searched the code",
+      count: "2 commands",
+      failed: 1,
+      refused: 0,
+    });
+    expect(items[1]).toMatchObject({
+      text: "I should find where the tool timeout is set first.",
+    });
+    // The subagent's calls are inside it, not steps of their own.
+    expect(second).toMatchObject({ count: "5 calls", refused: 1, failed: 0 });
+    expect(second!.did).toBe(
+      "Changed files, updated the plan, asked a subagent and ran commands",
+    );
+    const agent = second!.tools.find((tool) => tool.name === "Agent")!;
+    expect(agent.description).toBe("Find callers of the timeout");
+    expect(agent.children!.map((child) => child.kind)).toEqual([
+      "tool",
+      "assistant",
+    ]);
+    expect(agent.output).toBe("Three callers found");
+    // The owner's refusal sits at the call it settled, with the reason.
+    const build = second!.tools.find((tool) => tool.id === "b3")!;
+    expect(build).toMatchObject({
+      refused: true,
+      decision: { allowed: false, by: "owner", reason: "Not now" },
+    });
+    expect(decisionWords(build.decision!)).toBe("Refused by you");
+    const edit = second!.tools[0]!;
+    expect(edit.diff).toEqual([
+      { kind: "same", text: "const a = 1;" },
+      { kind: "del", text: "  timeout: 30000," },
+      { kind: "ins", text: "  timeout: 60000," },
+      { kind: "same", text: "}" },
+    ]);
+    expect(second!.tools[1]!.diff).toEqual([
+      { kind: "ins", text: "one" },
+      { kind: "ins", text: "two" },
+    ]);
+    expect(second!.tools[2]!.todos).toEqual([
+      { content: "Find it", done: true },
+      { content: "Fix it", done: false },
+    ]);
+  });
+
+  it("treats an older Task call as a subagent, and drops lines of a parent it doesn't know", () => {
+    const items = chat([
+      said({
+        type: "tool_use",
+        id: "t",
+        name: "Task",
+        input: { description: "Look around", prompt: "x" },
+      }),
+      bash("x", "ls", { parent_tool_use_id: "t" }),
+      bash("y", "ls", { parent_tool_use_id: "nobody" }),
+    ]);
+    expect(items).toHaveLength(1);
+    const step = items[0] as Extract<(typeof items)[number], { kind: "step" }>;
+    expect(step.tools).toHaveLength(1);
+    expect(step.tools[0]!.shape).toBe("agent");
+    expect(step.tools[0]!.children).toHaveLength(1);
+  });
+
+  it("reads the status line's figures", () => {
+    expect(sessionFigures(CHAT_LINES)).toEqual({
+      cost: 0.4249,
+      context: 52_000,
+      model: "claude-opus-5-5",
+    });
+    expect(modelName("claude-opus-5-5")).toBe("Opus 5.5");
+    expect(modelName("claude-sonnet-4-5-20250929")).toBe("Sonnet 4.5");
+    expect(modelName("claude-opus-4-6[1m]")).toBe("Opus 4.6");
+    expect(modelName("claude-haiku-5-5")).toBe("Haiku 5.5");
+    expect(clockText(12_400)).toBe("12s");
+    expect(clockText(65_000)).toBe("1m 05s");
+    expect(clockText(2 * 3_600_000 + 3 * 60_000)).toBe("2h 03m");
+    expect(thousands(52_000)).toBe("52k");
+    expect(firstSentence("Plain words")).toBe("Plain words");
+    expect(lineDiff("a", "a")).toEqual([{ kind: "same", text: "a" }]);
   });
 });
 
@@ -1680,17 +1898,30 @@ describe("the session page", () => {
     const list = await screen.findByRole("region", { name: "Transcript" });
     expect(await within(list).findByText("files")).toBeInTheDocument();
     expect(list).toHaveTextContent("Build the **quote** screen");
-    expect(list).not.toHaveTextContent("secret plan");
+    // A thought is one line.
+    expect(list).toHaveTextContent("secret plan");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "Build the quote screen",
     );
     expect(screen.getByText("Live")).toBeInTheDocument();
-    // The tool call is one line until opened.
-    const tool = within(list).getByText("Bash").closest("details")!;
+    // The current step is open; its command's output folded under it.
+    const step = within(list).getByTestId("step");
+    expect(step).toHaveAttribute("open");
+    expect(step.querySelector("summary")).toHaveTextContent(
+      "Ran commands, 1 command",
+    );
+    const tool = within(step)
+      .getByText("ls -la src", { selector: "code" })
+      .closest("details")!;
     expect(tool).not.toHaveAttribute("open");
-    expect(tool).toHaveTextContent("ls -la src");
-    fireEvent.click(within(tool).getByText("Bash"));
+    fireEvent.click(within(tool).getByText("ls -la src", { selector: "code" }));
+    expect(tool).toHaveAttribute("open");
+    expect(tool).toHaveTextContent("1 more line");
+    expect(tool.querySelector(".call-script")).toHaveTextContent("echo more");
     expect(tool).toHaveTextContent("cli.ts");
+    expect(
+      screen.getByRole("group", { name: "Session status" }),
+    ).toHaveTextContent(/Working/);
     // Working: no reply box.
     expect(screen.queryByRole("form", { name: "Reply" })).toBeNull();
     // The page streams while open: the session's socket.
@@ -1767,7 +1998,8 @@ describe("the session page", () => {
     const card = await screen.findByRole("region", { name: "Approval needed" });
     expect(card).toHaveTextContent("Bash");
     expect(card).toHaveTextContent("Run the tests");
-    expect(card).toHaveTextContent('"command": "npm test"');
+    expect(card).toHaveTextContent("npm test");
+    expect(card).not.toHaveTextContent('"command"');
     fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
     await waitFor(() =>
       expect(calls).toContainEqual({
@@ -1792,7 +2024,7 @@ describe("the session page", () => {
         },
       }),
     );
-    // Settled: who settled it shows instead.
+    // Settled: the card goes; the decision shows at its call, in the transcript.
     await push(
       example({
         sessions: [
@@ -1809,10 +2041,124 @@ describe("the session page", () => {
         ],
       }),
     );
-    expect(await screen.findByText(/Denied Bash by you/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Approval needed" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByText(/Denied Bash by you/)).toBeNull();
+  });
+
+  it("draws each tool its own way, the current step open, and says the status", async () => {
+    snapshot = gzipSync(`${CHAT_LINES.join("\n")}\n`);
+    view = example({
+      sessions: [
+        session({ snapshot: { at: "", bytes: 1, lines: CHAT_LINES.length } }),
+      ],
+    });
+    render(<Session factory="fac" session="s1" />);
+    const list = await screen.findByRole("region", { name: "Transcript" });
+    await within(list).findByText("Done.");
+    const steps = within(list).getAllByTestId("step");
+    expect(steps.map((step) => step.hasAttribute("open"))).toEqual([
+      false,
+      true,
+    ]);
+    expect(steps[0]!.querySelector("summary")).toHaveTextContent(
+      "Searched the code, 2 commands, 1 failed",
+    );
+    expect(within(steps[1]!).getByText("1 refused")).toHaveClass("step-bad");
+    expect(steps[1]!.querySelector("del")).toHaveTextContent("timeout: 30000,");
+    expect(steps[1]!.querySelector("ins")).toHaveTextContent("timeout: 60000,");
+    expect(within(steps[1]!).getByText("src/server/tools.ts")).toBeTruthy();
     expect(
-      screen.queryByRole("region", { name: "Approval needed" }),
-    ).toBeNull();
+      within(steps[1]!).getByRole("checkbox", { name: "Find it" }),
+    ).toHaveAttribute("aria-checked", "true");
+    const agent = within(steps[1]!).getByTestId("subagent");
+    expect(agent.querySelector("summary")).toHaveTextContent(
+      "Find callers of the timeout",
+    );
+    expect(agent).not.toHaveAttribute("open");
+    expect(agent).toHaveTextContent("Three callers.");
+    expect(
+      within(steps[1]!).getByText("Refused by you:").closest("p"),
+    ).toHaveTextContent("Refused by you: Not now");
+    // The owner opens the first step: it stays open with the current one.
+    fireEvent.click(steps[0]!.querySelector("summary")!);
+    expect(steps[0]).toHaveAttribute("open");
+    const status = screen.getByRole("group", { name: "Session status" });
+    expect(status).toHaveTextContent("Waiting");
+    expect(status).toHaveTextContent("10m 00s this turn");
+    expect(status).toHaveTextContent("$0.42");
+    expect(status).toHaveTextContent("52k context");
+    expect(status).toHaveTextContent("Opus 5.5");
+    expect(status).not.toHaveTextContent("claude-opus");
+  });
+
+  it("shows a subagent's report once when it repeats its last words", async () => {
+    const lines = [
+      ...CHAT_LINES.slice(0, -1),
+      line({ type: "result", subtype: "success", total_cost_usd: 0.4249 }),
+    ];
+    const at = lines.findIndex((one) => one.includes("Three callers found"));
+    lines[at] = result("ag", "Three callers.");
+    snapshot = gzipSync(`${lines.join("\n")}\n`);
+    view = example({
+      sessions: [
+        session({ snapshot: { at: "", bytes: 1, lines: lines.length } }),
+      ],
+    });
+    render(<Session factory="fac" session="s1" />);
+    const agent = await screen.findByTestId("subagent");
+    expect(within(agent).getAllByText("Three callers.")).toHaveLength(1);
+  });
+
+  it("types the agent's words as they come, until its finished text lands", async () => {
+    snapshot = gzipSync(`${SESSION_LINES.join("\n")}\n`);
+    view = example({ sessions: [session({ state: "live" })] });
+    render(<Session factory="fac" session="s1" />);
+    const list = await screen.findByRole("region", { name: "Transcript" });
+    await within(list).findByText("files");
+    const live = sockets.find((socket) => socket.url.includes("/sessions/s1"))!;
+    await act(async () => {
+      live.onmessage?.({
+        data: JSON.stringify({ type: "partial", text: "The slow tests are" }),
+      });
+    });
+    expect(await within(list).findByText("The slow tests are")).toBeTruthy();
+    await act(async () => {
+      live.onmessage?.({
+        data: JSON.stringify({
+          type: "lines",
+          from: SESSION_LINES.length,
+          lines: [said({ type: "text", text: "The slow tests are fixed." })],
+        }),
+      });
+    });
+    expect(
+      await within(list).findByText("The slow tests are fixed."),
+    ).toBeTruthy();
+    expect(within(list).queryByText("The slow tests are")).toBeNull();
+  });
+
+  it("says a finished session can't be replied to, and a stopped one needs its relay", async () => {
+    view = example({ sessions: [session({ state: "ended" })] });
+    const { unmount } = render(<Session factory="fac" session="s1" />);
+    expect(
+      await screen.findByText(
+        "This session has finished. Replying to a finished session isn't possible from kim yet.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Reply" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    unmount();
+    view = example({
+      sessions: [session({ state: "stopped", connected: false })],
+    });
+    render(<Session factory="fac" session="s1" />);
+    const reply = await screen.findByRole("form", { name: "Reply" });
+    expect(within(reply).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(reply).toHaveTextContent("relay isn't connected");
   });
 
   it("says when a session sends no transcript", async () => {
