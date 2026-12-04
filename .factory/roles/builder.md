@@ -5,6 +5,10 @@ You build one item, in this workspace, as one PR.
 - **Build what the item says:** the issue and the examples the owner agreed (or the private brief
   in your prompt). Hidden scenarios will check your work. You can't see them, and the factory's
   home is closed to you. Build every example, including its edge cases.
+- **Build to the interface the examples assume.** Your prompt carries it, from the contract: the
+  operations, routes, components or commands the scenarios call, with their inputs and outputs.
+  Use those names and shapes as written. If one can't be built as written (it clashes with the
+  code or the agreed examples), don't build a near miss: ask the owner, or send `blocked`.
 - **Don't diverge.** If the item is wrong, ambiguous or impossible, stop. Ask the owner with
   `kim ask` (the interviewer skill), or say so in your final message. A guess the verifier
   bounces costs more than a question.
@@ -23,7 +27,10 @@ You build one item, in this workspace, as one PR.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
   `npm test` and `npm run build`. Run e2e only for the specs you touched.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
-  sandbox, so the factory runs it in your workspace under its own: `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command.
+  sandbox, and the machine runs only two browsers at once for every session and project, so the
+  factory waits for a free browser slot, then runs it in your workspace under its own sandbox:
+  `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command. The
+  guard refuses `npx playwright test` run directly and names the `factory browser` form.
 - **Open the PR against `main`.** Its body starts with the item, the agreed examples and how each
   is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
   `Reworks: #N`.

@@ -1,5 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -46,9 +52,14 @@ async function served() {
     await server.close();
     setTimeout(() => harness.sql.close(), 3_000).unref();
   });
-  const kim = async (account: AccountKey | null, ...args: string[]) => {
+  const kimWith = async (
+    extra: Record<string, string>,
+    account: AccountKey | null,
+    ...args: string[]
+  ) => {
     const env: Record<string, string | undefined> = {
       ...process.env,
+      ...extra,
       KEEP_IT_MOVING_URL: server.address,
       KEEP_IT_MOVING_TOKEN: "test",
       KEEP_IT_MOVING_NO_AUTO_UPDATE: "1",
@@ -64,7 +75,9 @@ async function served() {
     });
     return JSON.parse(stdout);
   };
-  return { harness, kim };
+  const kim = (account: AccountKey | null, ...args: string[]) =>
+    kimWith({}, account, ...args);
+  return { harness, kim, kimWith };
 }
 
 /**
@@ -100,6 +113,74 @@ function stateWithFiles() {
 }
 
 describe("kim factory", () => {
+  it("registers its webhook once: again updates the repo's hook, not adds one", async () => {
+    const { kim, kimWith } = await served();
+    const { id } = await kim(null, "factory", "create", "--title", "Kim");
+    // A stand-in gh: the repo's hooks in a file, and every call logged.
+    const bin = tempDir();
+    const hooks = join(bin, "hooks.json");
+    const calls = join(bin, "calls.log");
+    writeFileSync(hooks, "[]");
+    writeFileSync(calls, "");
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const input = args.includes("--input") ? fs.readFileSync(0, "utf8") : "";
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, input: input ? JSON.parse(input) : null }) + "\\n");
+const hooks = JSON.parse(fs.readFileSync(${JSON.stringify(hooks)}, "utf8"));
+const method = args[args.indexOf("-X") + 1];
+const save = () => fs.writeFileSync(${JSON.stringify(hooks)}, JSON.stringify(hooks));
+const config = (body) => ({ url: body.config.url, content_type: "json" });
+if (args.indexOf("-X") < 0) { console.log(JSON.stringify(hooks)); process.exit(0); }
+const body = JSON.parse(input);
+if (method === "POST") {
+  const hook = { id: hooks.length + 1, events: body.events, config: config(body) };
+  hooks.push(hook); save(); console.log(JSON.stringify(hook));
+} else {
+  const hook = hooks.find((h) => args[1].endsWith("/hooks/" + h.id));
+  hook.events = body.events; hook.config = config(body); save(); console.log(JSON.stringify(hook));
+}
+`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const register = () =>
+      kimWith(
+        env,
+        null,
+        "factory",
+        "webhook",
+        id,
+        "--register",
+        "--repo",
+        "me/app",
+      );
+    const first = await register();
+    expect(first.registered).toEqual({ repo: "me/app", hookId: 1 });
+    const second = await register();
+    expect(second.registered).toEqual({ repo: "me/app", hookId: 1 });
+    const repoHooks = JSON.parse(readFileSync(hooks, "utf8"));
+    expect(repoHooks).toEqual([
+      {
+        id: 1,
+        events: ["workflow_run", "pull_request", "push"],
+        config: { url: second.url, content_type: "json" },
+      },
+    ]);
+    const sent = readFileSync(calls, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(sent.at(-1).args.slice(0, 3)).toEqual([
+      "api",
+      "repos/me/app/hooks/1",
+      "-X",
+    ]);
+    expect(sent.at(-1).input.config.secret).toBe(second.secret);
+  }, 30_000);
+
   it("creates, pushes with files, and waits for the owner's events", async () => {
     const { harness, kim } = await served();
     const created = await kim(null, "factory", "create", "--title", "Kim");

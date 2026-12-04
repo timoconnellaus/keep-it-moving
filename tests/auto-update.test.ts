@@ -13,7 +13,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   acquireUpdateLock,
   autoUpdateBlocked,
+  belowMinimum,
+  checkForUpdate,
+  compareVersions,
   decideUpdate,
+  TOO_OLD_HINT,
   readUpdateState,
   UPDATE_LOCK_STALE_MS,
   updateLocked,
@@ -115,5 +119,44 @@ describe("the update state", () => {
     writeUpdateState(file, { checkedAt: 1, hint: true, failedBuild: "b" });
     writeUpdateState(file, { hint: undefined });
     expect(readUpdateState(file)).toEqual({ checkedAt: 1, failedBuild: "b" });
+  });
+});
+
+describe("the oldest CLI the site still serves", () => {
+  it("compares versions number by number", () => {
+    expect(compareVersions("0.1.0", "0.2.0")).toBeLessThan(0);
+    expect(compareVersions("0.10.0", "0.2.0")).toBeGreaterThan(0);
+    expect(compareVersions("0.2.0", "0.2.0")).toBe(0);
+    expect(compareVersions("1.0", "1.0.0")).toBe(0);
+  });
+
+  it("says a CLI below the site's minimum is too old, and one at it isn't", () => {
+    const site = { version: "0.2.0", build: "cccccccccccc", minimum: "0.2.0" };
+    expect(belowMinimum({ version: "0.1.0", build: "a" }, site)).toBe(true);
+    expect(belowMinimum({ version: "0.2.0", build: "a" }, site)).toBe(false);
+    // A site from before the minimum, or no newer build, says nothing.
+    expect(belowMinimum({ version: "0.1.0", build: "a" }, latest)).toBe(false);
+    expect(belowMinimum({ version: "0.1.0", build: "a" }, null)).toBe(false);
+    expect(TOO_OLD_HINT).toContain("run kim update");
+  });
+
+  it("reads the minimum from cli-version.json", async () => {
+    const stateFile = join(tempDir(), "update-check.json");
+    const found = await checkForUpdate({
+      base: "https://kim.test",
+      current: { version: "0.1.0", build: "aaaaaaaaaaaa" },
+      stateFile,
+      fetch: async () =>
+        Response.json({
+          version: "0.2.0",
+          build: "cccccccccccc",
+          minimum: "0.2.0",
+        }),
+    });
+    expect(found).toEqual({
+      version: "0.2.0",
+      build: "cccccccccccc",
+      minimum: "0.2.0",
+    });
   });
 });

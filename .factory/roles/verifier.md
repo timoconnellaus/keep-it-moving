@@ -8,9 +8,15 @@ model from the builder. Don't trust its PR description: check.
 2. **Run the scenarios:** `factory scenarios <id>`. This runs the owner's examples as tests, from
    a clean checkout, by script. You don't see them; you get pass or fail and, on a fail, the
    failing step's whole output: every failing test's name and message. A fail is a bounce, and
-   your findings name every failing example, not just the last.
+   your findings name every failing example, not just the last. To run an e2e journey yourself,
+   use `factory browser e2e <spec> --project=desktop --project=phone`: it waits for one of the
+   machine's browser slots (the guard refuses `npx playwright test` run directly).
 3. **Read the diff against the item** (`gh pr diff <N>`):
    - Every agreed example is met, and nothing outside the item was changed.
+   - The build has the interface the examples assume (in your prompt, from the contract's
+     `interface.md`): its names, inputs and outputs, as written. A scenario that fails because the
+     build named or shaped it differently is a bounce; one that calls something `interface.md`
+     doesn't name is the contract's (step 4).
    - It follows the code around it: routes through the hub's router and store, shared schemas in
      `src/shared`, the CLI a thin client, one user's data never reachable by another, no secret
      in code or logs.

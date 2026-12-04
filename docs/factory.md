@@ -110,6 +110,7 @@ An item that waits at a gate the owner has decided (in the current round) is no 
 
 - `stations[]`: `{ id, label (text), terminal }`, in floor order. Terminal stations (done, dropped) hold finished items: the floor shows the last few and "Show N more".
 - `line`: `{ state: "running" | "stopped", reason (text|null), since, parallel, working }`: "Running · 3 at a time · 3 sessions working now".
+- `machine` (or null): the machine the engine runs on, which every project on it shares. `{ pools[]: { name (text), size, running, waiting }, sessions: { busy, max } | null }`: each slot pool (heavy commands such as e2e or integration tests wait for a slot in theirs) and the items every project works against the machine's cap. The line bar shows it after the line's detail: "Sessions 18 of 20 on this machine · heavy: 3 running, 1 waiting · browser: 1 running".
 - `measures`: `{ window (text, "last 30 days"), list[]: { id, label, value, detail } }` (all text but `id`): the four tiles.
 - `items[]`:
   - `id` ("F-112"), `title`, `kind` (text: feature, bug, change, factory…), `station`, `activity` (the line under the title: "Walkthrough recorded in 3 parts"), `updatedAt`.
@@ -185,7 +186,7 @@ const url = URL.createObjectURL(
 );
 ```
 
-Use the object URL for `<video>` and `<img>`. Frame an HTML mockup with `srcdoc` and `sandbox="allow-scripts"` (never `allow-same-origin`), as encrypted interviews frame their mockups. Blob ids are hashes of the files, so a fetched blob can be cached for the page's life. Videos are about 1.25 MB a part; files are at most 25 MB.
+Use the object URL for `<video>` and `<img>`. Frame an HTML mockup with `srcdoc` and `sandbox="allow-scripts"` (never `allow-same-origin`), as encrypted interviews frame their mockups. Blob ids are hashes of the files, so a fetched blob can be cached for the page's life. The Worker serves it from the bucket after asking the hub that the file is this factory's; it never passes through the hub. Videos are about 1.25 MB a part; files are at most 25 MB.
 
 ## Live updates
 
@@ -280,26 +281,28 @@ The engine talks to kim only through the CLI (`kim factory --help`):
 
 ```sh
 kim factory create                         # in the repo: its project's factory (once)
-kim factory webhook --register             # GitHub webhook for CI, PRs and pushes, via `gh api`
+kim factory webhook --register             # GitHub webhook for CI, PRs and pushes, via `gh api` (again: updates it)
 kim factory push --file state.json         # after every change: the whole state
 kim factory wait --ack <cursor>            # blocks until events; prints {factory, cursor, events}
 ```
 
-`push` reads the snapshot above. Where a gate needs a file, write `"file": "<path>"` (relative to the JSON) instead of `"blob"`: the CLI seals it with the factory's key, uploads it once (its id is a hash of the file) and puts the `blob` in its place. A push replaces everything, gates included, so the engine keeps its open gates in its own state. History is the engine's to trim: the snapshot is one row of at most 1.9 MB (a few hundred items with their last few dozen events fit easily).
+`push` reads the snapshot above. Where a gate needs a file, write `"file": "<path>"` (relative to the JSON) instead of `"blob"`: the CLI seals it with the factory's key, uploads it once (its id is a hash of the file) and puts the `blob` in its place. One `POST …/blobs/missing` asks which of a push's files the factory lacks, the CLI keeps each file's hash by its size and modified time (`factory-file-hashes.json` in its config folder), and an upload that fails on the way is sent once more. `PUT …/blobs/<blob>` streams to the bucket from the Worker: it asks the hub first, with no body (the factory is the caller's, there is room, the file isn't there already), then has it record the file, so the hub never reads a file's bytes. A push replaces everything, gates included, so the engine keeps its open gates in its own state. History is the engine's to trim: the snapshot is one row of at most 1.9 MB (a few hundred items with their last few dozen events fit easily).
 
 `wait` hibernates on a WebSocket until there is an event, then prints them. Events stay until acknowledged: pass the last `cursor` as `--ack` on the next wait (or `kim factory ack <cursor>`), so an engine that was offline gets everything on reconnect. The newest wait replaces an older one. Events:
 
-| Type                                                                             | Payload                                                                                                                                                                       |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gate.decided`                                                                   | `{ gate, item, type, round, decision, option, comment, comments: [{ part, width, seconds, text }] }` (a decision gate: `decision: "choose"`, `option` its id, `comments: []`) |
-| `ranking.changed`                                                                | `{ stages: [all stage ids, in the order to work them], ranked: [the owner's ranking] }`                                                                                       |
-| `line.stopped` / `line.running`                                                  | `{ reason }` / `{}`                                                                                                                                                           |
-| `deploy.requested`                                                               | `{ waiting: [item ids] }` (what the owner saw waiting; the engine deploys what waits when it runs)                                                                            |
-| `github.check_suite`, `github.check_run`, `github.workflow_run` (completed only) | `{ name, sha, branch, conclusion, prs: [numbers] }` (`runId` for a workflow run)                                                                                              |
-| `github.pull_request` (closed only)                                              | `{ action, pr, merged, sha, branch, base, mergeSha }`                                                                                                                         |
-| `github.push` (to the default branch only)                                       | `{ branch, sha, before }`                                                                                                                                                     |
+| Type                                       | Payload                                                                                                                                                                       |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gate.decided`                             | `{ gate, item, type, round, decision, option, comment, comments: [{ part, width, seconds, text }] }` (a decision gate: `decision: "choose"`, `option` its id, `comments: []`) |
+| `ranking.changed`                          | `{ stages: [all stage ids, in the order to work them], ranked: [the owner's ranking] }`                                                                                       |
+| `line.stopped` / `line.running`            | `{ reason }` / `{}`                                                                                                                                                           |
+| `deploy.requested`                         | `{ waiting: [item ids] }` (what the owner saw waiting; the engine deploys what waits when it runs)                                                                            |
+| `github.workflow_run` (completed only)     | `{ name, sha, branch, conclusion, prs: [numbers], runId }`                                                                                                                    |
+| `github.pull_request` (closed only)        | `{ action, pr, merged, sha, branch, base, mergeSha }`                                                                                                                         |
+| `github.push` (to the default branch only) | `{ branch, sha, before }`                                                                                                                                                     |
 
 Each event is `{ id, type, at, payload }`, and the CLI opens sealed fields before printing.
+
+The webhook subscribes to `workflow_run`, `pull_request` and `push` only: one CI event a run (a check suite and its check runs would repeat it). The Worker drops any delivery that isn't in the table above (a check run, a workflow requested, a PR opened, a push to another branch, GitHub's ping) before it reaches the hub. `kim factory webhook --register` run again (as `factory kim --init` does) moves the repo's existing hook to the new address, secret and events rather than adding a second one. GitHub events come in bursts, so the hub holds a burst's first for 3 seconds and the rest join it: a waiting engine gets them as one batch, and the next event after that starts a new burst.
 
 ## Limits
 

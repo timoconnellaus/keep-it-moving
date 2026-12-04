@@ -12,6 +12,9 @@ import {
   STATIONS,
   waitingBehind,
 } from "./machine.mjs";
+import { machineBusy } from "./project.mjs";
+import { poolStatus } from "./slots.mjs";
+import { sessionsCap } from "./store.mjs";
 import { workspaceTokens } from "./tokens.mjs";
 
 export const LABELS = {
@@ -512,9 +515,45 @@ function toDeploy(state, items) {
   };
 }
 
+// The machine every project shares (README.md, "Slots"): each slot pool (its size, how many run
+// and wait now) and the sessions every project works, against the machine's cap. Read from the
+// engine's home when the caller doesn't give it; null when it can't be read.
+export function machineNow(state) {
+  try {
+    return {
+      pools: poolStatus(state),
+      sessions: {
+        busy: machineBusy({ kim: state.kim?.id ?? null, state }).busy,
+        max: sessionsCap(),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function toMachine(m) {
+  if (!m) return null;
+  return {
+    pools: (m.pools ?? []).slice(0, 20).map((p) => ({
+      name: cut(p.name, 30),
+      size: p.size,
+      running: p.running,
+      waiting: p.waiting,
+    })),
+    sessions: m.sessions
+      ? { busy: m.sessions.busy, max: m.sessions.max }
+      : null,
+  };
+}
+
 // The whole snapshot. `plan` is { stages (stage-status's summarise), ranking, pulls } from the
-// factory's stagePlan; `measures` is measures.mjs's result, or null when it couldn't be read.
-export function toSnapshot(state, { plan, measures = null, repo = null }) {
+// factory's stagePlan; `measures` is measures.mjs's result, or null when it couldn't be read;
+// `machine` is machineNow's (read now when not given).
+export function toSnapshot(
+  state,
+  { plan, measures = null, repo = null, machine = machineNow(state) },
+) {
   const gates = state.gates ?? {};
   const pulls = plan.pulls ?? {};
   const items = Object.values(state.items ?? {});
@@ -537,6 +576,7 @@ export function toSnapshot(state, { plan, measures = null, repo = null }) {
       terminal: TERMINAL.has(id),
     })),
     line: toLine(state),
+    machine: toMachine(machine),
     measures: toMeasures(measures),
     items: kept.map((i) =>
       toItem(i, { gates, repo, pulls, items, stages: plan.stages ?? [] }),

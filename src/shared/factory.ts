@@ -338,6 +338,34 @@ function schemas(text: Text) {
       /** Agent sessions working now. */
       working: z.number().int().min(0).max(1_000).nullable().default(null),
     }),
+    /**
+     * The machine the engine runs on, shared by every project on it: each
+     * slot pool (how many of its runs go at once, how many run and wait now)
+     * and the items every project works, against the machine's cap.
+     */
+    machine: z
+      .object({
+        pools: z
+          .array(
+            z.object({
+              name: text(30),
+              size: z.number().int().min(0).max(1_000),
+              running: z.number().int().min(0).max(1_000),
+              waiting: z.number().int().min(0).max(10_000),
+            }),
+          )
+          .max(20)
+          .default([]),
+        sessions: z
+          .object({
+            busy: z.number().int().min(0).max(10_000),
+            max: z.number().int().min(0).max(10_000),
+          })
+          .nullable()
+          .default(null),
+      })
+      .nullable()
+      .default(null),
     measures: z
       .object({
         window: text(100).nullable().default(null),

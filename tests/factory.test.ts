@@ -700,7 +700,22 @@ describe("GitHub webhooks", () => {
     );
   };
 
+  const workflowRun = (overrides: Record<string, unknown> = {}) => ({
+    action: "completed",
+    workflow_run: {
+      id: 41,
+      name: "CI",
+      head_sha: "abc1234",
+      head_branch: "factory/f-112",
+      conclusion: "failure",
+      pull_requests: [{ number: 702 }],
+      ...overrides,
+    },
+    repository: { full_name: "example/app", default_branch: "main" },
+  });
+
   it("queues what the engine needs from signed deliveries", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const { app, call, create } = setup();
     const id = await create();
     const hook = (
@@ -709,43 +724,44 @@ describe("GitHub webhooks", () => {
     expect(hook.url).toBe(
       `https://interviewer.test/hooks/github/${hook.hookId}`,
     );
-    expect(hook.events).toContain("check_suite");
-    const suite = {
-      action: "completed",
-      check_suite: {
-        head_sha: "abc1234",
-        head_branch: "factory/f-112",
-        conclusion: "failure",
-        pull_requests: [{ number: 702 }],
-        app: { slug: "github-actions" },
-      },
-      repository: { full_name: "example/app" },
-    };
+    // One CI event a run, PRs and pushes.
+    expect(hook.events).toEqual(["workflow_run", "pull_request", "push"]);
+    const run = workflowRun();
     const bad = await deliver(
       app,
       hook.hookId,
       hook.secret,
-      "check_suite",
-      suite,
+      "workflow_run",
+      run,
       "d1",
       "wrong",
     );
     expect(bad.status).toBe(401);
     expect(
-      (await deliver(app, hook.hookId, hook.secret, "check_suite", suite, "d2"))
+      (await deliver(app, hook.hookId, hook.secret, "workflow_run", run, "d2"))
         .status,
     ).toBe(200);
     // A redelivery is queued once.
     expect(
       await (
-        await deliver(app, hook.hookId, hook.secret, "check_suite", suite, "d2")
+        await deliver(app, hook.hookId, hook.secret, "workflow_run", run, "d2")
       ).json(),
     ).toMatchObject({ duplicate: true });
-    const started = await deliver(app, hook.hookId, hook.secret, "check_run", {
-      action: "created",
-      check_run: {},
-    });
-    expect(await started.json()).toMatchObject({ ignored: "check_run" });
+    // A check suite or run says again what the workflow run said.
+    for (const [name, payload] of [
+      ["check_run", { action: "created", check_run: {} }],
+      [
+        "check_suite",
+        { action: "completed", check_suite: { conclusion: "success" } },
+      ],
+      ["workflow_run", { ...run, action: "requested" }],
+      ["pull_request", { action: "opened", pull_request: { number: 1 } }],
+    ] as const)
+      expect(
+        await (
+          await deliver(app, hook.hookId, hook.secret, name, payload)
+        ).json(),
+      ).toMatchObject({ ignored: name });
     await deliver(app, hook.hookId, hook.secret, "pull_request", {
       action: "closed",
       pull_request: {
@@ -756,23 +772,24 @@ describe("GitHub webhooks", () => {
         merge_commit_sha: "def5678",
       },
     });
-    const { events } = (
-      await call("GET", `/api/sessions/factories/${id}/events`)
-    ).json();
+    const events = async () =>
+      (await call("GET", `/api/sessions/factories/${id}/events`)).json()
+        .events as Array<{ type: string; payload: unknown }>;
+    // Held while the burst settles.
+    expect(await events()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(
-      events.map((event: { type: string; payload: unknown }) => [
-        event.type,
-        event.payload,
-      ]),
+      (await events()).map((event) => [event.type, event.payload]),
     ).toEqual([
       [
-        "github.check_suite",
+        "github.workflow_run",
         {
-          name: "github-actions",
+          name: "CI",
           sha: "abc1234",
           branch: "factory/f-112",
           conclusion: "failure",
           prs: [702],
+          runId: 41,
         },
       ],
       [
@@ -791,9 +808,74 @@ describe("GitHub webhooks", () => {
     // A new secret retires the old address.
     await call("POST", `/api/sessions/factories/${id}/webhook`);
     expect(
-      (await deliver(app, hook.hookId, hook.secret, "check_suite", suite))
+      (await deliver(app, hook.hookId, hook.secret, "workflow_run", run))
         .status,
     ).toBe(404);
+  });
+
+  it("wake a waiting engine once a burst, 3 s after its first event", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { app, agents, call, create } = setup();
+    const id = await create();
+    const hook = (
+      await call("POST", `/api/sessions/factories/${id}/webhook`)
+    ).json();
+    const wait = async (ack?: number) => {
+      const response = await app.fetch(
+        new Request(
+          `https://hub/api/sessions/factories/${id}/socket?timeout=60000${ack === undefined ? "" : `&ack=${ack}`}`,
+          { headers: { upgrade: "websocket" } },
+        ),
+      );
+      expect(response.status).toBe(200);
+      return agents.all.at(-1)!;
+    };
+    const send = (name: string, payload: unknown) =>
+      deliver(app, hook.hookId, hook.secret, name, payload);
+    const push = (sha: string) => ({
+      ref: "refs/heads/main",
+      after: sha,
+      before: "b0",
+      repository: { default_branch: "main" },
+    });
+    const types = (socket: Awaited<ReturnType<typeof wait>>) =>
+      socket
+        .messages()
+        .map((batch: { events: Array<{ type: string }> }) =>
+          batch.events.map((event) => event.type),
+        );
+
+    // One CI run finishing: one batch.
+    const first = await wait();
+    await send("workflow_run", workflowRun({ conclusion: "success" }));
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(first.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(types(first)).toEqual([["github.workflow_run"]]);
+
+    // Five events within 3 s: one batch, 3 s after the first.
+    const second = await wait(first.messages()[0].cursor);
+    for (let n = 0; n < 5; n++) {
+      await send("push", push(`s${n}`));
+      if (n < 4) await vi.advanceTimersByTimeAsync(700);
+    }
+    expect(second.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    const [burst] = second.messages();
+    expect(second.messages()).toHaveLength(1);
+    expect(
+      burst.events.map(
+        (event: { payload: { sha: string } }) => event.payload.sha,
+      ),
+    ).toEqual(["s0", "s1", "s2", "s3", "s4"]);
+
+    // Once a burst is the engine's, the next event starts a new one.
+    const third = await wait(burst.cursor);
+    await send("push", push("s5"));
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(third.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(types(third)).toEqual([["github.push"]]);
   });
 
   it("keeps only pushes to the default branch", () => {
@@ -809,6 +891,11 @@ describe("GitHub webhooks", () => {
       payload: { branch: "main", sha: "a1", before: "b2" },
     });
     expect(push("refs/heads/feature")).toBeNull();
+    // One CI event a run: check suites and runs repeat the workflow run.
+    for (const name of ["check_suite", "check_run"])
+      expect(
+        githubEvent(name, { action: "completed", [name]: { head_sha: "c3" } }),
+      ).toBeNull();
     expect(
       githubEvent("workflow_run", {
         action: "completed",

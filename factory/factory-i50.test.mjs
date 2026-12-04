@@ -196,6 +196,11 @@ function writeScenarios(hidden, scenarios, commands) {
     join(dir, "manifest.json"),
     JSON.stringify({ files, commands }),
   );
+  // The contract's interface.md, which contract-ok needs (i63).
+  writeFileSync(
+    join(dir, "interface.md"),
+    "# Interface\n\n- `app.run(input)` returns the result.\n",
+  );
 }
 
 const contractOk = [

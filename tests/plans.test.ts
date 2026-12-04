@@ -68,14 +68,14 @@ describe("the Free plan's live interviews", () => {
     expect(agents.all.every((socket) => !socket.closed)).toBe(true);
   });
 
-  it("refuses the older HTTP waits the same way", async () => {
+  it("tells an older CLI's HTTP waits to update, not about the plan", async () => {
     const { sessions, watch, call } = setup();
     for (const session of sessions.slice(0, 3)) await watch(session.id);
     const id = sessions[3]!.id;
     for (const path of ["wait?timeout=0", "events/next?timeout=0", "attach"]) {
       const response = await call("GET", `/api/sessions/${id}/${path}`);
-      expect(response.statusCode).toBe(402);
-      expect(response.json().code).toBe("plan_limit");
+      expect(response.statusCode).toBe(410);
+      expect(response.json().error).toContain("kim update");
     }
   });
 
