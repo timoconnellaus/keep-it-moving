@@ -640,12 +640,15 @@ function transition(item, e) {
 // another stage waits on (`pulls`, from plan.mjs) takes that stage's rank and goes before its
 // own steps.
 export function order(items, ranking = [], pulls = {}) {
+  // A step pulled for an issue (its pull is "#<n>", plan.mjs) goes before every ranked stage.
   const pos = (stage) =>
     stage === undefined
       ? 0
-      : ranking.includes(stage)
-        ? ranking.indexOf(stage)
-        : 1000 + stage;
+      : typeof stage === "string"
+        ? -1
+        : ranking.includes(stage)
+          ? ranking.indexOf(stage)
+          : 1000 + stage;
   const rank = (i) => {
     const kind = { bug: 0, factory: 1 }[i.kind] ?? 2;
     const urgent = i.urgent ? 0 : 1;

@@ -33,6 +33,11 @@ rules there are the factory's. If they conflict with anything in your memory, th
      `factory rework <source item> --by <issue> --cause <class>` once the cause is known.
    - **Something that shouldn't be public before it ships** (a security fix): a private brief,
      `factory add brief <id>`.
+   - **An issue that needs a stage step built first** (split from a step, or built on its model)
+     gets a line of its own in its body when you create it: `Needs: stage 89 step 5` (several
+     comma-separated; `Needs: stage 89` for a whole stage). The factory holds it until those
+     steps are built and feeds it then, so never drop and re-add it by hand. `factory add issue`
+     refuses a step no spec has, and a Needs: line it can't read.
 
 ## Running the line
 

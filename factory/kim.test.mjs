@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { mockupGate, mockupRound } from "./gates.mjs";
 import { gateFiles, ownerEvent, toSnapshot } from "./kim.mjs";
 import { apply, newItem, STATIONS } from "./machine.mjs";
+import { planOf } from "./plan.mjs";
 
 const step = (id, state, text) => ({ id, state, text, needs: [] });
 const plan = {
@@ -406,4 +407,56 @@ test("history: a built the coordinator let through without the project's checks 
     h.map((e) => e.title),
     ["Built", "CI fix pushed, checks skipped"],
   );
+});
+
+test("a queued issue that waits on a step not yet built says so, and the step shows it is pulled for the issue (issue #48)", () => {
+  const waiting = newItem({
+    id: "i720",
+    kind: "change",
+    title: "Parties' screens",
+    source: { issue: 720 },
+  });
+  const snap = toSnapshot(
+    { items: { i720: waiting }, ranking: [91], line: "running", parallel: 1 },
+    {
+      plan: {
+        ...plan,
+        pulls: { 89.1: "#720" },
+        waits: { i720: "waits on 89.1" },
+      },
+    },
+  );
+  const item = snap.items.find((i) => i.id === "i720");
+  assert.equal(item.activity, "Waits on 89.1");
+  assert.ok(item.tags.includes("Waits on 89.1"));
+  const s89 = snap.stages.find((s) => s.id === "89");
+  const st1 = s89.steps.find((x) => String(x.id) === "1");
+  assert.equal(st1.state, "pulled");
+  assert.equal(st1.note, "Pulled forward for issue #720");
+  assert.equal(s89.notes[0].detail, "built now, for issue #720");
+});
+
+test("an open issue feed hasn't added yet still pulls its step forward on the floor, through the factory's plan (issue #48)", () => {
+  const state = {
+    items: {},
+    ranking: [91],
+    line: "running",
+    parallel: 1,
+    issueNeeds: [
+      {
+        issue: 720,
+        title: "Parties' screens",
+        needs: [{ stage: 89, step: "1", raw: "89.1" }],
+      },
+    ],
+  };
+  const snap = toSnapshot(state, {
+    plan: planOf(state, plan.stages, [91]),
+  });
+  const s89 = snap.stages.find((s) => s.id === "89");
+  const st1 = s89.steps.find((x) => String(x.id) === "1");
+  assert.equal(st1.state, "pulled");
+  assert.equal(st1.note, "Pulled forward for issue #720");
+  // Its stage goes before the ranked one, as feed works.
+  assert.deepEqual(snap.stages.map((s) => s.id).slice(0, 2), ["89", "91"]);
 });

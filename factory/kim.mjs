@@ -176,8 +176,9 @@ function finishedAt(item) {
   );
 }
 
-// The line under the item's title: what happens to it now.
-function activity(item) {
+// The line under the item's title: what happens to it now. `waits` is what a queued issue waits
+// on (a step not yet built, issue #48).
+function activity(item, waits = null) {
   if (item.waiting) {
     const on = WAITS_ON[item.waiting.class];
     return cut(
@@ -186,6 +187,7 @@ function activity(item) {
     );
   }
   if (item.station === "deployable") return "Merged · waiting to deploy";
+  if (waits && item.station === "queued") return cut(cap(waits), 500);
   const last = item.history?.at(-1);
   const title = EVENTS[last?.event]?.[0] ?? cap(last?.event ?? "");
   const r = role(item);
@@ -210,13 +212,24 @@ function prOf(item, repo) {
   };
 }
 
-function toItem(item, { gates, repo, pulls, items = [], stages = [] }) {
+// Who a step is pulled forward for: a stage, or an issue that waits on it ("#720").
+const pulledForText = (v) =>
+  typeof v === "number" ? `Stage ${v}` : `issue ${v}`;
+
+function toItem(
+  item,
+  { gates, repo, pulls, waits = {}, items = [], stages = [] },
+) {
   const pulledFor =
     item.source?.stage === undefined
       ? undefined
       : pulls[`${item.source.stage}.${item.source.step}`];
+  const waitsFor = item.station === "queued" ? (waits[item.id] ?? null) : null;
   const tags = [
-    pulledFor === undefined ? null : `Pulled forward for Stage ${pulledFor}`,
+    pulledFor === undefined
+      ? null
+      : `Pulled forward for ${pulledForText(pulledFor)}`,
+    waitsFor ? cut(cap(waitsFor), 100) : null,
     item.screens ? "Screens" : null,
     item.urgent ? "Urgent" : null,
   ].filter(Boolean);
@@ -265,7 +278,7 @@ function toItem(item, { gates, repo, pulls, items = [], stages = [] }) {
     title: cut(item.title, 300),
     kind: cut(item.kind, 50),
     station: item.station,
-    activity: activity(item),
+    activity: activity(item, waitsFor),
     updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
     // How long it has run and what its sessions used, for its card.
     startedAt: item.history?.[0]?.at ?? null,
@@ -313,8 +326,8 @@ const stepTitle = (text) => {
   return first.length > 300 ? `${first.slice(0, 299)}…` : first;
 };
 
-// Every unfinished stage, in the order the factory works them: the ranking (started stages
-// first, plan.mjs), then the rest by number. Each step is built, building (an open item),
+// Every unfinished stage, in the order the factory works them: a stage with a step pulled for
+// an issue, the ranking (started stages first, plan.mjs), then the rest by number. Each step is built, building (an open item),
 // pulled (forward, for a better-ranked stage) or not built.
 function toStages(state, { stages, ranking, pulls }) {
   const open = new Set(
@@ -325,8 +338,18 @@ function toStages(state, { stages, ranking, pulls }) {
       .map((i) => `${i.source.stage}.${i.source.step}`),
   );
   const unfinished = stages.filter((s) => s.built < s.total);
+  // A stage with a step pulled for an issue (issue #48: "#720") goes first, as feed works it.
+  const forIssue = new Set(
+    Object.entries(pulls)
+      .filter(([, v]) => typeof v === "string")
+      .map(([k]) => Number(k.split(".")[0])),
+  );
   const pos = (s) =>
-    ranking.includes(s.stage) ? ranking.indexOf(s.stage) : 1000 + s.stage;
+    forIssue.has(s.stage)
+      ? -1
+      : ranking.includes(s.stage)
+        ? ranking.indexOf(s.stage)
+        : 1000 + s.stage;
   const sorted = [...unfinished].sort((a, b) => pos(a) - pos(b));
   const byStage = new Map(stages.map((s) => [s.stage, s]));
   const title = (stage, step) =>
@@ -349,7 +372,7 @@ function toStages(state, { stages, ranking, pulls }) {
                 : "not-built";
         const note =
           pulls[k] !== undefined && state !== "built"
-            ? `Pulled forward for Stage ${pulls[k]}`
+            ? `Pulled forward for ${pulledForText(pulls[k])}`
             : st.state === "unclear"
               ? "Its state in the spec is unclear"
               : null;
@@ -370,7 +393,7 @@ function toStages(state, { stages, ranking, pulls }) {
           return {
             label: `Step ${step} pulled forward`,
             title: cut(title(s.stage, step), 300),
-            detail: `built now, for Stage ${forStage}`,
+            detail: `built now, for ${pulledForText(forStage)}`,
           };
         }),
       ...Object.entries(pulls)
@@ -551,7 +574,7 @@ function toMachine(m) {
 }
 
 // The whole snapshot. `plan` is { stages (stage-status's summarise), ranking, pulls } from the
-// factory's stagePlan; `measures` is measures.mjs's result, or null when it couldn't be read;
+// factory's stagePlan (`waits`: what each queued issue waits on, by item id); `measures` is measures.mjs's result, or null when it couldn't be read;
 // `machine` is machineNow's (read now when not given).
 export function toSnapshot(
   state,
@@ -582,7 +605,14 @@ export function toSnapshot(
     machine: toMachine(machine),
     measures: toMeasures(measures),
     items: kept.map((i) =>
-      toItem(i, { gates, repo, pulls, items, stages: plan.stages ?? [] }),
+      toItem(i, {
+        gates,
+        repo,
+        pulls,
+        waits: plan.waits ?? {},
+        items,
+        stages: plan.stages ?? [],
+      }),
     ),
     stages: toStages(state, {
       stages: plan.stages ?? [],

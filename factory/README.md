@@ -255,6 +255,34 @@ the next queued item, or else adds and starts the next of the open `factory` iss
 steps of ranked stages (and the steps pulled for them). Screen steps wait until screens are
 proved on small fixes: `factory screens proved` lets them in.
 
+**An issue can wait on a stage step** (`plan.mjs`, `parseNeeds`). A `factory` issue split from a
+step, or built on one, says what it needs with a line in its body in the specs' grammar:
+`Needs: stage 89 step 5` (several comma-separated: `Needs: stage 89 step 5, stage 78 step 2`,
+or `89.5, 78.2`; `step 5 of stage 89`; a whole stage, `stage 89`, is every step of it not yet
+built or superseded). A line starting `Depends on stage 89 step 5` counts too, and a `Needs:`
+with nothing after it reads the list on the lines below it; the grammar quoted mid-sentence
+doesn't. A `Needs:` line that names a stage or step but can't be read (`Needs: step 5`) holds the
+issue rather than letting it through. Until every step it names is `built` in `stages.read` (on
+the main branch, fetched), the issue waits:
+
+- `feed`, `next` and `start` skip it, queued or not; feed says what each waits on whatever it
+  starts, and next and start when they have nothing else;
+- `factory status`, `factory queue` and kim show it as "waits on 89.5" instead of queued (status
+  lists the open issues not yet added too);
+- the steps it waits on are pulled forward for it ("pulled forward for issue #720"), before
+  every ranked stage, as issues go before stage steps, in feed, next, status, queue and kim's
+  stage order alike;
+- once they are built, the next feed takes it, with nobody dropping and re-adding it.
+
+`factory add issue` refuses an issue whose `Needs:` line names a step no spec has, or can't be
+read. When the stages weren't read (the fetch of the main branch failed, "Stages"), a need is
+never called one no spec has: the issue "waits on 89.5, not checked: the stages weren't read",
+isn't fed or started, and `add issue` refuses it, saying the stages couldn't be read and to try
+again. The needs are read from the issue's body when it is added, and again at each feed, queue
+and start, so an edited line counts. Feed and queue keep the open issues' needs in the state
+(`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
+--no-gh` asks GitHub nothing.
+
 ## Stations
 
 `machine.mjs` is the state machine. A script owns the state, not a model.
