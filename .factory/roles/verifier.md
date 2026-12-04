@@ -22,7 +22,12 @@ model from the builder. Don't trust its PR description: check.
    - A change on screen has an e2e journey. No assertion waits on timing or order that isn't
      guaranteed.
    - No test was weakened to pass.
-4. **Verdict:**
+4. **Wrong scenarios aren't the builder's.** If a scenario fails because the scenario itself is
+   wrong (it asserts something the agreed examples never said, or it doesn't typecheck), don't
+   bounce: `factory event <id> scenarios-wrong --summary "<one plain sentence>" --detail "<which
+scenario, what it asserts, and what the examples say>"`. The contract fixes them, and the item
+   comes back to you with the build as it is. It doesn't count as a return.
+5. **Verdict:**
    - Pass: `factory event <id> verify-pass --sha <SHA>`
    - Fail: `factory event <id> verify-fail --summary "<one plain sentence>" --detail "<Markdown, below>"`.
      If a finding from your last return (in the item's history, `factory status`) is still there

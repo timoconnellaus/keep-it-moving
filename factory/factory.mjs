@@ -817,6 +817,13 @@ function rolePrompt(item, r) {
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
+    ...(r === "contract" && last?.event === "scenarios-wrong"
+      ? [
+          "",
+          `The item is already built${item.pr ? ` (PR #${item.pr})` : ""}, and ${last.by === "ci-fixer" ? "the CI fixer" : "the verifier"} found your hidden scenarios wrong, not the build${last.detail ? "" : " (its finding is in the item's history: factory status)"}.`,
+          "Fix the scenarios and their manifest where the finding is right, keeping to the agreed examples, and don't change the build: they should pass on the PR's commit wherever the build meets the examples. Then send contract-ok, which sends the item straight back to verify. If the finding is wrong, or fixing it needs examples the owner never agreed, send contract-drift instead.",
+        ]
+      : []),
     "",
     brief,
   ].join("\n");
@@ -826,9 +833,9 @@ const ROLE_EVENTS = {
   contract: ["contract-ok", "contract-drift", "blocked"],
   designer: ["mockup-ready", "blocked"],
   builder: ["built", "blocked"],
-  verifier: ["verify-pass", "verify-fail", "blocked"],
+  verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
   design: ["design-pass", "design-fail", "blocked"],
-  "ci-fixer": ["fixed", "blocked"],
+  "ci-fixer": ["fixed", "scenarios-wrong", "blocked"],
 };
 
 // A role's model: the project's (its config's `models.roles`), but the builder's is the item's
@@ -1446,7 +1453,11 @@ const commands = {
       detail: words(f.detail),
       repeat: f.repeat === true,
     });
-    next = noteLast(next, { summary: summary?.slice(0, 500) });
+    next = noteLast(next, {
+      summary: summary?.slice(0, 500),
+      // Who found the scenarios wrong, for the contract's prompt.
+      by: type === "scenarios-wrong" && caller ? role(caller) : null,
+    });
     // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item:
     // a factory-fix issue, which goes first in the queue, and the owner told it is the factory's.
     if (type === "blocked" && f.factory === true) {

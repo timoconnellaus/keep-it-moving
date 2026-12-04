@@ -239,11 +239,11 @@ proved on small fixes: `factory screens proved` lets them in.
 | contract    | `roles/contract.md`: writes the hidden scenarios                                                                                                                                                                         | `contract-ok`, or `contract-drift`, which holds the item for the owner                                   |
 | mockup      | screens without a mockup agreed at intake: the designer (`roles/designer.md`) writes a brief from the job, draws 2 or 3 real options, has a critic on another model score them against the project's rubric, and revises | `mockup-ready`, which holds the item for the owner: `mockup-approve`, or `mockup-change` (design rework) |
 | build       | the builder (`roles/builder.md`)                                                                                                                                                                                         | `built --pr N --sha S`                                                                                   |
-| verify      | the scenario runner (a script) plus the verifier (the other model; `roles/verifier.md`)                                                                                                                                  | `verify-pass --sha S` (needs a passing scenario run at S) or `verify-fail`                               |
+| verify      | the scenario runner (a script) plus the verifier (the other model; `roles/verifier.md`)                                                                                                                                  | `verify-pass --sha S` (needs a passing scenario run at S), `verify-fail`, or `scenarios-wrong`           |
 | design      | the design check (`roles/design.md`), screens only                                                                                                                                                                       | `design-pass` or `design-fail`                                                                           |
 | walkthrough | the owner watches the recorded walkthrough                                                                                                                                                                               | `walkthrough-approve`, or `walkthrough-comment` (counts as rework)                                       |
 | ci          | GitHub Actions; `factory reconcile` reads the result                                                                                                                                                                     | `ci-passed` on the verified commit, or `ci-failed`                                                       |
-| ci-fix      | `roles/ci-fixer.md`                                                                                                                                                                                                      | `fixed --sha S`, which goes back to verify                                                               |
+| ci-fix      | `roles/ci-fixer.md`                                                                                                                                                                                                      | `fixed --sha S`, which goes back to verify, or `scenarios-wrong`                                         |
 | merge       | `factory merge`                                                                                                                                                                                                          | merged through the merge queue                                                                           |
 
 **Limits:** ten returns from the verifier and ten from the design check (each its own count), and
@@ -255,6 +255,14 @@ under it; a block the factory caused (`--factory`) files a `factory-fix` issue a
 factory problem. Past any of these, the item waits for the owner, who decides in kim (a decision
 gate): send it back to the builder (counted apart, so it doesn't use up a check's returns), pass
 the design check over its finding, try the station again, or drop it.
+
+**Wrong scenarios go back to the contract.** When the verifier or the CI fixer finds the hidden
+scenarios themselves wrong (they assert what the agreed examples never said, or don't typecheck),
+it sends `scenarios-wrong --detail "<the finding>"`, not a bounce. The item goes back to the
+contract station with the finding in the contract's prompt, keeps its build (its PR and branch)
+but not its verdict or scenario run, and doesn't use up the verifier's returns. The contract fixes
+the scenarios and sends `contract-ok`, which takes the item straight back to verify, not to build
+or mockup. If the finding is wrong, or needs examples nobody agreed, it sends `contract-drift`.
 
 **Verdicts are tied to a commit.** CI passing on a commit the verifier didn't see, or any new commit
 on the PR after the verdict, sends the item back to verify. The one exception is the commit that
@@ -286,7 +294,7 @@ verdict the scenarios join the PR as regression tests.
 - **Only a factory item changes the screen checks** (the project's `screens.checks`), so a
   builder can't make a finding pass by listing it as known.
 - **The CI fixer can't edit tests** (`guard.tests`). If a test is wrong, the item goes back to
-  the owner.
+  the owner; if it is one of the item's own scenarios, back to the contract (`scenarios-wrong`).
 - **No session changes its own Claude settings.**
 - **`factory` and `gh` run as plain commands**, which run outside the sandbox: a compound call
   would run inside it and fail, so the guard refuses it with the reason.
