@@ -56,6 +56,7 @@ export function readManifest(id) {
 
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where
 // the scenario runs' ports start. A run takes one at random, clear of the browser slots' ports.
+// Returns the command's whole output, and its exit (a signal's name when one stopped it).
 function run(cmd, cwd, logFile, ports = null) {
   const port = ports
     ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
@@ -66,14 +67,16 @@ function run(cmd, cwd, logFile, ports = null) {
     env: { ...process.env, CI: "1", ...port },
     maxBuffer: 1 << 28,
   });
-  writeFileSync(
-    logFile,
-    `$ ${cmd}\n${r.stdout ?? ""}${r.stderr ?? ""}\n[exit ${r.status}]\n`,
-    {
-      flag: "a",
-    },
-  );
-  return r.status === 0;
+  const output = `${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `${r.error.message}\n` : ""}`;
+  writeFileSync(logFile, `$ ${cmd}\n${output}\n[exit ${r.status}]\n`, {
+    flag: "a",
+  });
+  return {
+    ok: r.status === 0,
+    command: cmd,
+    exit: r.status ?? r.signal ?? "none",
+    output,
+  };
 }
 
 // Runs the item's scenarios at `sha` in a fresh worktree under the factory's home. `setup` sets
@@ -108,25 +111,27 @@ export function runScenarios({
   });
   let passed = false;
   let videos = null;
+  // The step that failed, with its whole output: every failing test's name and message is in it,
+  // however many there are (s89-5's verifier saw only the last 40 lines of the log).
+  let failure = null;
+  const step = (cmd) => {
+    const r = run(cmd, dir, log, ports);
+    if (!r.ok) failure = { command: r.command, exit: r.exit, output: r.output };
+    return r.ok;
+  };
   // The run's e2e takes a browser slot (slots.mjs) for as long as it runs.
   const slot = takeSlot(browserSlots(), browsers, { label: `${id} scenarios` });
   try {
     // A clean checkout: set it up the way a contributor would.
-    passed = setup ? run(setup, dir, log, ports) : true;
+    passed = setup ? step(setup) : true;
     for (const f of manifest.files) {
       const to = join(dir, f.to);
       mkdirSync(dirname(to), { recursive: true });
       cpSync(join(paths.scenarios(id), f.from), to);
     }
-    for (const cmd of manifest.commands)
-      if (passed) passed = run(cmd, dir, log, ports);
+    for (const cmd of manifest.commands) if (passed) passed = step(cmd);
     if (passed && walkthrough && manifest.walkthrough) {
-      passed = run(
-        `FACTORY_VIDEO=1 ${manifest.walkthrough.command}`,
-        dir,
-        log,
-        ports,
-      );
+      passed = step(`FACTORY_VIDEO=1 ${manifest.walkthrough.command}`);
       videos = join(paths.walkthroughs(id), sha.slice(0, 12));
       const from = join(dir, manifest.walkthrough.videos);
       if (existsSync(from)) cpSync(from, videos, { recursive: true });
@@ -140,8 +145,32 @@ export function runScenarios({
         stdio: "ignore",
       });
   }
-  return { sha, passed, at: new Date().toISOString(), log, videos };
+  return { sha, passed, at: new Date().toISOString(), log, videos, failure };
 }
+
+// What `factory scenarios` prints for a failing run, for the verifier: the step that failed and
+// its whole output, so every failing test's name and message is there, however many failed (the
+// run's log is in the factory's home, closed to the verifier). Stack frames inside Node itself
+// (`node:internal/...`) say nothing about the item and are left out.
+export function failureReport(failure) {
+  if (!failure) return "";
+  const output = String(failure.output ?? "")
+    .split("\n")
+    // The last frame before an error's own fields ends with their opening brace: keep that.
+    .flatMap((l) => {
+      const m = NODE_FRAME.exec(l);
+      return !m ? [l] : m[2] ? [`${m[1]}{`] : [];
+    })
+    .join("\n")
+    .trimEnd();
+  return [
+    `The step that failed: ${failure.command} (exit ${failure.exit})`,
+    "Its whole output:",
+    "",
+    output || "(it printed nothing)",
+  ].join("\n");
+}
+const NODE_FRAME = /^(\s*)at (?:.*\()?node:[\w/:.-]+\)?( \{)?\s*$/;
 
 // Walkthroughs are uploaded for the owner to watch, so each is made small first: H.264 at most
 // 960 wide, 10 frames a second, no sound, and clips under 2 seconds dropped. App screens are

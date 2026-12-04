@@ -80,6 +80,7 @@ import {
 import { measures, reworkLinks } from "./measures.mjs";
 import { effectiveRanking, looksLikeScreens, pulls } from "./plan.mjs";
 import {
+  failureReport,
   readManifest,
   registerScriptTests,
   runScenarios,
@@ -1504,7 +1505,7 @@ const commands = {
     console.log(
       `running ${item.id}'s scenarios at ${sha} from a clean checkout (installs first; takes a while)`,
     );
-    const result = runScenarios({
+    const { failure, ...result } = runScenarios({
       id: item.id,
       sha,
       repoRoot: ROOT,
@@ -1516,12 +1517,13 @@ const commands = {
     const fresh = load();
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
     save(fresh);
-    // The log may quote the scenarios; print only its tail, as CI would show a failing test.
-    const tail = readFileSync(result.log, "utf8")
-      .split("\n")
-      .slice(-40)
-      .join("\n");
-    console.log(result.passed ? `PASS at ${sha}` : `FAIL at ${sha}\n${tail}`);
+    // A fail prints the failing step's whole output, as CI shows a failing job: every failing
+    // test's name and message, not just the last ones. The run's whole log stays in the home.
+    console.log(
+      result.passed
+        ? `PASS at ${sha}`
+        : `FAIL at ${sha}\n${failureReport(failure)}`,
+    );
     if (result.videos) console.log(`walkthrough videos saved for the owner`);
     if (!result.passed) process.exitCode = 1;
   },

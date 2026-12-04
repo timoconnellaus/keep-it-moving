@@ -271,6 +271,11 @@ sets it up (`scenarios.setup`), copies the scenarios in and runs the commands: a
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
 
+A failing run prints the step that failed (the setup, a command or the walkthrough) and its whole
+output, less Node's own stack frames, so the verifier sees every failing test's name and message
+however many failed. The run's full log, every step, stays in the home (`runs/`), closed to the
+verifier.
+
 ## Guards
 
 - **Hidden scenarios.** Scenarios live in the project's hidden home, outside every checkout,
