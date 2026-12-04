@@ -57,8 +57,8 @@ same commit.
 A project is a repository with a `.factory/config.mjs`. The `factory` command works for one
 project at a time:
 
-- **`--project <dir>`** (or `$FACTORY_PROJECT`) names it: the checkout to read its config, stages
-  and role briefs from.
+- **`--project <dir>`** (or `$FACTORY_PROJECT`) names it: the checkout to read its config and
+  role briefs from (its stages come from the main branch, "Stages").
 - **Otherwise the working folder decides.** In any checkout or worktree of an installed project's
   repository, it is that project, read from the checkout it was installed from (so an item's
   workspace, branched from an older main, still gets today's rules). In another repository with
@@ -70,13 +70,13 @@ every project: `factory browsers <n>` sets how many browser runs the whole machi
 
 Where things are:
 
-| What                      | Where                                                                      |                                                                                                                                      |
-| ------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| the project's state       | `paths.state` (default `~/.local/share/<name>-factory`; `$FACTORY_SHARED`) | `state.json`, the walkthroughs, the gates' files, the last snapshot sent to kim (`kim/`). Open, so `factory` loads inside a sandbox. |
-| the project's hidden home | `paths.home` (default `~/.<name>-factory`; `$FACTORY_HOME`)                | the hidden scenarios, private briefs and scenario runs. Closed to every session but the contract.                                    |
-| the engine                | `~/.local/share/factory` (`$FACTORY_ENGINE_HOME`)                          | `bin/` (the installed engine), `shim/claude`, `projects.json`, `settings.json`, `browser-slots/`                                     |
-| the command               | `~/.local/bin/factory` (`$FACTORY_COMMAND`)                                | runs the installed engine                                                                                                            |
-| the agents                | `~/Library/LaunchAgents/<label>.plist` (`$FACTORY_LAUNCH_AGENTS`)          | one per project                                                                                                                      |
+| What                      | Where                                                                      |                                                                                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the project's state       | `paths.state` (default `~/.local/share/<name>-factory`; `$FACTORY_SHARED`) | `state.json`, the walkthroughs, the gates' files, the last snapshot sent to kim (`kim/`), the worktree the stages are read from (`main/`). Open, so `factory` loads inside a sandbox. |
+| the project's hidden home | `paths.home` (default `~/.<name>-factory`; `$FACTORY_HOME`)                | the hidden scenarios, private briefs and scenario runs. Closed to every session but the contract.                                                                                     |
+| the engine                | `~/.local/share/factory` (`$FACTORY_ENGINE_HOME`)                          | `bin/` (the installed engine), `shim/claude`, `projects.json`, `settings.json`, `browser-slots/`                                                                                      |
+| the command               | `~/.local/bin/factory` (`$FACTORY_COMMAND`)                                | runs the installed engine                                                                                                                                                             |
+| the agents                | `~/Library/LaunchAgents/<label>.plist` (`$FACTORY_LAUNCH_AGENTS`)          | one per project                                                                                                                                                                       |
 
 ## A project's config
 
@@ -183,6 +183,16 @@ A project with stages (agreed specs, built one step at a time) gives the engine 
   },
 ];
 ```
+
+The engine reads them from the main branch as GitHub has it, never from the installed checkout's
+working tree, which may be on any branch or behind (`stages.mjs`, issue #73). Each command that
+reads them (`queue`, `add`, `next`, `feed`, `status`, the push to kim) first runs
+`git fetch origin <mainBranch>` in the installed checkout, then moves a detached worktree the
+engine owns, `main/` in the project's state folder, to `origin/<mainBranch>` (discarding anything
+changed in it), and passes that worktree to `stages.read` as `root`. The owner's checkout is
+never moved. If the fetch (or the read) fails, there are no stages for that command: no stage
+step is listed, added or started, the error goes to stderr, and the next command tries again. A
+stale read is never the fallback.
 
 Without stages, items come from GitHub issues and private briefs only.
 
@@ -556,6 +566,7 @@ Hidden scenarios and private briefs never go to kim.
 | `store.mjs`                  | where things are, and the state file                                                                         |
 | `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
 | `plan.mjs`                   | the stage ranking's rules                                                                                    |
+| `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                  |
 | `scenarios.mjs`              | the scenario runner                                                                                          |
 | `gates.mjs`, `kim.mjs`       | the owner's gates, and the snapshot kim shows                                                                |
 | `guard.mjs`                  | the guard hook                                                                                               |

@@ -200,3 +200,17 @@ test("factory and gh must be called plainly, so they run outside the sandbox", (
   assert.match(compoundCall("echo $(factory status)"), /plain command/);
   assert.match(compoundCall("factory status > out.txt"), /plain command/);
 });
+
+test("a wildcard is matched against the home's path, never expanded on the disk", () => {
+  const ask = (command) =>
+    decide(call("Bash", { command }), state("build"), HOME);
+  // A sed script or a regular expression is not a path: before, each walked the disk from /.
+  assert.equal(ask(`sed -i 's/.*foo//' src/a.ts`), null);
+  assert.equal(ask(`grep -rE "/[a-z]+.*x" src`), null);
+  assert.equal(ask(`ls /Users/x/orca/**/*.ts`), null);
+  assert.equal(ask(`ls /Users/x/.c?nfig*`), null);
+  // Patterns that could reach the home are refused.
+  assert.match(ask(`cat /Users/*/.comp*/sc*/s91-2/*`), /closed to the builder/);
+  assert.match(ask(`ls /Users/x/.[a-c]*`), /closed to the builder/);
+  assert.match(ask(`find /Users/**/scenarios`), /closed to the builder/);
+});
