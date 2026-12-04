@@ -454,6 +454,20 @@ export class FactoryStore {
     return row?.at ? Date.parse(String(row.at)) : null;
   }
 
+  /**
+   * When a GitHub event queued now becomes the engine's: with the burst
+   * it joins (one still held), or `settleMs` from now as a burst's first.
+   */
+  githubAvailableAt(id: string, settleMs: number, at = Date.now()): string {
+    const row = first(
+      this.sql,
+      "SELECT MIN(available_at) at FROM factory_events WHERE factory_id = ? AND type LIKE 'github.%' AND available_at > ?",
+      id,
+      new Date(at).toISOString(),
+    );
+    return row?.at ? String(row.at) : new Date(at + settleMs).toISOString();
+  }
+
   /** The last event id the engine acknowledged. */
   cursor(id: string): number {
     return Number(this.row(id).acked_through);

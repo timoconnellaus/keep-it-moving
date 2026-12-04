@@ -281,7 +281,7 @@ The engine talks to kim only through the CLI (`kim factory --help`):
 
 ```sh
 kim factory create                         # in the repo: its project's factory (once)
-kim factory webhook --register             # GitHub webhook for CI, PRs and pushes, via `gh api`
+kim factory webhook --register             # GitHub webhook for CI, PRs and pushes, via `gh api` (again: updates it)
 kim factory push --file state.json         # after every change: the whole state
 kim factory wait --ack <cursor>            # blocks until events; prints {factory, cursor, events}
 ```
@@ -290,17 +290,19 @@ kim factory wait --ack <cursor>            # blocks until events; prints {factor
 
 `wait` hibernates on a WebSocket until there is an event, then prints them. Events stay until acknowledged: pass the last `cursor` as `--ack` on the next wait (or `kim factory ack <cursor>`), so an engine that was offline gets everything on reconnect. The newest wait replaces an older one. Events:
 
-| Type                                                                             | Payload                                                                                                                                                                       |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gate.decided`                                                                   | `{ gate, item, type, round, decision, option, comment, comments: [{ part, width, seconds, text }] }` (a decision gate: `decision: "choose"`, `option` its id, `comments: []`) |
-| `ranking.changed`                                                                | `{ stages: [all stage ids, in the order to work them], ranked: [the owner's ranking] }`                                                                                       |
-| `line.stopped` / `line.running`                                                  | `{ reason }` / `{}`                                                                                                                                                           |
-| `deploy.requested`                                                               | `{ waiting: [item ids] }` (what the owner saw waiting; the engine deploys what waits when it runs)                                                                            |
-| `github.check_suite`, `github.check_run`, `github.workflow_run` (completed only) | `{ name, sha, branch, conclusion, prs: [numbers] }` (`runId` for a workflow run)                                                                                              |
-| `github.pull_request` (closed only)                                              | `{ action, pr, merged, sha, branch, base, mergeSha }`                                                                                                                         |
-| `github.push` (to the default branch only)                                       | `{ branch, sha, before }`                                                                                                                                                     |
+| Type                                       | Payload                                                                                                                                                                       |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gate.decided`                             | `{ gate, item, type, round, decision, option, comment, comments: [{ part, width, seconds, text }] }` (a decision gate: `decision: "choose"`, `option` its id, `comments: []`) |
+| `ranking.changed`                          | `{ stages: [all stage ids, in the order to work them], ranked: [the owner's ranking] }`                                                                                       |
+| `line.stopped` / `line.running`            | `{ reason }` / `{}`                                                                                                                                                           |
+| `deploy.requested`                         | `{ waiting: [item ids] }` (what the owner saw waiting; the engine deploys what waits when it runs)                                                                            |
+| `github.workflow_run` (completed only)     | `{ name, sha, branch, conclusion, prs: [numbers], runId }`                                                                                                                    |
+| `github.pull_request` (closed only)        | `{ action, pr, merged, sha, branch, base, mergeSha }`                                                                                                                         |
+| `github.push` (to the default branch only) | `{ branch, sha, before }`                                                                                                                                                     |
 
 Each event is `{ id, type, at, payload }`, and the CLI opens sealed fields before printing.
+
+The webhook subscribes to `workflow_run`, `pull_request` and `push` only: one CI event a run (a check suite and its check runs would repeat it). The Worker drops any delivery that isn't in the table above (a check run, a workflow requested, a PR opened, a push to another branch, GitHub's ping) before it reaches the hub. `kim factory webhook --register` run again (as `factory kim --init` does) moves the repo's existing hook to the new address, secret and events rather than adding a second one. GitHub events come in bursts, so the hub holds a burst's first for 3 seconds and the rest join it: a waiting engine gets them as one batch, and the next event after that starts a new burst.
 
 ## Limits
 
