@@ -8,7 +8,6 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
