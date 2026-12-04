@@ -215,6 +215,72 @@ test("a wildcard is matched against the home's path, never expanded on the disk"
   assert.match(ask(`find /Users/**/scenarios`), /closed to the builder/);
 });
 
+test("a doc comment in a file's content or a heredoc is not a wildcard into the home (#116)", () => {
+  const doc = "  /**\n   * The local date.\n   */\n  export const x = 1;";
+  const builder = state("build");
+  // An Edit and a Write whose content holds a doc comment, on an ordinary file.
+  assert.equal(
+    decide(
+      call("Edit", {
+        file_path: "/w/src/a.ts",
+        old_string: doc,
+        new_string: doc,
+      }),
+      builder,
+      HOME,
+    ),
+    null,
+  );
+  assert.equal(
+    decide(
+      call("Write", {
+        file_path: "/w/scripts/check.mjs",
+        content: `/* a */\n${doc}`,
+      }),
+      builder,
+      HOME,
+    ),
+    null,
+  );
+  // A heredoc writing a file with block comments (i779).
+  assert.equal(
+    decide(
+      call("Bash", {
+        command: `cat > scripts/check.mjs <<'EOF'\n/** x */\nconst re = /\\/\\*/;\nEOF\nnode scripts/check.mjs`,
+      }),
+      builder,
+      HOME,
+    ),
+    null,
+  );
+  // Still refused: a file tool whose path is a wildcard into the home, a glob after a heredoc,
+  // and the home named in the content.
+  assert.match(
+    decide(
+      call("Write", { file_path: "/Users/*/.comp*/state.json", content: "x" }),
+      builder,
+      HOME,
+    ),
+    /closed to the builder/,
+  );
+  assert.match(
+    decide(
+      call("Bash", { command: `cat <<EOF\nhi\nEOF\nls /Users/**/scenarios` }),
+      builder,
+      HOME,
+    ),
+    /closed to the builder/,
+  );
+  assert.match(
+    decide(
+      call("Write", { file_path: "/w/a.md", content: HOME }),
+      builder,
+      HOME,
+    ),
+    /closed to the builder/,
+  );
+});
+
 test("code mode's REPL is held to the Bash rules: the home, slotted commands, the CI fixer's tests", () => {
   assert.match(
     decide(
