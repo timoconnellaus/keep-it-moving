@@ -299,7 +299,11 @@ A project with no `checks.built` is unchanged.
 The contract session writes the item's scenarios to `<home>/scenarios/<item>/` with a
 `manifest.json` (`scenarios.mjs`): the files, where each goes in the checkout (`to`), the commands
 that run them and, for a screen item, the walkthrough (`{ command, videos }`, recording every
-width in `screens.widths`). The runner checks out the commit in a fresh worktree under the home,
+width in `screens.widths`). Each `to` carries the item's id in its file name
+(`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
+overwrites a file of the builder's: the run and the adoption after the verdict refuse, before
+changing anything, a `to` the build already has at its commit that isn't one of the item's own
+scenario files (adopted before). The runner checks out the commit in a fresh worktree under the home,
 sets it up (`scenarios.setup`), copies the scenarios in and runs the commands: a pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.

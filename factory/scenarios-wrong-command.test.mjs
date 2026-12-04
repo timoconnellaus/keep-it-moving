@@ -193,7 +193,10 @@ test("contract-ok from there returns to verify, not build", () => {
 // The workspace as a real clone with an origin, the two hidden scenarios already adopted into
 // the PR (as after the first verify-pass), and the item at ci-fix.
 function adopted(
-  files = { "tests/a.test.js": "a1\n", "tests/b.test.js": "b1\n" },
+  files = {
+    "tests/factory-i30-a.test.js": "a1\n",
+    "tests/factory-i30-b.test.js": "b1\n",
+  },
 ) {
   const p = project("ci-fix", { ciFixes: 1 });
   const origin = join(p.dir, "origin.git");
@@ -257,7 +260,7 @@ function adopted(
 
 test("a second adoption, after the contract fixes one of two scenarios, ends at ci with the verdict on the new commit", () => {
   const { p, git, head, write, fixAndPass, remoteHead } = adopted();
-  write("tests/b.test.js", "b2\n");
+  write("tests/factory-i30-b.test.js", "b2\n");
   fixAndPass();
   const i = p.state();
   assert.equal(i.station, "ci");
@@ -268,25 +271,31 @@ test("a second adoption, after the contract fixes one of two scenarios, ends at 
   assert.equal(remoteHead(), now);
   assert.equal(
     git("diff", "--name-only", `${head}..${now}`),
-    "tests/b.test.js",
+    "tests/factory-i30-b.test.js",
   );
-  assert.equal(readFileSync(join(p.work, "tests/b.test.js"), "utf8"), "b2\n");
+  assert.equal(
+    readFileSync(join(p.work, "tests/factory-i30-b.test.js"), "utf8"),
+    "b2\n",
+  );
   assert.equal(git("status", "--porcelain"), "");
 });
 
 test("a scenario the contract renames leaves the PR, so no stale test stays behind", () => {
   const { p, git, head, write, manifest, fixAndPass } = adopted();
-  write("tests/c.test.js", "c1\n");
-  manifest(["tests/a.test.js", "tests/c.test.js"]);
+  write("tests/factory-i30-c.test.js", "c1\n");
+  manifest(["tests/factory-i30-a.test.js", "tests/factory-i30-c.test.js"]);
   fixAndPass();
   const i = p.state();
   assert.equal(i.station, "ci");
-  assert.deepEqual(i.scenarioFiles, ["tests/a.test.js", "tests/c.test.js"]);
+  assert.deepEqual(i.scenarioFiles, [
+    "tests/factory-i30-a.test.js",
+    "tests/factory-i30-c.test.js",
+  ]);
   const now = git("rev-parse", "HEAD");
   assert.equal(i.verdict.sha, now);
   assert.deepEqual(
     git("diff", "--name-status", `${head}..${now}`).split("\n"),
-    ["D\ttests/b.test.js", "A\ttests/c.test.js"],
+    ["D\ttests/factory-i30-b.test.js", "A\ttests/factory-i30-c.test.js"],
   );
 });
 
