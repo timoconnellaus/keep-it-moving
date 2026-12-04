@@ -46,6 +46,9 @@ code{font:500 12px var(--mono);overflow-wrap:anywhere}
 .history-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:14px 18px;border-bottom:1px solid var(--line)}
 .history-head h2{font-size:18px;font-weight:600}
 .hint{color:var(--muted);font-size:12px}
+.seg{display:inline-flex;gap:2px;padding:3px;border-radius:10px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+.seg span{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:8px;color:var(--muted);font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer}
+.seg .on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgb(14 15 17/.14)}
 
 /* actors */
 .av{flex:none;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:9px;background:var(--blue-soft);color:var(--blue);font:700 12.5px var(--display);box-shadow:inset 0 0 0 1px var(--blue-line)}
@@ -264,6 +267,7 @@ body:has(#f-all:checked) label[for=f-all],body:has(#f-contract:checked) label[fo
 <div class="item-grid">
 <section class="card history" data-name="activity" aria-label="Activity">
   <div class="history-head"><h2>Activity</h2><span class="hint">23 events · oldest first · 15 routine passes folded</span><span class="grow"></span>
+  <div class="seg" data-name="activity-filter"><span class="on">All</span><span>Yours</span><span>Failures</span></div>
   <a class="btn ghost" href="#" data-name="ask-about-this">Ask about this</a>
   <div class="history-key"><span class="key" data-name="strip-key"><span><span class="laps"><i></i></span>run passed</span><span><span class="laps"><i class="x"></i></span>run failed</span><span><span class="laps"><i class="m"></i></span>blocked, then passed</span><span><span class="laps"><i class="y"></i></span>yours</span></span><span class="grow"></span><span class="hint">Pick a station above to see only its events</span></div></div>
   <ol class="feed" data-name="feed"><li class="day" data-st="all" data-name="day">Yesterday · Thu 3 Dec</li><li data-st="queued" class="ev folded " data-name="event-queued"><span class="av coord" data-name="avatar" aria-hidden="true">Co</span><div class="ev-body"><details class="fold" data-name="folded-event"><summary class="ev-line"><b class="who" data-name="actor">Coordinator</b> added this item from issue <a href='#'>#695</a> <time datetime="2026-12-03T10:27Z" title="Thu 3 Dec 2026, 9:27 pm AEDT">18 h ago</time></summary><div class="fold-body"><p class="sub" data-name="handoff"><span class="arr">↳</span> Handed to <b>Contract · opus</b> and started a run</p></div></details></div></li><li data-st="contract" class="ev folded ok" data-name="event-contract"><span class="av agent" data-name="avatar" aria-hidden="true">C</span><div class="ev-body"><details class="fold" data-name="folded-event"><summary class="ev-line"><b class="who" data-name="actor">Contract</b> <span class="model" data-name="model">opus</span> agreed 8 examples with the issue; they fail on main<span class="run" data-name="run-stats">15 min · 410k tokens · $1.18</span> <time datetime="2026-12-03T10:43Z" title="Thu 3 Dec 2026, 9:43 pm AEDT">18 h ago</time></summary><div class="fold-body">
@@ -444,5 +448,5 @@ body:has(#f-all:checked) label[for=f-all],body:has(#f-contract:checked) label[fo
   <ul class="checklist one"><li><i class="bad">✕</i>E2E shard 1/4 <span class="quiet">· approval-names.spec.ts:41</span></li><li><i class="bad">✕</i>E2E shard 3/4 <span class="quiet">· today.spec.ts:88</span></li></ul>
 </article></div>
 </section>
-<p class="mock-note" data-name="mockup-note">The agreed mockup (owner, 2026-12-04): A's feed under C's station strip, with B's rule that routine passes fold to one line while failures, blocked runs, holds and decisions stay open. No comment box: “Ask about this” opens the factory chat on the item. Click a station to filter the feed, and a folded line to open it. History, findings, commits, the PR's numbers and the CI checks are i695's own. Run tokens and dollars (on each run and in the strip), the titles of examples 2 to 8 and the hold's options are placeholders. Hover a time for the date and clock time.</p>
+<p class="mock-note" data-name="mockup-note">The agreed mockup (owner, 2026-12-04): A's feed under C's station strip, with B's rule that routine passes fold to one line while failures, blocked runs, holds and decisions stay open. No comment box: “Ask about this” opens the factory chat on the item. Click a station to filter the feed, and a folded line to open it. The All / Yours / Failures switch is drawn but not wired. History, findings, commits, the PR's numbers and the CI checks are i695's own. Run tokens and dollars (on each run and in the strip), the titles of examples 2 to 8 and the hold's options are placeholders. Hover a time for the date and clock time.</p>
 </main></div></body></html>
