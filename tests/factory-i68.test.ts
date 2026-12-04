@@ -154,9 +154,18 @@ async function setup() {
       cursor: number;
       events: Array<{ type: string; payload: Record<string, unknown> }>;
     };
-  const batches = (socket: { messages(): any[] }) =>
-    // eslint-disable-line @typescript-eslint/no-explicit-any
-    socket.messages().filter((message) => message.type === "events");
+  type Batch = {
+    type: "events";
+    cursor: number;
+    events: Array<{ type: string; payload: Record<string, unknown> }>;
+  };
+  const batches = (socket: { messages(): unknown[] }): Batch[] =>
+    socket
+      .messages()
+      .filter(
+        (message): message is Batch =>
+          (message as { type?: unknown }).type === "events",
+      );
 
   return { harness, id, hook, deliver, wait, events, batches, reachedHub };
 }
