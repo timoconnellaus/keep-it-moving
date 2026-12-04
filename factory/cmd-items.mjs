@@ -1,0 +1,311 @@
+// The commands that move an item: start, launch, event.
+
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { factoryIssue, watchCi } from "./bot.mjs";
+import { checkRefusal, runChecks } from "./checks.mjs";
+import { P, sh } from "./context.mjs";
+import {
+  mockupRoundOf,
+  openMockupGate,
+  openWalkthroughGate,
+} from "./floor.mjs";
+import { launch, ROLE_EVENTS, ROLE_MODEL } from "./launch.mjs";
+import { budgetHold, print } from "./line.mjs";
+import {
+  apply,
+  HOLD_CLASSES,
+  NEEDS_SUMMARY,
+  noteLast,
+  role,
+  TransitionError,
+} from "./machine.mjs";
+import { builderFor, workProblem } from "./models.mjs";
+import { waitsOn } from "./plan.mjs";
+import { issueNeeds, needsStages } from "./queue.mjs";
+import {
+  interfaceProblem,
+  readManifest,
+  targetProblem,
+  walkthroughProblem,
+} from "./scenarios.mjs";
+import { home, itemAt, load, paths, save } from "./store.mjs";
+import { adoptScenarios } from "./verify.mjs";
+import { findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
+
+export const itemCommands = {
+  start(f) {
+    const s = load();
+    const item = s.items[f._[0]];
+    if (!item) throw new Error(`no item ${f._[0]}`);
+    // An issue that needs a step not yet built waits for it (issue #48): its needs are read
+    // again from the issue, so an edited Needs: line counts.
+    if (item.station === "queued" && item.source?.issue !== undefined) {
+      const needs = issueNeeds(item.source.issue);
+      if (needs) item.needs = needs;
+      const waits = waitsOn(item.needs, needsStages());
+      if (waits)
+        throw new TransitionError(
+          `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
+        );
+    }
+    const branch = `factory/${item.id}`;
+    let worktree = f.worktree;
+    if (!worktree && !f["dry-run"]) {
+      // Under the Factory bot's home when it is set, so the bot owns every item's workspace.
+      const parent = process.env.FACTORY_PARENT_WORKTREE
+        ? ["--parent-worktree", process.env.FACTORY_PARENT_WORKTREE]
+        : ["--no-parent"];
+      const out = JSON.parse(
+        sh("orca", [
+          "worktree",
+          "create",
+          "--repo",
+          `path:${repoRoot()}`,
+          "--name",
+          `factory-${item.id}`,
+          "--branch",
+          branch,
+          "--base-branch",
+          `origin/${P.mainBranch}`,
+          "--setup",
+          "run",
+          ...parent,
+          "--json",
+        ]),
+      );
+      worktree = findPath(out);
+      if (!worktree)
+        throw new Error(
+          `orca worktree create returned no path: ${JSON.stringify(out).slice(0, 300)}`,
+        );
+    }
+    s.items[item.id] = apply(item, {
+      type: "start",
+      branch,
+      worktree: worktree ?? `<worktree for ${item.id}>`,
+    });
+    if (!f["dry-run"]) {
+      guardWorkspace(s.items[item.id].worktree, {
+        role: "contract",
+        id: item.id,
+      });
+      save(s);
+    }
+    const l = launch(s.items[item.id], { dryRun: f["dry-run"] });
+    console.log(`${print(s.items[item.id])}\nlaunched ${l.role} on ${l.model}`);
+  },
+
+  launch(f) {
+    const item = load().items[f._[0]];
+    if (!item) throw new Error(`no item ${f._[0]}`);
+    const l = launch(item, {
+      dryRun: f["dry-run"],
+      mode: typeof f.mode === "string" ? f.mode : null,
+    });
+    console.log(
+      f["dry-run"]
+        ? JSON.stringify(l, null, 2)
+        : `launched ${l.role} on ${l.model}`,
+    );
+  },
+
+  event(f) {
+    const s = load();
+    const [id, type] = f._;
+    const item = s.items[id];
+    if (!item) throw new Error(`no item ${id}`);
+    // A session in an item's workspace may send only its own role's events: a builder cannot
+    // declare its own work verified. The owner and the bot, outside item workspaces, may send any.
+    // `--detail` with no text parses as true; a detail is always words.
+    if (f.detail === true) throw new Error("--detail needs its text");
+    const caller = itemAt(s, process.cwd());
+    if (caller) {
+      const r = role(caller);
+      if (caller.id !== id || !ROLE_EVENTS[r]?.includes(type))
+        throw new TransitionError(
+          `the ${r} of ${caller.id} may send only: ${(ROLE_EVENTS[r] ?? []).join(", ") || "nothing"}`,
+        );
+    }
+    // A commit defaults to the caller's HEAD, so no session needs `$(git rev-parse HEAD)`, which
+    // would keep the call in the sandbox. A block records it too, if it can (the loop guard asks
+    // whether a new commit came since the last hold).
+    if (["built", "verify-pass", "fixed"].includes(type) && !f.sha && caller)
+      f.sha = sh("git", ["rev-parse", "HEAD"], { cwd: process.cwd() }).trim();
+    if (type === "blocked" && !f.sha && caller)
+      try {
+        f.sha = sh("git", ["rev-parse", "HEAD"], {
+          cwd: process.cwd(),
+        }).trim();
+      } catch {
+        // Not a checkout: the hold keeps the item's last known commit.
+      }
+    // Every scenario's file is the item's own (factory-<id>), so it never lands on the builder's.
+    if (type === "contract-ok") {
+      const m = existsSync(join(paths.scenarios(id), "manifest.json"))
+        ? readManifest(id)
+        : null;
+      const named = m && targetProblem(m, id);
+      if (named) throw new TransitionError(`not yet: ${named}`);
+      if (item.screens) {
+        const problem = walkthroughProblem(
+          m ?? readManifest(id),
+          P.screens.widths,
+        );
+        if (problem) throw new TransitionError(`not yet: ${problem}`);
+      }
+      // The interface the examples assume goes to the builder and the verifier (i63).
+      const missing = interfaceProblem(id);
+      if (missing) throw new TransitionError(`not yet: ${missing}`);
+    }
+    // The contract tags the work (models.mjs): needed from its session the first time, optional
+    // on a return from scenarios-wrong (the tag stands unless it gives a new one) and from the
+    // coordinator.
+    let work;
+    if (type === "contract-ok") {
+      const given = f.kind !== undefined || f.size !== undefined;
+      if (given || (caller && !item.work && !item.contractReturn)) {
+        const problem = workProblem({ kind: f.kind, size: f.size });
+        if (problem)
+          throw new TransitionError(
+            `contract-ok tags the work, which picks each station's model: ${problem} (screens: the item has screens; risky: migrations, auth, audiences or permissions, money, the factory's guard or crypto; routine: everything else; docs: words only)`,
+          );
+        work = { kind: f.kind, size: f.size };
+      }
+    }
+    if (type === "verify-pass") {
+      const ran = item.scenarioRun;
+      if (!ran || ran.sha !== f.sha || !ran.passed)
+        throw new TransitionError(
+          `no passing scenario run for ${f.sha}: factory scenarios ${id} first`,
+        );
+    }
+    // A flag given with no words is no words (a bare `--detail` reads as true).
+    // A session sometimes passes Markdown with its line breaks escaped ("\\n" as two
+    // characters, from a quoted shell string), so kim showed one wall with "\\n" in it. Text with
+    // no real line break has them made real; text that has real ones is left as written.
+    const words = (v) => {
+      if (typeof v !== "string" || !v.trim()) return undefined;
+      const t = v.trim();
+      return t.includes("\n") ? t : t.replace(/(?:\\r)?\\n/g, "\n");
+    };
+    const summary = words(f.summary);
+    if (caller && NEEDS_SUMMARY.includes(type) && !summary)
+      throw new TransitionError(
+        `${type} needs --summary "<one plain sentence for the owner: what is wrong, no paths or ids>"`,
+      );
+    // Every hold says what kind it is (`--class`; `--factory` is `--class factory`) and what
+    // would have prevented it (`--prevent`), so the measures can judge later changes.
+    const cls = f.factory === true ? "factory" : words(f.class);
+    const prevent = words(f.prevent);
+    if (["blocked", "contract-drift"].includes(type) && !prevent)
+      throw new TransitionError(
+        `${type} needs --prevent "<what would have prevented this: a check, a rule, a clearer spec>"`,
+      );
+    if (["blocked", "reclass"].includes(type) && !HOLD_CLASSES.includes(cls))
+      throw new TransitionError(
+        `${type} needs --class ${HOLD_CLASSES.join("|")}: factory (the factory's own tools broke), spec (the spec contradicts the code or itself) or product (a real choice for the owner)`,
+      );
+    // A factory fault waits on its fix: the issues given (`--issue`, repeatable), or else a new
+    // factory-fix issue, which goes first in the queue. When they all close, reconcile retries.
+    let issues = [];
+    if (type === "blocked" && cls === "factory") {
+      issues = [f.issue ?? []]
+        .flat()
+        .flatMap((v) => String(v).split(","))
+        .map((v) => Number(v.trim().replace(/^#/, "")))
+        .filter((n) => n > 0);
+      if (!issues.length) {
+        const filed = factoryIssue(item, summary);
+        if (filed) issues = [filed];
+      }
+    }
+    const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
+    let next = apply(item, {
+      type,
+      model:
+        type !== "verify-pass"
+          ? undefined
+          : !caller && typeof f.model === "string"
+            ? f.model
+            : ROLE_MODEL(item, "verifier"),
+      sha: f.sha,
+      pr: f.pr ? Number(f.pr) : undefined,
+      detail: words(f.detail),
+      summary,
+      repeat: f.repeat === true,
+      class: cls,
+      prevent,
+      issues,
+      deploy: !!P.deploy,
+      work,
+      fixRounds: P.ci.fixRounds,
+    });
+    // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
+    if (work) {
+      const m = builderFor(
+        P.models,
+        work,
+        next.builderPinned ? next.builderModel : null,
+      );
+      next = { ...next, builderModel: m.builder, advisorModel: m.advisor };
+    }
+    // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
+    // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
+    // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,
+    // and the skip is kept in the item's history.
+    const checked = ["built", "fixed"].includes(type);
+    if (f["skip-checks"] === true && !checked)
+      throw new TransitionError("--skip-checks is only for built and fixed");
+    const skipChecks = checked && f["skip-checks"] === true;
+    if (skipChecks && caller)
+      throw new TransitionError(
+        `--skip-checks may be sent only from outside an item's workspace (by the coordinator); run the project's checks and fix what they report`,
+      );
+    if (checked && !skipChecks && P.checks.built.length) {
+      const failed = runChecks(P.checks.built, {
+        cwd: item.worktree,
+        home: home(),
+      });
+      if (failed) throw new TransitionError(checkRefusal(type, failed));
+    }
+    next = noteLast(next, {
+      skipChecks: skipChecks || null,
+      summary: summary?.slice(0, 500),
+      // Who found the scenarios wrong, for the contract's prompt.
+      by: type === "scenarios-wrong" && caller ? role(caller) : null,
+      // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
+      factory: type === "blocked" && cls === "factory" ? true : null,
+      issue: issues[0] ?? null,
+    });
+    if (type === "verify-pass") next = adoptScenarios(next);
+    // The owner's gates open in kim; the push after this command shows them.
+    if (next.waiting?.reason === "watch the walkthrough")
+      next = { ...next, gate: openWalkthroughGate(s, next) };
+    if (type === "mockup-ready")
+      next = { ...next, gate: openMockupGate(s, next, round) };
+    // A move to a station with a session first checks the item's budget.
+    if (
+      !next.waiting &&
+      next.station !== item.station &&
+      !["idle", null].includes(role(next))
+    )
+      next = budgetHold(s, next) ?? next;
+    s.items[id] = next;
+    save(s);
+    console.log(print(next));
+    // Moving to a station with a session launches it, unless the item is held; so does a hold
+    // dealt with (`resolve`), which runs the station's session again with the detail.
+    if (
+      !next.waiting &&
+      (next.station !== item.station || item.waiting) &&
+      !["idle", null].includes(role(next)) &&
+      !f["no-launch"]
+    ) {
+      const l = launch(next);
+      console.log(`launched ${l.role} on ${l.model}`);
+    }
+    if (next.station === "ci" && item.station !== "ci" && !f["no-launch"])
+      watchCi(next);
+  },
+};
