@@ -24,8 +24,8 @@ browser <name>` is its old name) runs only the commands the project's config nam
 - **The owner reads only `--summary`:** one plain sentence, as the owner would see it in the
   product, with no paths, ids, hashes or tool names. `--detail` is Markdown for the agents, folded
   under it. A return or a `blocked` without a summary is refused.
-- **Limits:** ten returns each from the verifier and the design check, three CI fixes, three
-  conflicts. A finding back unfixed twice in a row (`--repeat`) holds the item for the owner.
+- **Limits:** ten returns each from the verifier and the design check, two CI fix rounds without
+  CI passing (`ci.fixRounds`), three conflicts. A finding back unfixed twice in a row (`--repeat`) holds the item for the owner.
 - **Verdicts are tied to a commit:** any new commit after `verify-pass` sends the item back to
   verify (except the factory's own commit adding the verified scenarios as regression tests).
 - **Never deploy.** Merged work waits for the owner's Deploy.

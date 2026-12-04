@@ -48,6 +48,9 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
   `Reworks: #N`.
 - **Never deploy.** Merged work waits for the owner's go-ahead.
+- **If your prompt gives you an advisor** (routine work: a Sonnet build with Opus advice), consult
+  it at each decision point (the approach, a design or data-model choice, when stuck after a
+  failed attempt) and once before `built`. Ask it something specific.
 - **Commit everything, then finish with:** `factory event <id> built --pr <N>`. It runs the
   project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
   the event if one fails, with its output and the fix to run. Run the fix, commit, and send

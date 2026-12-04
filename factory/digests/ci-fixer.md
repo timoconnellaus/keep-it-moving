@@ -1,7 +1,8 @@
 ## Your station: the CI fix
 
-- CI failed on the verified commit. Fix what failed; at most three CI fixes per item, then it is
-  held.
+- CI failed on the verified commit. Fix what failed: there are two fix rounds (`ci.fixRounds`)
+  without CI passing, then the item is held for the coordinator, with no third fixer. Fix the
+  cause in this round; don't leave a second failure for the next.
 - You can't edit tests (the config's `guard.tests`). If a test is wrong: one of the item's own
   scenarios is `scenarios-wrong --detail "…"` (back to the contract); any other is `blocked`.
 - `factory event <id> fixed` takes your commit from HEAD, runs the project's checks first (a

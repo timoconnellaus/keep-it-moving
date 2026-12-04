@@ -9,6 +9,8 @@
 //   launch <id> [--mode review|judge|reverify]   launch the session for the item's current
 //                         station; at verify, the engine's scenario run first (verify-run)
 //   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
+//                         contract-ok tags the work: --kind screens|risky|routine|docs
+//                         --size small|normal|large (models.mjs picks each station's model)
 //                         built and fixed run the project's checks first ([--skip-checks], not
 //                         from an item's workspace)
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
@@ -98,6 +100,7 @@ import {
   behindLine,
   decisionOptions,
 } from "./machine.mjs";
+import { builderFor, pick, workLine, workProblem } from "./models.mjs";
 import { measures, reworkLinks } from "./measures.mjs";
 import { effectiveRanking, looksLikeScreens, pulls } from "./plan.mjs";
 import {
@@ -1060,7 +1063,8 @@ function holdLines(s, item) {
 function print(item) {
   const wait = item.waiting ? `  ⏸ ${item.waiting.reason}` : "";
   const pr = item.pr ? ` #${item.pr}` : "";
-  return `${item.id.padEnd(8)} ${item.station.padEnd(11)} ${item.title}${pr}${wait}`;
+  const work = workLine(item);
+  return `${item.id.padEnd(8)} ${item.station.padEnd(11)} ${item.title}${pr}${wait}${work && !FINISHED.includes(item.station) ? `\n         ${work}` : ""}`;
 }
 
 // How the factory works, for one role: the engine's digest (digests/common.md and the role's
@@ -1167,6 +1171,7 @@ function rolePrompt(item, r, mode = null) {
           "Fix the scenarios and their manifest where the finding is right, keeping to the agreed examples, and don't change the build: they should pass on the PR's commit wherever the build meets the examples. Then send contract-ok, which sends the item straight back to verify. If the finding is wrong, or fixing it needs examples the owner never agreed, send contract-drift instead.",
         ]
       : []),
+    ...(r === "builder" && item.advisorModel ? ["", advisorLine(item)] : []),
     // A builder after another one (a bounce, CI comments) starts from its notes.
     ...(r === "builder" &&
     item.worktree &&
@@ -1241,6 +1246,11 @@ function verifyBrief(item, mode) {
   ];
 }
 
+// A builder with an advisor (Claude Code's advisor tool, a stronger model that reads the whole
+// conversation) is told when to consult it: the builder digest has the rest.
+const advisorLine = (item) =>
+  `You have an advisor (${item.advisorModel}, Claude Code's advisor tool): consult it at each decision point (choosing an approach, a design or data-model choice, when stuck after a failed attempt) and once before you send built.`;
+
 // The builder's working notes, in its workspace root, never committed (guardWorkspace).
 const NOTES = "notes.md";
 
@@ -1254,6 +1264,7 @@ function resumePrompt(item, r) {
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
+    ...(r === "builder" && item.advisorModel ? ["", advisorLine(item)] : []),
     "",
     `The item's history is in \`factory status ${item.id}\`. Fix it, keep ${NOTES} current, and finish as your role says (factory event ${item.id} <type> ...).`,
   ].join("\n");
@@ -1268,17 +1279,30 @@ const ROLE_EVENTS = {
   "ci-fixer": ["fixed", "scenarios-wrong", "blocked"],
 };
 
-// A role's model: the project's (its config's `models.roles`), but the builder's is the item's
-// own and the verifier's is the config's, or else the other model from the builder's.
-// The verifier's judge and re-verify sessions have their own (`models.roles.judge`, `reverify`).
+// A role's model: the project's (its config's `models.roles`), by the item's work when the
+// contract has tagged it (`models.byWork`, `models.bySize`; models.mjs). The builder's is the
+// item's own, set from the table at contract-ok unless the item named one (--builder). The
+// verifier's is the table's, the config's, or else the other model from the builder's. The
+// verifier's judge and re-verify sessions have their own (`judge`, `reverify`).
 const ROLE_MODEL = (item, r, mode = null) =>
   r === "builder"
     ? (item.builderModel ?? P.models.roles.builder)
     : r === "verifier" && ["judge", "reverify"].includes(mode)
-      ? P.models.roles[mode]
+      ? pick(P.models, item.work, mode, P.models.roles[mode])
       : r === "verifier"
-        ? (P.models.roles.verifier ?? verifierModel(item))
-        : P.models.roles[r];
+        ? pick(
+            P.models,
+            item.work,
+            "verifier",
+            P.models.roles.verifier ?? verifierModel(item),
+          )
+        : pick(P.models, item.work, r, P.models.roles[r]);
+
+// The builder's advisor (Claude Code's advisor tool), when its work has one (models.mjs).
+const advisorOf = (item, r) =>
+  r === "builder" && item.advisorModel
+    ? (P.models.ids[item.advisorModel] ?? null)
+    : null;
 
 // A role's reasoning effort: the config's `models.effort`, else Orca's default.
 const effortArgs = (r) =>
@@ -1351,8 +1375,16 @@ function launch(item, { dryRun, mode = null } = {}) {
     resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
     "--json",
   ];
+  const advisor = advisorOf(item, r);
   if (dryRun)
-    return { role: r, model, args, resume, ...(mode ? { mode } : {}) };
+    return {
+      role: r,
+      model,
+      args,
+      resume,
+      ...(advisor ? { advisor } : {}),
+      ...(mode ? { mode } : {}),
+    };
   guardWorkspace(item.worktree, { role: r, id: item.id });
   const stopped = stopItemSessions(item.id, {
     why: `${item.id} launches its ${r}`,
@@ -1367,6 +1399,7 @@ function launch(item, { dryRun, mode = null } = {}) {
     resume,
     skills: P.sessions?.skills ?? null,
     codeMode: P.sessions?.codeMode === true,
+    advisor: advisorOf(item, r),
     previous: prev
       ? {
           id: prev.record.sessionId,
@@ -1382,7 +1415,12 @@ function launch(item, { dryRun, mode = null } = {}) {
         ? `${item.id}'s builder resumes its last session (${prev.record.sessionId}, ${Math.round(prev.context.tokens / 1000)}k context)`
         : `${item.id}'s builder starts fresh from ${NOTES}${prev.context ? ` (its last session was ${Math.round(prev.context.tokens / 1000)}k, last spoke ${prev.context.at})` : ""}`,
     );
-  return { role: r, model, resume, stopped: stopped.length };
+  return {
+    role: r,
+    model: advisor ? `${model} (advisor ${advisor})` : model,
+    resume,
+    stopped: stopped.length,
+  };
 }
 
 // The heartbeat's sweep: a live session whose item has finished, or has left the station the
@@ -1825,6 +1863,7 @@ const commands = {
         screens: !!f.screens,
         mockupAgreed: !!f["mockup-agreed"],
         builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
       });
     } else if (what === "issue") {
       const issue = Number(n);
@@ -1842,6 +1881,7 @@ const commands = {
         screens: !!f.screens || has("screens"),
         mockupAgreed: !!f["mockup-agreed"] || has("mockup-agreed"),
         builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
       });
     } else {
       const [stage, step] = (what ?? "").split(".").map(Number);
@@ -1867,6 +1907,7 @@ const commands = {
         screens: !!f.screens,
         mockupAgreed: !!f["mockup-agreed"],
         builderModel: f.builder ?? P.models.roles.builder,
+        builderPinned: typeof f.builder === "string",
       });
     }
     if (s.items[item.id]) throw new Error(`${item.id} is already an item`);
@@ -2218,6 +2259,21 @@ const commands = {
       const missing = interfaceProblem(id);
       if (missing) throw new TransitionError(`not yet: ${missing}`);
     }
+    // The contract tags the work (models.mjs): needed from its session the first time, optional
+    // on a return from scenarios-wrong (the tag stands unless it gives a new one) and from the
+    // coordinator.
+    let work;
+    if (type === "contract-ok") {
+      const given = f.kind !== undefined || f.size !== undefined;
+      if (given || (caller && !item.work && !item.contractReturn)) {
+        const problem = workProblem({ kind: f.kind, size: f.size });
+        if (problem)
+          throw new TransitionError(
+            `contract-ok tags the work, which picks each station's model: ${problem} (screens: the item has screens; risky: migrations, auth, audiences or permissions, money, the factory's guard or crypto; routine: everything else; docs: words only)`,
+          );
+        work = { kind: f.kind, size: f.size };
+      }
+    }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
       if (!ran || ran.sha !== f.sha || !ran.passed)
@@ -2283,7 +2339,18 @@ const commands = {
       prevent,
       issues,
       deploy: !!P.deploy,
+      work,
+      fixRounds: P.ci.fixRounds,
     });
+    // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
+    if (work) {
+      const m = builderFor(
+        P.models,
+        work,
+        next.builderPinned ? next.builderModel : null,
+      );
+      next = { ...next, builderModel: m.builder, advisorModel: m.advisor };
+    }
     // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
     // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
     // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,
@@ -2563,7 +2630,11 @@ const commands = {
               detail: `no check started in ${Math.round(since / 60_000)} min`,
             });
           else if (done && failed)
-            next = apply(next, { type: "ci-failed", sha: pr.headRefOid });
+            next = apply(next, {
+              type: "ci-failed",
+              sha: pr.headRefOid,
+              fixRounds: P.ci.fixRounds,
+            });
           else if (done)
             next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
         }

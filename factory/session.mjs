@@ -80,6 +80,7 @@ const DROPPED = [
   "autoMemoryEnabled",
   "autoMemoryDirectory",
   "claudeMdExcludes",
+  "advisorModel",
 ];
 // Flags the lean launch sets itself, so Orca's are taken out first (with their value, when the
 // value is the next argument rather than after `=`).
@@ -89,12 +90,14 @@ const REPLACED = [
   "--strict-mcp-config",
   "--autocompact",
   "--plugin-dir",
+  "--advisor",
 ];
 const TAKES_VALUE = new Set([
   "--setting-sources",
   "--settings",
   "--autocompact",
   "--plugin-dir",
+  "--advisor",
 ]);
 // Skills Claude Code lists even with its bundled skills off, which no station uses.
 export const BUILT_IN_SKILLS = ["plugin-authoring"];
@@ -126,7 +129,9 @@ export function sessionIdOf(argv) {
 // The argv and environment for a lean factory session of `role`. `user` is the owner's user
 // settings (the settings.json in $CLAUDE_CONFIG_DIR); `read` reads a --settings file Orca names.
 // `skills` is skillOverrides' answer. `resume`, a builder's earlier session id, continues that conversation under Orca's new id
-// (--resume with --fork-session), so Orca still knows the chat by the id it gave it.
+// (--resume with --fork-session), so Orca still knows the chat by the id it gave it. `advisor`
+// is the model id of the builder's advisor (Claude Code's advisor tool, `--advisor`; models.mjs),
+// or null: only the factory chooses it, never the owner's own `advisorModel`.
 export function leanArgs(
   argv,
   {
@@ -138,6 +143,7 @@ export function leanArgs(
     home = null,
     configDir = null,
     codeMode = false,
+    advisor = null,
   } = {},
 ) {
   let orca = {};
@@ -167,9 +173,11 @@ export function leanArgs(
     Object.entries(user ?? {}).filter(([k]) => !DROPPED.includes(k)),
   );
   const short = SHORT_ROLES.has(r);
+  const fromOrca = { ...orca };
+  delete fromOrca.advisorModel;
   const settings = {
     ...kept,
-    ...orca,
+    ...fromOrca,
     autoMemoryEnabled: false,
     disableBundledSkills: true,
     skillOverrides: skills,
@@ -212,6 +220,7 @@ export function leanArgs(
       COMPACT_WINDOW,
       `--disallowedTools=${UNUSED_TOOLS.join(",")}`,
       ...(resuming ? [`--resume=${resume}`, "--fork-session"] : []),
+      ...(advisor ? ["--advisor", advisor] : []),
       "--settings",
       JSON.stringify(settings),
     ],
@@ -291,6 +300,7 @@ export function sessionCommand(
     configDir,
     skills: skillOverrides(projectSkills, l?.skills ?? null),
     codeMode: l?.codeMode === true,
+    advisor: l?.role === r ? (l?.advisor ?? null) : null,
   });
   const record = {
     item: item.id,

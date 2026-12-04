@@ -39,6 +39,13 @@ function jsonl(dir) {
   return out;
 }
 
+// The advisor's turns inside a message (Claude Code's advisor tool, models.mjs): its usage is in
+// the message's `usage.iterations`, on the advisor's own model, and not in the message's totals.
+const advisorTurns = (u) =>
+  (Array.isArray(u?.iterations) ? u.iterations : []).filter(
+    (it) => it?.type === "advisor_message",
+  );
+
 // The tokens in one transcript's text.
 export function countTokens(text) {
   const seen = new Set();
@@ -54,10 +61,11 @@ export function countTokens(text) {
     const u = m?.usage;
     if (!u || (m.id && seen.has(m.id))) continue;
     if (m.id) seen.add(m.id);
-    total +=
-      (u.input_tokens ?? 0) +
-      (u.cache_creation_input_tokens ?? 0) +
-      (u.output_tokens ?? 0);
+    for (const x of [u, ...advisorTurns(u)])
+      total +=
+        (x.input_tokens ?? 0) +
+        (x.cache_creation_input_tokens ?? 0) +
+        (x.output_tokens ?? 0);
   }
   return total;
 }
@@ -121,13 +129,18 @@ export function countCost(text) {
     const u = m?.usage;
     if (!u || (m.id && seen.has(m.id))) continue;
     if (m.id) seen.add(m.id);
-    const p = priceOf(m.model);
-    total +=
-      ((u.input_tokens ?? 0) * p.input +
-        (u.cache_creation_input_tokens ?? 0) * p.write +
-        (u.cache_read_input_tokens ?? 0) * p.read +
-        (u.output_tokens ?? 0) * p.output) /
-      1e6;
+    for (const [x, model] of [
+      [u, m.model],
+      ...advisorTurns(u).map((a) => [a, a.model ?? m.model]),
+    ]) {
+      const p = priceOf(model);
+      total +=
+        ((x.input_tokens ?? 0) * p.input +
+          (x.cache_creation_input_tokens ?? 0) * p.write +
+          (x.cache_read_input_tokens ?? 0) * p.read +
+          (x.output_tokens ?? 0) * p.output) /
+        1e6;
+    }
   }
   return total;
 }

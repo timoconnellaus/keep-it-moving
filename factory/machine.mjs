@@ -5,10 +5,12 @@
 
 // The checks' returns are many (the owner's budget, 2026-12-04), since each return is a fix; what
 // can't be fixed is caught by `repeat` instead (a check's finding back unfixed, twice in a row).
+// CI fixes are the exception: two rounds without CI passing, then the coordinator looks (the
+// owner, 2026-12-04; a project may set its own, `ci.fixRounds`, which comes in on the event).
 export const LIMITS = {
   bounces: 10,
   designBounces: 10,
-  ciFixes: 3,
+  ciFixes: 2,
   conflicts: 3,
   repeats: 2,
 };
@@ -189,6 +191,7 @@ export function newItem({
   source,
   screens = false,
   builderModel = "opus",
+  builderPinned = false,
   mockupAgreed = false,
 }) {
   if (!id || !kind || !title)
@@ -201,6 +204,8 @@ export function newItem({
     screens,
     mockupAgreed, // true when the owner agreed a mockup at intake
     builderModel,
+    // The item named its builder (--builder): the work's table doesn't change it (models.mjs).
+    ...(builderPinned ? { builderPinned: true } : {}),
     urgent: false,
     station: "queued",
     waiting: null,
@@ -280,11 +285,15 @@ function transition(item, e) {
         worktree: e.worktree ?? item.worktree,
       });
 
-    case "contract-ok":
+    // The contract tags the work (`work`: { kind, size }), which picks each station's model
+    // (models.mjs); the engine resolves the builder's when it applies the event.
+    case "contract-ok": {
       expect(item, "contract");
+      const work = e.work ? { work: { ...e.work } } : {};
       // Back from a scenarios-wrong: the build stands, so the fixed scenarios go straight to verify.
       if (item.contractReturn)
         return move(item, item.contractReturn, "contract-ok", {
+          ...work,
           contractReturn: null,
           detail: e.detail,
         });
@@ -293,9 +302,11 @@ function transition(item, e) {
         item.screens && !item.mockupAgreed ? "mockup" : "build",
         "contract-ok",
         {
+          ...work,
           detail: e.detail,
         },
       );
+    }
 
     // The verifier or the CI fixer found the hidden scenarios themselves wrong (they assert what
     // the examples never agreed, or don't typecheck): back to the contract with the finding. The
@@ -409,22 +420,37 @@ function transition(item, e) {
         // CI passed on a commit the verifier never saw: verify that commit first.
         return move(item, "verify", "ci-passed-unverified", {
           verdict: null,
+          ciRounds: 0,
           detail: e.sha,
         });
-      return move(item, "merge", "ci-passed", { detail: e.sha });
+      return move(item, "merge", "ci-passed", { ciRounds: 0, detail: e.sha });
 
+    // A CI failure starts a fix round. `ciRounds` counts the rounds since CI last passed
+    // (`ciFixes`, all of them, for the retro); past the limit (`e.fixRounds`, the config's
+    // `ci.fixRounds`) no third fixer starts: the coordinator looks.
     case "ci-failed": {
       expect(item, "ci");
-      const ciFixes = item.ciFixes + 1;
-      if (ciFixes > LIMITS.ciFixes)
+      const limit = Number.isInteger(e.fixRounds)
+        ? e.fixRounds
+        : LIMITS.ciFixes;
+      const ciFixes = (item.ciFixes ?? 0) + 1;
+      const ciRounds = (item.ciRounds ?? item.ciFixes ?? 0) + 1;
+      if (ciRounds > limit)
         return hold(
-          { ...item, ciFixes },
-          `stuck: CI failed after ${LIMITS.ciFixes} fixes`,
+          { ...item, ciFixes, ciRounds },
+          `stuck: CI failed after ${limit} fix round${limit === 1 ? "" : "s"}`,
           "ci-failed",
           e.detail,
-          { class: "factory" },
+          {
+            class: "factory",
+            prevent: "a build that runs the project's CI checks before built",
+          },
         );
-      return move(item, "ci-fix", "ci-failed", { ciFixes, detail: e.detail });
+      return move(item, "ci-fix", "ci-failed", {
+        ciFixes,
+        ciRounds,
+        detail: e.detail,
+      });
     }
 
     // The PR conflicts with main, so GitHub runs no CI on it: the CI fixer merges main and
@@ -550,8 +576,13 @@ function transition(item, e) {
         throw new TransitionError(
           `${item.id} is held the same way as last time, with nothing new since (no new commit, no merged fix, no answer): resolve it with --detail saying what changed, or deal with what holds it`,
         );
+      // A hold for CI's fix rounds, resolved, allows another set of rounds.
+      const rounds = /^stuck: CI failed after/.test(item.waiting.reason ?? "")
+        ? { ciRounds: 0 }
+        : {};
       return {
         ...item,
+        ...rounds,
         waiting: null,
         history: log(
           item,

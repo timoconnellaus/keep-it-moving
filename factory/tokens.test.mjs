@@ -50,3 +50,36 @@ test("a workspace's sessions, each counted once across roots, with subagents", (
   assert.equal(workspaceTokens("/nowhere", { roots: [a, b] }), null);
   assert.equal(workspaceTokens(null, { roots: [a] }), null);
 });
+
+test("an advisor's turns count on the advisor's model, though the message's totals leave them out", async () => {
+  const { countCost } = await import("./tokens.mjs");
+  // From a real `claude --advisor opus` run (2026-12-04): Sonnet's message, Opus's advice inside.
+  const msg = (id) =>
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        id,
+        model: "claude-sonnet-5-5",
+        usage: {
+          input_tokens: 4,
+          output_tokens: 31,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+          iterations: [
+            { type: "message", input_tokens: 2, output_tokens: 26 },
+            {
+              type: "advisor_message",
+              model: "claude-opus-5-5",
+              input_tokens: 28377,
+              output_tokens: 173,
+            },
+          ],
+        },
+      },
+    });
+  const text = [msg("m1"), msg("m1")].join("\n");
+  assert.equal(countTokens(text), 4 + 31 + 28377 + 173);
+  const sonnet = (4 * 2 + 31 * 10) / 1e6;
+  const opus = (28377 * 4 + 173 * 20) / 1e6;
+  assert.ok(Math.abs(countCost(text) - (sonnet + opus)) < 1e-9);
+});

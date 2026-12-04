@@ -15,6 +15,7 @@ import {
 import { machineBusy } from "./project.mjs";
 import { poolStatus } from "./slots.mjs";
 import { sessionsCap } from "./store.mjs";
+import { workLine } from "./models.mjs";
 import { workspaceTokens } from "./tokens.mjs";
 
 export const LABELS = {
@@ -236,7 +237,9 @@ function toItem(item, { gates, repo, pulls, items = [], stages = [] }) {
       : null,
   ].filter(Boolean);
   const summary = [
-    { label: "Builder", value: item.builderModel ?? "opus", detail: null },
+    workLine(item)
+      ? { label: "Models", value: workLine(item), detail: null }
+      : { label: "Builder", value: item.builderModel ?? "opus", detail: null },
     item.verdict?.sha
       ? {
           label: "Verified",
