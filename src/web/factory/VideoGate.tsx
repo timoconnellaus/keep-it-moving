@@ -23,6 +23,16 @@ const WIDTH_WORD: Record<Width, string> = {
   phone: "Phone",
 };
 const SPEEDS = [1, 0.5, 0.25, 2, 4];
+// The owner's playback speed, kept between walkthroughs in this browser.
+const SPEED_KEY = "kim.walkthrough.speed";
+function savedSpeed(): number {
+  try {
+    const n = Number(localStorage.getItem(SPEED_KEY));
+    return SPEEDS.includes(n) ? n : 1;
+  } catch {
+    return 1;
+  }
+}
 
 /**
  * The walkthrough gate: the recording, part by part at desktop and phone
@@ -54,7 +64,7 @@ export function VideoGate({
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(recording.seconds ?? part.seconds);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(savedSpeed);
   // Where to start once a recording loads: kept across a change of width.
   const startAt = useRef(0);
 
@@ -64,6 +74,13 @@ export function VideoGate({
   useEffect(() => {
     if (video.current) video.current.playbackRate = speed;
   }, [speed, file]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPEED_KEY, String(speed));
+    } catch {
+      // No storage (a private window): the speed is kept for this page only.
+    }
+  }, [speed]);
 
   const seek = (seconds: number) => {
     const next = Math.max(0, Math.min(length, seconds));
