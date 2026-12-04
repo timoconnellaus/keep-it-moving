@@ -38,8 +38,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WIDTHS } from "./gates.mjs";
-import { takeSlot } from "./slots.mjs";
-import { browserSlots, home, paths } from "./store.mjs";
+import { slotOf, slottedIn } from "./browser.mjs";
+import { takePoolSlot } from "./slots.mjs";
+import { home, paths } from "./store.mjs";
 
 export function readManifest(id) {
   const file = join(paths.scenarios(id), "manifest.json");
@@ -153,8 +154,18 @@ function run(cmd, cwd, logFile, ports = null) {
   };
 }
 
+// The pool a scenario step takes a slot in: the pool of the slotted command it runs (the
+// project's `run`, browser.mjs), or none. A project that names no slotted command at all keeps
+// the old rule: the whole run holds a browser slot (`whole`).
+export function stepPool(cmd, run = {}) {
+  return slottedIn(cmd, run)[0]?.slot ?? null;
+}
+const slotsNamed = (run) => Object.values(run ?? {}).some((e) => slotOf(e));
+
 // Runs the item's scenarios at `sha` in a fresh worktree under the factory's home. `setup` sets
-// the checkout up first; `browsers` is how many browser runs may run at once.
+// the checkout up first. Each step that runs a slotted command (the project's `run`) waits for a
+// slot in its pool for as long as it runs, as `factory run` does; a walkthrough takes a browser
+// slot.
 export function runScenarios({
   id,
   sha,
@@ -163,8 +174,8 @@ export function runScenarios({
   keep = false,
   setup = null,
   ports = null,
-  browsers = 2,
   own = [],
+  run: commands = {},
 }) {
   const manifest = readManifest(id);
   const dir = join(home(), "runs", `${id}-${sha.slice(0, 12)}`);
@@ -192,13 +203,22 @@ export function runScenarios({
   // The step that failed, with its whole output: every failing test's name and message is in it,
   // however many there are (s89-5's verifier saw only the last 40 lines of the log).
   let failure = null;
-  const step = (cmd) => {
-    const r = run(cmd, dir, log, ports);
-    if (!r.ok) failure = { command: r.command, exit: r.exit, output: r.output };
-    return r.ok;
+  const whole = !slotsNamed(commands);
+  const step = (cmd, pool = whole ? null : stepPool(cmd, commands)) => {
+    const slot = pool ? takePoolSlot(pool, { label: `${id} scenarios` }) : null;
+    try {
+      const r = run(cmd, dir, log, ports);
+      if (!r.ok)
+        failure = { command: r.command, exit: r.exit, output: r.output };
+      return r.ok;
+    } finally {
+      slot?.release();
+    }
   };
-  // The run's e2e takes a browser slot (slots.mjs) for as long as it runs.
-  const slot = takeSlot(browserSlots(), browsers, { label: `${id} scenarios` });
+  // A project that names no slotted command: the whole run holds a browser slot, as before.
+  const slot = whole
+    ? takePoolSlot("browser", { label: `${id} scenarios` })
+    : null;
   try {
     // A clean checkout: set it up the way a contributor would.
     passed = setup ? step(setup) : true;
@@ -209,14 +229,17 @@ export function runScenarios({
     }
     for (const cmd of manifest.commands) if (passed) passed = step(cmd);
     if (passed && walkthrough && manifest.walkthrough) {
-      passed = step(`FACTORY_VIDEO=1 ${manifest.walkthrough.command}`);
+      passed = step(
+        `FACTORY_VIDEO=1 ${manifest.walkthrough.command}`,
+        whole ? null : "browser",
+      );
       videos = join(paths.walkthroughs(id), sha.slice(0, 12));
       const from = join(dir, manifest.walkthrough.videos);
       if (existsSync(from)) cpSync(from, videos, { recursive: true });
       shrinkVideos(videos, log);
     }
   } finally {
-    slot.release();
+    slot?.release();
     if (!keep)
       execFileSync("git", ["worktree", "remove", "--force", dir], {
         cwd: repoRoot,

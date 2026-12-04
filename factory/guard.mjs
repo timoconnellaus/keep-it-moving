@@ -6,6 +6,8 @@
 //   contract session, which writes the scenarios. The scenario runner is a script, not a session.
 // - The CI fixer may not edit tests: assertions, rows-read budgets and scenarios stay as verified.
 // - Only a factory item may change the project's screen checks (its config's `screens.checks`).
+// - A command that takes one of the machine's slots (its config's `run`, with a `slot`) runs
+//   through `factory run`, which waits for a free slot, never directly.
 //
 // Elsewhere, or when the factory has no state, it allows everything. Exit code 2 refuses the call
 // and shows the reason to the session. The hook runs as `node guard.mjs --project <root>`
@@ -15,6 +17,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { slottedIn } from "./browser.mjs";
 import { role } from "./machine.mjs";
 import { loadProject, projectRoot, takeProject } from "./project.mjs";
 import { home, itemAt, load, real, useProject } from "./store.mjs";
@@ -95,13 +98,25 @@ export function compoundCall(command) {
     : "Run `factory` and `gh` as a plain command, on their own: no cd, pipe, redirect, `;`, `&&` or `$(...)`. Only a plain call runs outside the sandbox; this one would fail inside it. The commands already run in this workspace.";
 }
 
+// A shell line that runs a slotted command directly (the config's `run`): the refusal, naming
+// the `factory run` form, or null.
+export function slottedCall(command, run) {
+  const [hit] = slottedIn(command, run);
+  if (!hit) return null;
+  const quote = (a) =>
+    /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`;
+  const form = ["factory run", hit.name, ...hit.args.map(quote)].join(" ");
+  return `\`${hit.name}\` takes one of the machine's ${hit.slot} slots, shared by every session and project: run it as \`${form}\` (plainly, on its own), which waits for a free slot and runs it in this workspace.`;
+}
+
 // `rules` are the project's (its config): `checks` ({ files, note }) are its screen checks, or
-// null; `tests` says which files are tests (TEST_FILE unless it names its own).
+// null; `tests` says which files are tests (TEST_FILE unless it names its own); `run` the
+// commands `factory run` runs, each with its slot.
 export function decide(
   input,
   state,
   factoryHome,
-  { checks = null, tests = null } = {},
+  { checks = null, tests = null, run = null } = {},
 ) {
   if (input.tool_name === "Bash") {
     const compound = compoundCall(input.tool_input?.command);
@@ -109,6 +124,10 @@ export function decide(
   }
   const item = itemAt(state, input.cwd ?? process.cwd());
   if (!item) return null;
+  if (input.tool_name === "Bash" && run) {
+    const slotted = slottedCall(input.tool_input?.command, run);
+    if (slotted) return slotted;
+  }
   const r = role(item);
   // Collapse repeated slashes so "a//b" can't slip past a match on "a/b".
   const text = JSON.stringify(input.tool_input ?? {}).replace(/\/{2,}/g, "/");
@@ -169,6 +188,7 @@ if (
     reason = decide(input, load(), home(), {
       checks: p.screens.checks,
       tests: p.guard.tests,
+      run: p.run,
     });
   } catch {
     reason = null; // A broken state file must not lock every session in the repo out.

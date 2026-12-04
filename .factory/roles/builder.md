@@ -23,7 +23,10 @@ You build one item, in this workspace, as one PR.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
   `npm test` and `npm run build`. Run e2e only for the specs you touched.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
-  sandbox, so the factory runs it in your workspace under its own: `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command.
+  sandbox, and the machine runs only two browsers at once for every session and project, so the
+  factory waits for a free browser slot, then runs it in your workspace under its own sandbox:
+  `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command. The
+  guard refuses `npx playwright test` run directly and names the `factory browser` form.
 - **Open the PR against `main`.** Its body starts with the item, the agreed examples and how each
   is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
   `Reworks: #N`.
