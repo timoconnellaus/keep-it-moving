@@ -1079,6 +1079,63 @@ describe("agent keys", () => {
   });
 });
 
+describe("the owner's Deploy", () => {
+  /** The example with two merged items waiting to deploy. */
+  const waiting = (deploy: Record<string, unknown> = {}) => {
+    const state = structuredClone(EXAMPLE);
+    state.stations.splice(
+      state.stations.findIndex((station) => station.id === "done"),
+      0,
+      { id: "deployable", label: "Deployable", terminal: false },
+    );
+    for (const id of ["F-108", "F-107"])
+      state.items.find((item) => item.id === id)!.station = "deployable";
+    return {
+      ...state,
+      deploy: { waiting: ["F-108", "F-107"], running: false, ...deploy },
+    } as FactorySnapshot;
+  };
+
+  it("is empty in a snapshot from before the engine sent it", () => {
+    expect(EXAMPLE.deploy).toEqual({ waiting: [], running: false, last: null });
+    expect(PLAIN_KEYS.has("waiting")).toBe(true);
+    expect(PLAIN_KEYS.has("sha")).toBe(true);
+  });
+
+  it("holds what waits and how the last deploy went, and queues the owner's press", async () => {
+    const { call, create, pushExample } = setup();
+    const id = await create();
+    const last = {
+      at: "2026-12-04T01:00:00.000Z",
+      ok: false,
+      sha: "0123456789abcdef0123456789abcdef01234567",
+    };
+    expect((await pushExample(id, waiting({ last }))).statusCode).toBe(200);
+    const unknown = waiting({ waiting: ["F-999"] });
+    expect((await pushExample(id, unknown)).json().error).toMatch(
+      /F-999 waits to deploy, but isn't in items/,
+    );
+    let view = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(view.state.deploy).toEqual({
+      waiting: ["F-108", "F-107"],
+      running: false,
+      last,
+    });
+    expect(view.owner.deploy).toBeNull();
+    const pressed = await call("POST", `/api/browser/factories/${id}/deploy`);
+    expect(pressed.statusCode).toBe(200);
+    expect(pressed.json().waiting).toEqual(["F-108", "F-107"]);
+    view = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(view.owner.deploy.at).toBe(pressed.json().at);
+    const { events } = (
+      await call("GET", `/api/sessions/factories/${id}/events`)
+    ).json();
+    expect(events).toMatchObject([
+      { type: "deploy.requested", payload: { waiting: ["F-108", "F-107"] } },
+    ]);
+  });
+});
+
 describe("an item's time and tokens", () => {
   const withItem = (fields: Record<string, unknown>) => {
     const state = JSON.parse(JSON.stringify(EXAMPLE)) as {

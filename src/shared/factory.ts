@@ -73,6 +73,9 @@ export const PLAIN_KEYS = new Set([
   "outcome",
   "decision",
   "option",
+  // The deploy: the ids of the items waiting for it, and the commit it shipped.
+  "waiting",
+  "sha",
 ]);
 
 /** Text in a snapshot: plain, or sealed under the factory's key. */
@@ -339,6 +342,28 @@ function schemas(text: Text) {
     items: z.array(item).max(500).default([]),
     stages: z.array(stage).max(200).default([]),
     gates: z.array(gate).max(200).default([]),
+    /**
+     * The owner's Deploy: the items merged and waiting for it, whether one
+     * is running, and how the last one went (its log stays with the engine).
+     */
+    deploy: z
+      .object({
+        waiting: z.array(FactoryIdSchema).max(500).default([]),
+        running: z.boolean().default(false),
+        last: z
+          .object({
+            at: IsoSchema,
+            ok: z.boolean(),
+            sha: z
+              .string()
+              .regex(/^[0-9a-f]{7,40}$/)
+              .nullable()
+              .default(null),
+          })
+          .nullable()
+          .default(null),
+      })
+      .default({ waiting: [], running: false, last: null }),
   });
   return { snapshot, gate };
 }
@@ -521,6 +546,8 @@ export interface FactoryView extends FactorySummary {
     ranking: { stages: string[]; at: string } | null;
     comments: FactoryComment[];
     decisions: FactoryDecision[];
+    /** The owner's last Deploy (or Retry), which the engine may not have taken yet. */
+    deploy?: { at: string } | null;
   };
   webhook: {
     configured: boolean;

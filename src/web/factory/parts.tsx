@@ -12,9 +12,11 @@ import { EncryptionBanner, EncryptionDialogHost } from "../Encryption.js";
 import { useEncryption } from "../keys.js";
 import { Logo } from "../Logo.js";
 import { NotifyToggle } from "../Notify.js";
-import { ProjectChip } from "../overview.js";
+import { ProjectChip, relativeTime } from "../overview.js";
 import {
+  deployView,
   factoryUrl,
+  itemUrl,
   itemUsage,
   lineView,
   safeHref,
@@ -237,6 +239,72 @@ export function Missing({ what, view }: { what: string; view: FactoryView }) {
  * The line's state, with the owner's control beside it: Stop (which asks
  * why) or Run. `control` is off where the bar only reports.
  */
+/**
+ * The deploy banner, at the top of the floor while merged items wait to
+ * deploy: how many, which, and one button that deploys them all at once.
+ * While a deploy runs the button says Deploying; after a failed one the
+ * banner says when, and the button is Retry.
+ */
+/** "just now", or "5 min ago". */
+const failedWhen = (ago: string) => (ago === "now" ? "just now" : ago);
+
+export function DeployBanner({ view }: { view: FactoryView }) {
+  const deploy = deployView(view);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const now = useNow(30_000, deploy?.status === "failed");
+  if (!deploy) return null;
+  const press = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await send(view.id, "POST", "deploy", {});
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const running = deploy.status === "running";
+  const failed = deploy.status === "failed";
+  return (
+    <section
+      className={`deploy-bar${failed ? " is-failed" : ""}`}
+      aria-label="Waiting to deploy"
+    >
+      <div className="deploy-text">
+        <h2>{deploy.heading}</h2>
+        {failed && deploy.failedAt && (
+          <p className="deploy-failed" role="status">
+            The deploy failed {failedWhen(relativeTime(deploy.failedAt, now))}.
+            The items still wait; its log is kept on your Mac.
+          </p>
+        )}
+        <ul className="deploy-items">
+          {deploy.items.map((item) => (
+            <li key={item.id}>
+              <a href={itemUrl(view.id, item.id)}>{item.title}</a>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <button
+        type="button"
+        className="submit"
+        disabled={running || busy}
+        onClick={() => void press()}
+      >
+        {running ? "Deploying" : failed ? "Retry" : "Deploy"}
+      </button>
+      {error && (
+        <p className="line-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function LineBar({ view }: { view: FactoryView }) {
   const line = lineView(view);
   const [asking, setAsking] = useState(false);

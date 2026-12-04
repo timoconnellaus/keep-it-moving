@@ -4079,7 +4079,7 @@ out in the project's repo. docs/factory.md has the state's JSON schema and the e
   factory upload [<factory>] <file>…   upload files (up to 25 MB each); prints each one's blob id
   factory ranking [<factory>]   the stages in the order to work them: the owner's ranking, then yours
   factory wait [<factory>] [--ack <cursor>] [--timeout MS]   blocks until there are events: gate.decided,
-    ranking.changed, line.stopped, line.running and github.*; prints {cursor, events}. Events come
+    ranking.changed, line.stopped, line.running, deploy.requested and github.*; prints {cursor, events}. Events come
     again until acknowledged: pass the cursor as --ack on the next wait, or \`factory ack\`
   factory ack [<factory>] <cursor>   acknowledge every event up to the cursor
   factory stop [<factory>] --reason <text> | run [<factory>]   stop or restart the line, as the owner
