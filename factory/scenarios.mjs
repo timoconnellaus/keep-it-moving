@@ -231,6 +231,29 @@ export function registerScriptTests(
   );
 }
 
+// The other way: a scenario file the contract removed or renamed after it joined the PR leaves
+// the script's `node --test` list. Returns the new package.json text, or null when nothing changed.
+export function unregisterScriptTests(
+  pkgText,
+  files,
+  { script = "lint" } = {},
+) {
+  const pkg = JSON.parse(pkgText);
+  const lint = pkg.scripts?.[script];
+  if (!lint) return null;
+  const parts = lint.split(" && ");
+  const at = parts.findIndex((p) => p.startsWith("node --test "));
+  if (at < 0) return null;
+  const words = parts[at].split(" ");
+  const kept = words.filter((w, n) => n < 2 || !files.includes(w));
+  if (kept.length === words.length) return null;
+  parts[at] = kept.join(" ");
+  return pkgText.replace(
+    JSON.stringify(lint),
+    JSON.stringify(parts.join(" && ")),
+  );
+}
+
 // What a screen item's walkthrough must record (roles/contract.md): the owner watches it at
 // every width (the project's `screens.widths`), so its command runs each width's e2e project.
 // Null when fine.

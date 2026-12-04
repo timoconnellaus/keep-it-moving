@@ -44,6 +44,7 @@ const EVENTS = {
   built: ["Built", "agent", "ok"],
   "verify-pass": ["Verified", "agent", "ok"],
   "verify-fail": ["Verify failed", "agent", "fail"],
+  "scenarios-wrong": ["Scenarios found wrong", "agent", "fail"],
   "design-pass": ["Design check passed", "agent", "ok"],
   "design-fail": ["Design check failed", "agent", "fail"],
   "walkthrough-ready": ["Walkthrough recorded", "engine"],
