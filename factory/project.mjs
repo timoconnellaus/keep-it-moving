@@ -586,7 +586,7 @@ ${args.map((a) => `    <string>${esc(a)}</string>`).join("\n")}
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>${esc(project.launchd.path ?? path)}</string>
+    <string>${esc(project.launchd.path ?? [...new Set(path.split(":"))].join(":"))}</string>
     <key>HOME</key><string>${esc(homedir())}</string>
   </dict>
   <key>WorkingDirectory</key><string>${esc(project.root)}</string>
