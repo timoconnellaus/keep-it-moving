@@ -110,6 +110,7 @@ import {
   takeProject,
 } from "./project.mjs";
 import { standIn } from "./session.mjs";
+import { readMainStages } from "./stages.mjs";
 import { takeSlot } from "./slots.mjs";
 import {
   browserSlots,
@@ -147,8 +148,29 @@ function sh(cmd, args, opts = {}) {
 const gh = (args, opts) =>
   sh("gh", [...args.slice(0, 2), "--repo", P.repo, ...args.slice(2)], opts);
 
-// The project's stages (its config's `stages.read`), or none.
-const readStages = () => (P.stages ? P.stages.read(ROOT) : []);
+// The project's stages (its config's `stages.read`), or none, read from the main branch as GitHub
+// has it (stages.mjs): fetched, in a detached worktree the engine keeps in the state folder,
+// never the installed checkout's working tree. Read once per command. When the fetch fails there
+// are none, so no stage step starts on a stale read; the next command tries again.
+let mainStages = null;
+const MAIN_CHECKOUT = () => join(shared(), "main");
+function stagesFromMain() {
+  if (!P.stages) return { stages: [], sha: null, error: null };
+  if (!mainStages) {
+    mainStages = readMainStages({
+      root: ROOT,
+      mainBranch: P.mainBranch,
+      dir: MAIN_CHECKOUT(),
+      read: P.stages.read,
+    });
+    if (mainStages.error)
+      console.error(
+        `(the stages weren't read at ${new Date().toISOString()}: ${mainStages.error}. No stage step starts until origin/${P.mainBranch} can be read.)`,
+      );
+  }
+  return mainStages;
+}
+const readStages = () => stagesFromMain().stages;
 
 // The first absolute "path" in Orca's JSON reply, wherever its shape puts it.
 function findPath(v) {
@@ -1325,6 +1347,11 @@ const commands = {
       const [stage, step] = (what ?? "").split(".").map(Number);
       if (!P.stages)
         throw new Error(`${P.name} has no stages: add issue <n> or brief <id>`);
+      const { error } = stagesFromMain();
+      if (error)
+        throw new Error(
+          `stage ${stage} step ${step} can't be added: the stages weren't read from origin/${P.mainBranch} (${error})`,
+        );
       const ready = readySteps().find(
         (x) => x.stage === stage && x.step === step,
       );
