@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { setFixture } from "./fixture.js";
 import { scene } from "./factory-scene.js";
 import { interview } from "./helpers.js";
 
@@ -49,8 +50,9 @@ const words = (n: number) =>
 
 // A page of our own, so a scene's findings are only what the example puts there.
 async function show(page: Page, body: string) {
-  await page.setContent(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>A plain page</title></head><body style="margin:0;font:16px/1.5 system-ui,sans-serif;color:#111;background:#fff"><main style="padding:16px">${body}</main></body></html>`,
+  await setFixture(
+    page,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>A plain page</title></head><body style="margin:0;font-size:16px;line-height:1.5;color:#111;background:#fff"><main style="padding:16px">${body}</main></body></html>`,
   );
 }
 
