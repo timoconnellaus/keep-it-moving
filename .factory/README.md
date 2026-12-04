@@ -1,0 +1,67 @@
+# Keep it moving's factory
+
+The factory builds Keep it moving (kim) the way it builds any project: the owner says what they
+want, agents build it one PR at a time, and each failure makes the factory better. How it works
+(items, stations, guards, gates, rework, the commands) is in the engine's
+[README](../factory/README.md). Read that first; this page has only what is kim's own.
+
+## What kim is
+
+One repository, three parts (the [README](../README.md) has the detail, its "Architecture" the
+map):
+
+- **The CLI** (`src/cli.ts`, published as `kim`): an agent's client for interviews, factories,
+  reviews and the relay.
+- **The Worker** (`src/worker`, `src/server`): a Cloudflare Worker with one SQLite Durable Object
+  per user (`src/worker/hub.ts`), its HTTP API in Hono, Google sign-in and OAuth for the CLI.
+- **The web app** (`src/web`): React, built by Vite and served by the Worker. The factory's own
+  screens are in `src/web/factory/`; `docs/factory.md` is their contract with the engine.
+
+The **factory engine** (`factory/`) is in this repository too. It is plain Node with no
+dependencies, not part of the published package, and tested with `npm run test:factory`.
+
+## This project's config
+
+[`.factory/config.mjs`](config.mjs): no stages, so items are GitHub issues labelled `factory` and
+private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hidden home in
+`~/.keep-it-moving-factory/`, and the heartbeat runs as the launchd agent
+`dev.factory.keep-it-moving`. The role briefs are in [`roles/`](roles/).
+
+## What done means here
+
+- **Before a builder or CI fixer finishes:** `npm run typecheck`, `npm run lint`,
+  `npm run format:check`, `npm test` and `npm run build` pass. These are CI's checks
+  (`.github/workflows/ci.yml`). Format what you change with `npx prettier --write <files>`.
+- **A change a person sees in the web app** has an e2e journey (README, "End-to-end tests"): one
+  `e2e/<journey>.spec.ts` per thing a person does, tagged `@phone` only where the phone layout
+  differs. Run it with `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`; Chromium can't start in a session's sandbox. Each run gets its own `E2E_PORT`.
+- **Walkthroughs** are the e2e journeys run with `FACTORY_VIDEO=1`: every test at 1280 and 390
+  wide, slowed, recorded to `test-results/<test>-<project>/video.webm`. A screen item's
+  walkthrough command runs both `--project=desktop` and `--project=phone`. kim has no screen
+  checks yet, so a walkthrough is its videos only.
+- **Keep the docs true** in the same PR: the README for what a user or contributor does,
+  `docs/factory.md` for the factory's screens and data, `factory/README.md` for the engine.
+
+## Changing the engine
+
+An item may change the engine itself (`factory/`). Take care:
+
+- **One engine serves every project on the machine**, Composable OS included. A change to
+  `factory/` must keep every project's config working, and `factory/project.mjs` validates them.
+- **The live factory runs from this repository.** The engine runs from the copy `factory install`
+  made from the main checkout, so a merged engine change takes effect when that is run again. The
+  config and role briefs are read from the installed checkout, so they apply as soon as it pulls
+  `main`. A broken engine stops every project's line: test it (`npm run test:factory`) and say in
+  the PR what the owner must reinstall.
+
+## Deploys
+
+Merging does not deploy. A merged item waits for a deploy the owner presses: once the owner says
+go, the coordinator runs `npm run deploy` (build, then `wrangler deploy`) from an up-to-date
+`main`. No session deploys on its own.
+
+## The owner's settings
+
+Models are the engine's defaults, as Composable OS's: Opus for intake, the contract, building and
+retros; Fable for the designer and the design check (and for a screen build, `factory add … --builder fable`); Sonnet for CI fixes; the verifier always the other of Opus and Fable from the
+builder.

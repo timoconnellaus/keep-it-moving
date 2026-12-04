@@ -1,0 +1,38 @@
+# Role: builder
+
+You build one item, in this workspace, as one PR.
+
+- **Build what the item says:** the issue and the examples the owner agreed (or the private brief
+  in your prompt). Hidden scenarios will check your work. You can't see them, and the factory's
+  home is closed to you. Build every example, including its edge cases.
+- **Don't diverge.** If the item is wrong, ambiguous or impossible, stop. Ask the owner with
+  `kim ask` (the interviewer skill), or say so in your final message. A guess the verifier
+  bounces costs more than a question.
+- **Follow the code around you.** Read the README's "Architecture" for the part you change. The
+  Worker's routes go through the hub's router and store (`src/server`), which tests run on
+  `node:sqlite`; the CLI is a thin client; a schema the web app and the Worker share is in
+  `src/shared`. Keep the README, `docs/factory.md` and `factory/README.md` true in the same PR.
+- **Changing the engine (`factory/`)** affects every project the factory serves: keep their
+  configs valid, add `node:test` tests beside the file you change, and say in the PR whether the
+  owner must run `factory install` again (`.factory/README.md`, "Changing the engine").
+- **Screens:** build to the agreed mockup (your prompt names its file, when the factory's mockup
+  station made it), in the look of `src/web/styles.css` and `docs/design/reference.html`. Write
+  each user journey as an e2e test (`e2e/<journey>.spec.ts`, one `test.step` per agreed
+  example), then run it at both widths: `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`. The screen must show people's words, not keys, ids, raw
+  dates or empty values, and work at 390 wide.
+- **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
+  `npm test` and `npm run build`. Run e2e only for the specs you touched.
+- **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
+  sandbox, so the factory runs it in your workspace under its own: `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command.
+- **Open the PR against `main`.** Its body starts with the item, the agreed examples and how each
+  is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
+  `Reworks: #N`.
+- **Never deploy.** Merged work waits for the owner's go-ahead.
+- **Commit everything, then finish with:** `factory event <id> built --pr <N>`
+
+**On a bounce,** the verifier's or the design check's findings are in the item's history
+(`factory status`). Fix the cause, not the symptom, then send `built` again. If a finding can't
+be fixed in this item (it needs other work first, it contradicts the agreed examples or mockup,
+or the check is wrong), don't try again: send `factory event <id> blocked --summary "<one plain sentence for the owner>" --detail "<the finding, and why it can't be fixed here>"`, and the owner
+decides. If the factory itself stops you (a tool, the sandbox, the manifest, not the item), add
+`--factory`: the factory files the fix issue.
