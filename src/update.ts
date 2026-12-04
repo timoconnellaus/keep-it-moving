@@ -15,11 +15,15 @@ import { dirname, join } from "node:path";
 export interface CliBuild {
   version: string;
   build: string;
+  // In cli-version.json only: the oldest CLI version the service still serves.
+  minimum?: string;
 }
 
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const UPDATE_CHECK_TIMEOUT_MS = 1_500;
 export const UPDATE_HINT = "kim update available: run kim update";
+export const TOO_OLD_HINT =
+  "This kim is too old for Keep it moving and some commands will fail: run kim update";
 /** A background update holding its lock longer than this has died. */
 export const UPDATE_LOCK_STALE_MS = 10 * 60 * 1000;
 
@@ -96,7 +100,13 @@ export async function checkForUpdate(options: {
     return latest.build &&
       latest.version &&
       latest.build !== options.current.build
-      ? { version: latest.version, build: latest.build }
+      ? {
+          version: latest.version,
+          build: latest.build,
+          ...(typeof latest.minimum === "string"
+            ? { minimum: latest.minimum }
+            : {}),
+        }
       : null;
   } catch {
     return null;
@@ -165,3 +175,21 @@ export function acquireUpdateLock(lockFile: string, now = Date.now()): boolean {
     return false;
   }
 }
+
+// Compares dotted versions number by number: negative when a is older.
+export function compareVersions(a: string, b: string): number {
+  const parts = (version: string) =>
+    version.split(/[.+-]/).map((part) => Number.parseInt(part, 10) || 0);
+  const [left, right] = [parts(a), parts(b)];
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
+}
+
+// Whether the site says this CLI is older than the oldest it still serves.
+export const belowMinimum = (current: CliBuild, latest: CliBuild | null) =>
+  Boolean(
+    latest?.minimum && compareVersions(current.version, latest.minimum) < 0,
+  );

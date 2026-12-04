@@ -292,12 +292,7 @@ describe("drafts", () => {
     expect(view.questions[1]!.answer).toBeNull();
     expect(store.drafts(session.id)).toHaveProperty(questions[1]!.id);
     // The owner's agent gets them once, with nothing to say an agent wrote them.
-    const batch = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?idle=0&timeout=1000`,
-      })
-    ).json();
+    const batch = (await app.wait(session.id, "idle=0&timeout=1000")).json();
     expect(batch.answers).toEqual([
       expect.objectContaining({
         answer: "Small — quieter",
@@ -381,10 +376,7 @@ describe("chat from the assignee's agent", () => {
     });
     const wait = () =>
       app
-        .inject({
-          method: "GET",
-          url: `/api/sessions/${session.id}/wait?idle=0&timeout=300`,
-        })
+        .wait(session.id, "idle=0&timeout=300")
         .then((response) => response.json());
     const batch = await wait();
     expect(batch.messages).toEqual([

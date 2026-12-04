@@ -369,7 +369,8 @@ export class InterviewHub extends DurableObject<Env> {
 
   override webSocketClose(socket: WebSocket, code: number): void {
     try {
-      socket.close(code === 1005 ? 1000 : code);
+      // A reserved code only reports how the socket ended; sending one throws.
+      socket.close(RESERVED_CLOSE_CODES.has(code) ? 1000 : code);
     } catch {
       /* already closed */
     }
@@ -388,6 +389,8 @@ export class InterviewHub extends DurableObject<Env> {
  * the whole workspace, agents' included.
  */
 const SOCKETS_PER_PAGE = 50;
+/** Close codes a peer may report but no endpoint may send (RFC 6455, 7.4.1). */
+const RESERVED_CLOSE_CODES = new Set([1004, 1005, 1006, 1015]);
 const SOCKETS_PER_HUB = 1_000;
 
 const WORKSPACE_KEY = "workspace";
