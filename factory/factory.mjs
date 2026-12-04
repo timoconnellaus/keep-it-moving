@@ -81,7 +81,15 @@ import {
   verifierModel,
 } from "./machine.mjs";
 import { measures, reworkLinks } from "./measures.mjs";
-import { effectiveRanking, looksLikeScreens, pulls } from "./plan.mjs";
+import {
+  effectiveRanking,
+  looksLikeScreens,
+  parseNeeds,
+  pulledForLabel,
+  pulls,
+  unmetNeeds,
+  waitsOn,
+} from "./plan.mjs";
 import {
   failureReport,
   readManifest,
@@ -173,8 +181,10 @@ function readySteps(stages = readStages()) {
 
 // The order the factory works in (plan.mjs): the owner's ranking with started stages first, and
 // the steps a ranked stage waits on pulled forward. A stage is started when some of its steps
-// are built or are items.
-function stagePlan(s) {
+// are built or are items. An issue that needs a step not yet built (its `Needs:` line, issue #48)
+// waits: `waits` says on what, by item id, for the queued items and the open `issues` given, and
+// the steps it waits on are pulled forward for it.
+function stagePlan(s, issues = []) {
   const stages = readStages();
   const ranked = new Set(s.ranking);
   const started = new Set(
@@ -192,12 +202,65 @@ function stagePlan(s) {
     s.ranking.filter((x) => !finished.has(x)),
     started,
   );
+  const waits = {};
+  const waiting = [];
+  const queued = Object.values(s.items).filter((i) => i.station === "queued");
+  for (const x of [
+    ...queued.map((i) => ({
+      id: i.id,
+      issue: i.source?.issue,
+      needs: i.needs,
+    })),
+    ...issues
+      .filter((x) => !s.items[`i${x.issue}`])
+      .map((x) => ({ id: `i${x.issue}`, issue: x.issue, needs: x.needs })),
+  ]) {
+    const w = waitsOn(x.needs, stages);
+    if (!w) continue;
+    waits[x.id] = w;
+    waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
+  }
   return {
     stages,
     ranking,
-    pulls: pulls(stages, ranking),
+    pulls: pulls(stages, ranking, waiting),
     ready: readySteps(stages),
+    waits,
   };
+}
+
+// The steps an issue needs (its body's `Needs:` line, plan.mjs), read from GitHub; null when it
+// can't be read.
+function issueNeeds(issue) {
+  try {
+    const { body } = JSON.parse(
+      gh(["issue", "view", String(issue), "--json", "body"]),
+    );
+    return parseNeeds(body);
+  } catch {
+    return null;
+  }
+}
+
+// Queued issue items added before issues had needs get theirs, once, from GitHub; `issues` (the
+// open factory issues, just read) brings every queued issue's needs up to date with its body.
+function refreshNeeds(s, issues = null) {
+  const fresh = new Map((issues ?? []).map((x) => [`i${x.issue}`, x.needs]));
+  let changed = false;
+  for (const i of Object.values(s.items)) {
+    if (i.station !== "queued" || i.source?.issue === undefined) continue;
+    const needs = fresh.has(i.id)
+      ? fresh.get(i.id)
+      : i.needs === undefined
+        ? issueNeeds(i.source.issue)
+        : undefined;
+    if (needs && JSON.stringify(needs) !== JSON.stringify(i.needs)) {
+      i.needs = needs;
+      changed = true;
+    }
+  }
+  if (changed) save(s);
+  return s;
 }
 
 function factoryIssues() {
@@ -210,13 +273,15 @@ function factoryIssues() {
       "--label",
       "factory",
       "--json",
-      "number,title,labels",
+      "number,title,labels,body",
       "--limit",
       "100",
     ]);
     return JSON.parse(raw).map((i) => ({
       issue: i.number,
       title: i.title,
+      // The steps it needs built first (`Needs: stage 89 step 5`, plan.mjs).
+      needs: parseNeeds(i.body),
       kind: i.labels.some((l) => l.name === "bug")
         ? "bug"
         : i.labels.some((l) => l.name === "factory-fix")
@@ -230,6 +295,22 @@ function factoryIssues() {
   } catch {
     return [];
   }
+}
+
+// An open factory issue as a new item, with the steps it needs.
+function issueItem(x) {
+  return {
+    ...newItem({
+      id: `i${x.issue}`,
+      kind: x.kind,
+      title: x.title,
+      source: { issue: x.issue },
+      screens: x.screens,
+      mockupAgreed: x.mockupAgreed,
+      builderModel: P.models.roles.builder,
+    }),
+    needs: x.needs ?? [],
+  };
 }
 
 // The measures for kim's floor, read from GitHub at most every 15 minutes (a push follows every
@@ -760,10 +841,13 @@ function launchMoved(s, before, again = new Set()) {
   }
 }
 
-function print(item) {
+// An item's line. `waits` (stagePlan's) is what a queued issue waits on, shown in place of
+// "queued": "waits on 89.5".
+function print(item, waits = null) {
   const wait = item.waiting ? `  ⏸ ${item.waiting.reason}` : "";
   const pr = item.pr ? ` #${item.pr}` : "";
-  return `${item.id.padEnd(8)} ${item.station.padEnd(11)} ${item.title}${pr}${wait}`;
+  const station = (item.station === "queued" && waits) || item.station;
+  return `${item.id.padEnd(8)} ${station.padEnd(11)} ${item.title}${pr}${wait}`;
 }
 
 // What every session reads first: how the factory works (the engine's README), then the
@@ -1096,7 +1180,8 @@ const commands = {
   queue(f) {
     const s = load();
     const have = new Set(Object.keys(s.items));
-    const plan = stagePlan(s);
+    const open_ = f["no-gh"] ? [] : factoryIssues();
+    const plan = stagePlan(s, open_);
     const steps = plan.ready
       .filter((x) => !have.has(stepId(x.stage, x.step)))
       .map((x) => ({
@@ -1108,28 +1193,19 @@ const commands = {
           builderModel: P.models.roles.builder,
         }),
       }));
-    const issues = f["no-gh"]
-      ? []
-      : factoryIssues()
-          .filter((x) => !have.has(`i${x.issue}`))
-          .map((x) =>
-            newItem({
-              id: `i${x.issue}`,
-              kind: x.kind,
-              title: x.title,
-              source: { issue: x.issue },
-              screens: x.screens,
-              mockupAgreed: x.mockupAgreed,
-              builderModel: P.models.roles.builder,
-            }),
-          );
+    const issues = open_
+      .filter((x) => !have.has(`i${x.issue}`))
+      .map((x) => ({
+        ...issueItem(x),
+        waits: plan.waits[`i${x.issue}`] ?? null,
+      }));
     const all = order([...issues, ...steps], plan.ranking, plan.pulls);
     if (f.json) return console.log(JSON.stringify(all, null, 2));
     for (const i of all) {
       const pulled =
         i.source?.stage && plan.pulls[`${i.source.stage}.${i.source.step}`];
       console.log(
-        `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: stage ${pulled} waits on it)` : ""}`,
+        `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${i.waits ? `  (${i.waits})` : ""}`,
       );
     }
     console.log(
@@ -1163,9 +1239,16 @@ const commands = {
       });
     } else if (what === "issue") {
       const issue = Number(n);
-      const { title, labels } = JSON.parse(
-        gh(["issue", "view", String(issue), "--json", "title,labels"]),
+      const { title, labels, body } = JSON.parse(
+        gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
       );
+      // What it needs built first (its `Needs:` line): a step no spec has is refused here.
+      const needs = parseNeeds(body);
+      const { unknown } = unmetNeeds(needs, readStages());
+      if (unknown.length)
+        throw new Error(
+          `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
+        );
       const has = (name) => labels.some((l) => l.name === name);
       item = newItem({
         id: `i${issue}`,
@@ -1178,6 +1261,7 @@ const commands = {
         mockupAgreed: !!f["mockup-agreed"] || has("mockup-agreed"),
         builderModel: f.builder ?? P.models.roles.builder,
       });
+      item.needs = needs;
     } else {
       const [stage, step] = (what ?? "").split(".").map(Number);
       if (!P.stages)
@@ -1203,7 +1287,7 @@ const commands = {
     item.urgent = !!f.urgent;
     s.items[item.id] = item;
     save(s);
-    console.log(print(item));
+    console.log(print(item, stagePlan(s).waits[item.id]));
   },
 
   next() {
@@ -1215,16 +1299,21 @@ const commands = {
       return console.log(
         `At capacity (${busy.length}/${s.parallel}): ${busy.map((i) => i.id).join(", ")}`,
       );
+    refreshNeeds(s);
     const plan = stagePlan(s);
+    const queued = open(s).filter((i) => i.station === "queued");
     const [first] = order(
-      open(s).filter((i) => i.station === "queued"),
+      queued.filter((i) => !plan.waits[i.id]),
       plan.ranking,
       plan.pulls,
     );
+    const waiting = queued
+      .filter((i) => plan.waits[i.id])
+      .map((i) => `${i.id} ${plan.waits[i.id]}`);
     console.log(
       first
         ? print(first)
-        : "Nothing queued. factory queue lists what can be added.",
+        : `Nothing queued${waiting.length ? ` that can start (${waiting.join("; ")})` : ""}. factory queue lists what can be added.`,
     );
   },
 
@@ -1238,9 +1327,14 @@ const commands = {
     const busy = open(s).filter((i) => i.station !== "queued");
     if (busy.length >= s.parallel)
       return console.log(`At capacity (${busy.length}/${s.parallel}).`);
-    const plan = stagePlan(s);
+    // Open factory issues (bugs, the retros' factory fixes) go before stage steps. One that needs
+    // a step not yet built waits (issue #48), queued or not, until the step is built.
+    const openIssues = f["no-gh"] ? null : factoryIssues();
+    refreshNeeds(s, openIssues);
+    const plan = stagePlan(s, openIssues ?? []);
+    const waiting = Object.entries(plan.waits).map(([id, w]) => `${id} ${w}`);
     let [item] = order(
-      open(s).filter((i) => i.station === "queued"),
+      open(s).filter((i) => i.station === "queued" && !plan.waits[i.id]),
       plan.ranking,
       plan.pulls,
     );
@@ -1267,25 +1361,15 @@ const commands = {
             builderModel: P.models.roles.builder,
           }),
         );
-      // Open factory issues (bugs, the retros' factory fixes) go before stage steps.
-      const issues = f["no-gh"]
-        ? []
-        : factoryIssues()
-            .filter((x) => !s.items[`i${x.issue}`])
-            .map((x) =>
-              newItem({
-                id: `i${x.issue}`,
-                kind: x.kind,
-                title: x.title,
-                source: { issue: x.issue },
-                screens: x.screens,
-                mockupAgreed: x.mockupAgreed,
-                builderModel: P.models.roles.builder,
-              }),
-            );
+      const issues = (openIssues ?? [])
+        .filter((x) => !s.items[`i${x.issue}`])
+        .filter((x) => !plan.waits[`i${x.issue}`])
+        .map(issueItem);
       [item] = order([...issues, ...candidates], plan.ranking, plan.pulls);
       if (!item)
-        return console.log("Nothing to feed: no ready step in a ranked stage.");
+        return console.log(
+          `Nothing to feed: no ready step in a ranked stage${waiting.length ? `, and ${waiting.join("; ")}` : ""}.`,
+        );
       if (f["dry-run"])
         return console.log(`would add and start ${item.id}: ${item.title}`);
       s.items[item.id] = item;
@@ -1366,6 +1450,17 @@ const commands = {
     const s = load();
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
+    // An issue that needs a step not yet built waits for it (issue #48): its needs are read
+    // again from the issue, so an edited Needs: line counts.
+    if (item.station === "queued" && item.source?.issue !== undefined) {
+      const needs = issueNeeds(item.source.issue);
+      if (needs) item.needs = needs;
+      const waits = waitsOn(item.needs, readStages());
+      if (waits)
+        throw new TransitionError(
+          `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
+        );
+    }
     const branch = `factory/${item.id}`;
     let worktree = f.worktree;
     if (!worktree && !f["dry-run"]) {
@@ -1957,7 +2052,7 @@ main: ${m.mainGreen} of the last finished CI runs green`);
     if (f._[0]) {
       const item = s.items[f._[0]];
       if (!item) throw new Error(`no item ${f._[0]}`);
-      console.log(print(item));
+      console.log(print(item, stagePlan(s).waits[item.id]));
       for (const h of item.history ?? []) {
         console.log(
           `\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`,
@@ -1970,9 +2065,11 @@ main: ${m.mainGreen} of the last finished CI runs green`);
     console.log(
       `line ${s.line} · ${s.parallel} at a time · browsers ${browsers(s)} at a time · ranking ${s.ranking.join(", ") || "none"}`,
     );
-    const items = order(open(s), s.ranking);
+    refreshNeeds(s);
+    const plan = stagePlan(s);
+    const items = order(open(s), plan.ranking, plan.pulls);
     if (!items.length) console.log("No open items.");
-    for (const i of items) console.log(print(i));
+    for (const i of items) console.log(print(i, plan.waits[i.id]));
   },
 
   // Installs the engine outside every checkout, once for the machine: its scripts in the engine's

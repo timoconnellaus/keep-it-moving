@@ -139,9 +139,11 @@ function history(item, gates, repo) {
   return all.slice(-MAX_HISTORY);
 }
 
-// The line under the item's title: what happens to it now.
-function activity(item) {
+// The line under the item's title: what happens to it now. `waits` is what a queued issue waits
+// on (a step not yet built, issue #48).
+function activity(item, waits = null) {
   if (item.waiting) return cut(cap(item.waiting.reason), 500);
+  if (waits && item.station === "queued") return cut(cap(waits), 500);
   const last = item.history?.at(-1);
   const title = EVENTS[last?.event]?.[0] ?? cap(last?.event ?? "");
   const r = role(item);
@@ -167,13 +169,21 @@ function prOf(item, repo) {
   };
 }
 
-function toItem(item, { gates, repo, pulls }) {
+// Who a step is pulled forward for: a stage, or an issue that waits on it ("#720").
+const pulledForText = (v) =>
+  typeof v === "number" ? `Stage ${v}` : `issue ${v}`;
+
+function toItem(item, { gates, repo, pulls, waits = {} }) {
   const pulledFor =
     item.source?.stage === undefined
       ? undefined
       : pulls[`${item.source.stage}.${item.source.step}`];
+  const waitsFor = item.station === "queued" ? (waits[item.id] ?? null) : null;
   const tags = [
-    pulledFor === undefined ? null : `Pulled forward for Stage ${pulledFor}`,
+    pulledFor === undefined
+      ? null
+      : `Pulled forward for ${pulledForText(pulledFor)}`,
+    waitsFor ? cut(cap(waitsFor), 100) : null,
     item.screens ? "Screens" : null,
     item.urgent ? "Urgent" : null,
   ].filter(Boolean);
@@ -220,7 +230,7 @@ function toItem(item, { gates, repo, pulls }) {
     title: cut(item.title, 300),
     kind: cut(item.kind, 50),
     station: item.station,
-    activity: activity(item),
+    activity: activity(item, waitsFor),
     updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
     // How long it has run and what its sessions used, for its card.
     startedAt: item.history?.[0]?.at ?? null,
@@ -295,7 +305,7 @@ function toStages(state, { stages, ranking, pulls }) {
                 : "not-built";
         const note =
           pulls[k] !== undefined && state !== "built"
-            ? `Pulled forward for Stage ${pulls[k]}`
+            ? `Pulled forward for ${pulledForText(pulls[k])}`
             : st.state === "unclear"
               ? "Its state in the spec is unclear"
               : null;
@@ -316,7 +326,7 @@ function toStages(state, { stages, ranking, pulls }) {
           return {
             label: `Step ${step} pulled forward`,
             title: cut(title(s.stage, step), 300),
-            detail: `built now, for Stage ${forStage}`,
+            detail: `built now, for ${pulledForText(forStage)}`,
           };
         }),
       ...Object.entries(pulls)
@@ -402,8 +412,8 @@ function toLine(state) {
   };
 }
 
-// The whole snapshot. `plan` is { stages (stage-status's summarise), ranking, pulls } from the
-// factory's stagePlan; `measures` is measures.mjs's result, or null when it couldn't be read.
+// The whole snapshot. `plan` is { stages (stage-status's summarise), ranking, pulls, waits } from
+// the factory's stagePlan (`waits`: what each queued issue waits on, by item id); `measures` is measures.mjs's result, or null when it couldn't be read.
 export function toSnapshot(state, { plan, measures = null, repo = null }) {
   const gates = state.gates ?? {};
   const pulls = plan.pulls ?? {};
@@ -428,7 +438,9 @@ export function toSnapshot(state, { plan, measures = null, repo = null }) {
     })),
     line: toLine(state),
     measures: toMeasures(measures),
-    items: kept.map((i) => toItem(i, { gates, repo, pulls })),
+    items: kept.map((i) =>
+      toItem(i, { gates, repo, pulls, waits: plan.waits ?? {} }),
+    ),
     stages: toStages(state, {
       stages: plan.stages ?? [],
       ranking: plan.ranking ?? [],
