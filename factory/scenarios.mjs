@@ -156,7 +156,7 @@ export function overwriteRefusal(id, sha, files) {
 // The same finding at `built` or `fixed`, worded for the session that can rename its file. It
 // names only files the build already has.
 export function reservedRefusal(id, type, files) {
-  return `refused: ${files.join(", ")}: names carrying factory-${id} are reserved for the factory's scenarios; rename your ${files.length > 1 ? "files" : "file"}, commit and send ${type} again`;
+  return `refused: ${files.join(", ")}: names carrying factory-${id} are reserved for the factory's scenarios; rename your file, commit and send ${type} again`;
 }
 
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where

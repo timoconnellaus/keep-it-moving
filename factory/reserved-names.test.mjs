@@ -168,7 +168,7 @@ test("fixed is refused for several files, saying to send fixed again", () => {
   const p = project({ station: "ci-fix", build: [TARGET, OTHER_TARGET] });
   const out = p.refused(p.work, "fixed");
   assert.ok(out.includes(`${TARGET}, ${OTHER_TARGET}:`), out);
-  assert.match(out, /rename your files, commit and send fixed again/);
+  assert.match(out, /rename your file, commit and send fixed again/);
 });
 
 test("built is accepted once the file is renamed and committed", () => {
