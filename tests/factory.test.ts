@@ -160,6 +160,43 @@ describe("a factory's state", () => {
     expect(overview.factories[0]).toMatchObject({ id, waiting: [{}, {}, {}] });
   });
 
+  it("lists only product holds as waiting for the owner", async () => {
+    const { call, create, pushExample } = setup();
+    const id = await create();
+    const state = structuredClone(EXAMPLE);
+    const held = state.items.filter(
+      (item) => item.waiting && !item.waiting.gate,
+    );
+    const free = state.items.filter((item) => !item.waiting);
+    // A factory fault and a spec defect, each held without a gate.
+    for (const [k, cls] of (["factory", "spec"] as const).entries()) {
+      const item = held[k] ?? free[k]!;
+      item.waiting = {
+        reason: `${cls} hold`,
+        since: "2026-12-04T00:00:00.000Z",
+        gate: null,
+        class: cls,
+        repeat: false,
+        prevent: "a check",
+        issues: cls === "factory" ? [714] : [],
+        behind: [],
+      };
+    }
+    await pushExample(id, state);
+    const view = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(
+      view.waiting.some((thing: { reason: string }) =>
+        /^(factory|spec) hold$/.test(thing.reason),
+      ),
+    ).toBe(false);
+    expect(
+      view.state.items.filter(
+        (item: { waiting: { class: string | null } | null }) =>
+          item.waiting?.class === "factory" || item.waiting?.class === "spec",
+      ),
+    ).toHaveLength(2);
+  });
+
   it("refuses a snapshot whose ids don't agree", async () => {
     const { call, create, pushExample } = setup();
     const id = await create();

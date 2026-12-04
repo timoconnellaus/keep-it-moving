@@ -19,6 +19,10 @@ export const SWITCHES = [
   "--no-agent",
 ];
 
+// A flag on this list may be given more than once (`--issue 714 --issue 715`): given twice or
+// more, it reads as a list.
+export const REPEATABLE = ["--issue"];
+
 export function flags(argv) {
   const out = { _: [] };
   for (let k = 0; k < argv.length; k++) {
@@ -30,6 +34,9 @@ export function flags(argv) {
       argv[k + 1].startsWith("--")
     )
       out[a.slice(2)] = true;
+    else if (REPEATABLE.includes(a))
+      out[a.slice(2)] =
+        a.slice(2) in out ? [].concat(out[a.slice(2)], argv[++k]) : argv[++k];
     else out[a.slice(2)] = argv[++k];
   }
   return out;

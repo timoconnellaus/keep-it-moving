@@ -33,6 +33,9 @@ You build one item, in this workspace, as one PR.
 **On a bounce,** the verifier's or the design check's findings are in the item's history
 (`factory status`). Fix the cause, not the symptom, then send `built` again. If a finding can't
 be fixed in this item (it needs other work first, it contradicts the agreed examples or mockup,
-or the check is wrong), don't try again: send `factory event <id> blocked --summary "<one plain sentence for the owner>" --detail "<the finding, and why it can't be fixed here>"`, and the owner
-decides. If the factory itself stops you (a tool, the sandbox, the manifest, not the item), add
-`--factory`: the factory files the fix issue.
+or the check is wrong), don't try again: send `factory event <id> blocked --class spec|product --summary "<one plain sentence for the owner>" --prevent "<what would have prevented this>" --detail "<the finding, and why it can't be fixed here>"`:
+`spec` when the spec contradicts the code or itself (the coordinator settles it), `product` only
+for a real choice the owner must make. If the factory itself stops you (a tool, the sandbox, the
+manifest, not the item), use `--class factory`: the factory files the fix issue, or name one
+already filed with `--issue <n>`, and the item retries by itself once it is closed. A retry that
+would fail the same way, with nothing new, is refused.

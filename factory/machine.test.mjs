@@ -217,10 +217,16 @@ test("a screen item whose mockup was agreed at intake goes straight to build", (
 test("a session that can't finish holds the item for the owner, saying why", () => {
   const i = run(toVerify(), {
     type: "blocked",
+    class: "product",
     detail: "the failure is in a test",
   });
   assert.equal(i.station, "verify");
   assert.match(i.waiting.reason, /blocked: the failure is in a test/);
+  assert.equal(i.waiting.class, "product");
+  assert.throws(
+    () => run(toVerify(), { type: "blocked", detail: "no class" }),
+    /--class factory\|spec\|product/,
+  );
   assert.equal(apply(i, { type: "resolve" }).waiting, null);
 });
 
@@ -238,7 +244,7 @@ test("a clean item has no troubles; one with a bounce, a CI fix or a block has t
     "built",
     { type: "verify-pass", sha: SHA },
     { type: "ci-failed", sha: SHA },
-    { type: "blocked", detail: "the test is wrong" },
+    { type: "blocked", class: "spec", detail: "the test is wrong" },
   );
   assert.deepEqual(troubles(rough), [
     "1 verifier bounce",
@@ -350,6 +356,10 @@ test("a held item's choices: send back and pass the design check only where they
     i = run(i, { type: "design-fail", detail: "z" });
     if (!i.waiting) i = verifyAgain(i);
   }
+  // Stuck is the factory's to fix: no decision for the owner until it is reclassed as theirs.
+  assert.equal(i.waiting.class, "factory");
+  assert.deepEqual(decisionOptions(i), []);
+  i = run(i, { type: "reclass", class: "product" });
   const options = decisionOptions(i);
   assert.deepEqual(
     options.map((o) => o.id),
@@ -358,10 +368,12 @@ test("a held item's choices: send back and pass the design check only where they
   assert.equal(options.find((o) => o.primary).id, "send-back");
   for (const o of options) assert.ok(DECISION_EVENTS[o.id], o.id);
   // Held at the contract (drift): nothing built, so nothing to send back.
-  const drift = run(step(), "start", {
-    type: "contract-drift",
-    detail: "spec moved",
-  });
+  const drift = run(
+    step(),
+    "start",
+    { type: "contract-drift", detail: "spec moved" },
+    { type: "reclass", class: "product" },
+  );
   assert.deepEqual(
     decisionOptions(drift).map((o) => o.id),
     ["retry", "drop"],

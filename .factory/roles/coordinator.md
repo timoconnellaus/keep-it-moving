@@ -66,8 +66,20 @@ to see:
 
 The mockup and walkthrough gates, and the decision gates, are on the factory's floor in kim, which
 the factory opens itself. The owner decides there, and the heartbeat (`factory watch`) turns the
-decision into the item's event and launches the next session. Leave those to the owner. For the
-others, the owner answers you; once they have dealt with it, run `factory event <id> resolve`.
+decision into the item's event and launches the next session. Leave those to the owner.
+
+Every hold has a class (`factory status <id>` shows it, what would have prevented it and what
+waits behind it), and only `product` holds are the owner's:
+
+- **`spec`** (drift, or a session found the spec contradicting the code or itself): it waits on
+  you. Amend the spec (the issue, its agreed examples, or the stage), with the owner if it changes
+  what they agreed, then run `factory event <id> resolve --detail "<what changed in the spec>"`,
+  which runs the station again with your detail.
+- **`factory`**: it waits on its `factory-fix` issues and retries by itself when they close.
+- **Misclassed?** `factory event <id> reclass --class factory|spec|product`.
+
+A hold that repeats the one before it (same station and class, no new commit, no merged fix, no
+answer) can't be resolved without a `--detail` saying what is new.
 
 Never answer a gate yourself.
 
