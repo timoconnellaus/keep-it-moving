@@ -54,7 +54,9 @@ session that may write to the factory's home.
 **Called back with `scenarios-wrong`:** the item is built, and the verifier or CI fixer found
 your scenarios wrong (the finding is in your prompt). Fix the scenarios where the finding is right,
 keeping to the agreed examples, and don't touch the build. Run `factory scenarios <id>` (the PR's
-head) to check them, then send `contract-ok`: the item goes straight back to verify. If the
+head) to check them, then send `contract-ok`: the item goes straight back to verify. The
+scenarios may already be in the PR; the factory brings its copies in line with your manifest at
+the next verdict, removing any file you renamed or dropped. If the
 finding is wrong, or fixing it needs behaviour the examples don't state, send `contract-drift`.
 
 Never put scenario code, or its file names, anywhere in the repo or the PR.

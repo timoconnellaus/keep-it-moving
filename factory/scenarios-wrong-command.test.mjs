@@ -94,7 +94,13 @@ function project(station, extra = {}) {
   const state = () =>
     JSON.parse(readFileSync(join(dir, "state", "state.json"), "utf8")).items
       .i30;
-  return { root, work, factory, refused, state };
+  const save = (patch) => {
+    const file = join(dir, "state", "state.json");
+    const all = JSON.parse(readFileSync(file, "utf8"));
+    all.items.i30 = { ...all.items.i30, ...patch };
+    writeFileSync(file, JSON.stringify(all));
+  };
+  return { dir, root, work, factory, refused, state, save };
 }
 
 const send = [
@@ -154,6 +160,19 @@ test("the contract's prompt carries the finding, and says the build stands", () 
   assert.match(prompt, /straight back to verify/);
 });
 
+test("from the CI fixer, the contract's prompt says the CI fixer found them wrong", () => {
+  const p = project("ci-fix", {
+    ciFixes: 1,
+    verdict: { sha: SHA, model: "fable", at: "x" },
+  });
+  p.factory(p.work, ...send);
+  const { args } = JSON.parse(p.factory(p.root, "launch", "i30", "--dry-run"));
+  const prompt = args[args.indexOf("--prompt") + 1];
+  assert.ok(prompt.includes(FINDING), prompt);
+  assert.match(prompt, /the CI fixer found your hidden scenarios wrong/);
+  assert.doesNotMatch(prompt, /the verifier found/);
+});
+
 test("contract-ok from there returns to verify, not build", () => {
   const p = project("verify");
   p.factory(p.work, ...send);
@@ -169,4 +188,125 @@ test("contract-ok from there returns to verify, not build", () => {
   const i = p.state();
   assert.equal(i.station, "verify");
   assert.equal(i.bounces, 0);
+});
+
+// The workspace as a real clone with an origin, the two hidden scenarios already adopted into
+// the PR (as after the first verify-pass), and the item at ci-fix.
+function adopted(
+  files = { "tests/a.test.js": "a1\n", "tests/b.test.js": "b1\n" },
+) {
+  const p = project("ci-fix", { ciFixes: 1 });
+  const origin = join(p.dir, "origin.git");
+  const git = (...a) =>
+    execFileSync("git", a, { cwd: p.work, encoding: "utf8" }).trim();
+  execFileSync("git", ["init", "-q", "--bare", origin]);
+  git("init", "-q", "-b", "factory/i30");
+  git("config", "user.email", "f@x");
+  git("config", "user.name", "f");
+  git("remote", "add", "origin", origin);
+  writeFileSync(join(p.work, "app.js"), "built\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "the build");
+  const hidden = join(p.dir, "hidden", "scenarios", "i30");
+  mkdirSync(join(p.work, "tests"), { recursive: true });
+  mkdirSync(hidden, { recursive: true });
+  const manifest = (names) =>
+    writeFileSync(
+      join(hidden, "manifest.json"),
+      JSON.stringify({
+        files: names.map((to) => ({ from: to.split("/").at(-1), to })),
+        commands: ["node --test tests"],
+      }),
+    );
+  const write = (to, text) => {
+    writeFileSync(join(hidden, to.split("/").at(-1)), text);
+  };
+  for (const [to, text] of Object.entries(files)) {
+    write(to, text);
+    writeFileSync(join(p.work, to), text);
+  }
+  manifest(Object.keys(files));
+  git("add", ".");
+  git(
+    "commit",
+    "-q",
+    "-m",
+    "Factory i30: the agreed scenarios as regression tests",
+  );
+  git("push", "-q", "origin", "HEAD");
+  const head = git("rev-parse", "HEAD");
+  p.save({
+    verdict: { sha: head, model: "fable", at: "x", scenariosAdded: true },
+    scenarioFiles: Object.keys(files),
+  });
+  // The contract's fix, contract-ok, a passing scenario run at the PR's head, and verify-pass.
+  const fixAndPass = () => {
+    p.factory(p.work, ...send);
+    p.factory(p.root, "event", "i30", "contract-ok", "--no-launch");
+    assert.equal(p.state().station, "verify");
+    p.save({ scenarioRun: { sha: head, passed: true } });
+    p.factory(p.work, "event", "i30", "verify-pass", "--no-launch");
+  };
+  const remoteHead = () =>
+    execFileSync("git", ["rev-parse", "factory/i30"], {
+      cwd: origin,
+      encoding: "utf8",
+    }).trim();
+  return { p, git, head, write, manifest, fixAndPass, remoteHead };
+}
+
+test("a second adoption, after the contract fixes one of two scenarios, ends at ci with the verdict on the new commit", () => {
+  const { p, git, head, write, fixAndPass, remoteHead } = adopted();
+  write("tests/b.test.js", "b2\n");
+  fixAndPass();
+  const i = p.state();
+  assert.equal(i.station, "ci");
+  const now = git("rev-parse", "HEAD");
+  assert.notEqual(now, head);
+  assert.equal(i.verdict.sha, now);
+  assert.equal(i.verdict.scenariosAdded, true);
+  assert.equal(remoteHead(), now);
+  assert.equal(
+    git("diff", "--name-only", `${head}..${now}`),
+    "tests/b.test.js",
+  );
+  assert.equal(readFileSync(join(p.work, "tests/b.test.js"), "utf8"), "b2\n");
+  assert.equal(git("status", "--porcelain"), "");
+});
+
+test("a scenario the contract renames leaves the PR, so no stale test stays behind", () => {
+  const { p, git, head, write, manifest, fixAndPass } = adopted();
+  write("tests/c.test.js", "c1\n");
+  manifest(["tests/a.test.js", "tests/c.test.js"]);
+  fixAndPass();
+  const i = p.state();
+  assert.equal(i.station, "ci");
+  assert.deepEqual(i.scenarioFiles, ["tests/a.test.js", "tests/c.test.js"]);
+  const now = git("rev-parse", "HEAD");
+  assert.equal(i.verdict.sha, now);
+  assert.deepEqual(
+    git("diff", "--name-status", `${head}..${now}`).split("\n"),
+    ["D\ttests/b.test.js", "A\ttests/c.test.js"],
+  );
+});
+
+test("nothing the contract changed: the verdict stays on the PR's head, with no new commit", () => {
+  const { p, git, head, fixAndPass, remoteHead } = adopted();
+  fixAndPass();
+  const i = p.state();
+  assert.equal(i.station, "ci");
+  assert.equal(i.verdict.sha, head);
+  assert.equal(git("rev-parse", "HEAD"), head);
+  assert.equal(remoteHead(), head);
+});
+
+test("a removed scenario leaves the script's node --test list too", async () => {
+  const { unregisterScriptTests } = await import("./scenarios.mjs");
+  const pkg = `${JSON.stringify({ scripts: { lint: "biome check . && node --test scripts/a.test.mjs scripts/b.test.mjs" } }, null, 2)}\n`;
+  const out = unregisterScriptTests(pkg, ["scripts/b.test.mjs"]);
+  assert.equal(
+    JSON.parse(out).scripts.lint,
+    "biome check . && node --test scripts/a.test.mjs",
+  );
+  assert.equal(unregisterScriptTests(out, ["scripts/b.test.mjs"]), null);
 });

@@ -83,6 +83,7 @@ import {
   readManifest,
   registerScriptTests,
   runScenarios,
+  unregisterScriptTests,
   walkthroughProblem,
 } from "./scenarios.mjs";
 import {
@@ -875,6 +876,10 @@ function launch(item, { dryRun } = {}) {
 
 // After the verdict, the verified scenarios join the PR as regression tests. That commit adds only
 // the scenario files, exactly as run, so the verdict moves to it; anything else means verifying again.
+// A second adoption (the contract fixed the scenarios after they joined the PR, on scenarios-wrong)
+// changes only what the contract changed, and takes out of the PR any file it adopted before that
+// the manifest no longer names, so a removed or renamed scenario doesn't stay behind as a stale test.
+// The commit is checked before it is made, so a wrong one is never pushed.
 function adoptScenarios(item) {
   const m = readManifest(item.id);
   const git = (...a) => sh("git", a, { cwd: item.worktree }).trim();
@@ -895,16 +900,21 @@ function adoptScenarios(item) {
     );
   }
   const targets = m.files.map((f) => f.to);
+  const stale = (item.scenarioFiles ?? []).filter(
+    (f) => !targets.includes(f) && existsSync(join(item.worktree, f)),
+  );
+  for (const f of stale) git("rm", "-q", "--", f);
   // A script test runs in CI only if the project's script names it (its `scenarios.listTests`).
   const pkgFile = join(item.worktree, "package.json");
-  const pkg =
-    P.scenarios.listTests && existsSync(pkgFile)
-      ? registerScriptTests(
-          readFileSync(pkgFile, "utf8"),
-          targets,
-          P.scenarios.listTests,
-        )
-      : null;
+  let pkg = null;
+  if (P.scenarios.listTests && existsSync(pkgFile)) {
+    const text = readFileSync(pkgFile, "utf8");
+    const dropped =
+      unregisterScriptTests(text, stale, P.scenarios.listTests) ?? text;
+    pkg =
+      registerScriptTests(dropped, targets, P.scenarios.listTests) ??
+      (dropped === text ? null : dropped);
+  }
   if (pkg) writeFileSync(pkgFile, pkg);
   // Formatted as the repo formats (its `commands.format`), so the copy matches what the builder
   // formatted.
@@ -917,9 +927,24 @@ function adoptScenarios(item) {
       // A file the formatter doesn't format stays as it is.
     }
   git("add", ...targets, ...(pkg ? ["package.json"] : []));
+  const adopted = { ...item, scenarioFiles: targets };
   // Already there, as on a second verify after a CI fix: the verdict stands as it is.
   if (!git("status", "--porcelain"))
-    return { ...item, verdict: { ...item.verdict, scenariosAdded: true } };
+    return {
+      ...adopted,
+      verdict: { ...item.verdict, scenariosAdded: true },
+    };
+  const allowed = new Set([
+    ...targets,
+    ...stale,
+    ...(pkg ? ["package.json"] : []),
+  ]);
+  const changed = git("diff", "--cached", "--name-only")
+    .split("\n")
+    .filter(Boolean);
+  const other = changed.filter((f) => !allowed.has(f));
+  if (other.length)
+    throw new Error(`the scenario commit would change ${other.join(", ")}`);
   git(
     "commit",
     "-m",
@@ -929,14 +954,10 @@ function adoptScenarios(item) {
   );
   git("push", "origin", "HEAD");
   const sha = git("rev-parse", "HEAD");
-  const changed = git("diff", "--name-only", `${item.verdict.sha}..${sha}`)
-    .split("\n")
-    .filter(Boolean)
-    .sort();
-  const expected = [...targets, ...(pkg ? ["package.json"] : [])].sort();
-  if (JSON.stringify(changed) !== JSON.stringify(expected))
-    throw new Error(`the scenario commit changed ${changed.join(", ")}`);
-  return { ...item, verdict: { ...item.verdict, sha, scenariosAdded: true } };
+  return {
+    ...adopted,
+    verdict: { ...item.verdict, sha, scenariosAdded: true },
+  };
 }
 
 // GitHub's ci_finished event follows one PR, so each item waiting on CI gets a one-off automation

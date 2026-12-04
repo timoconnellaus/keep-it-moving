@@ -267,7 +267,10 @@ or mockup. If the finding is wrong, or needs examples nobody agreed, it sends `c
 **Verdicts are tied to a commit.** CI passing on a commit the verifier didn't see, or any new commit
 on the PR after the verdict, sends the item back to verify. The one exception is the commit that
 adds the verified scenarios as regression tests: the factory makes it itself, and it may change
-only those files (and the package.json list, `scenarios.listTests`).
+only those files (and the package.json list, `scenarios.listTests`). After a `scenarios-wrong`,
+the scenarios are already in the PR, so the next verdict's commit changes only what the contract
+fixed, and takes out a scenario file the factory added before that the manifest no longer names
+(renamed or removed). The commit is checked before it is pushed.
 
 ## Verify
 

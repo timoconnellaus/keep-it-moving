@@ -132,11 +132,11 @@ test("9. it is refused at any other station", () => {
 test("10. a repeat count from the verifier's last return is cleared", () => {
   const i = run(
     atVerify(),
-    { type: "verify-fail", detail: "a" },
+    { type: "verify-fail", detail: "a", repeat: true },
     { type: "built", sha: NEW },
-    WRONG,
   );
-  assert.equal(i.repeats, 0);
+  assert.equal(i.repeats, 1);
+  assert.equal(apply(i, WRONG).repeats, 0);
   assert.equal(i.bounces, 1);
 });
 
