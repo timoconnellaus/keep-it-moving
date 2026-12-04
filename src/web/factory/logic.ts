@@ -987,7 +987,20 @@ export interface ChatTool {
   error: boolean;
   /** Refused permission (an error after a permission request, or said so). */
   refused: boolean;
+  // The answer to its permission request, when the relay recorded one.
+  decision: ChatDecision | null;
 }
+
+// Who allowed or refused a call, and why (a refusal's reason).
+export interface ChatDecision {
+  allowed: boolean;
+  by: "owner" | "orca";
+  reason: string | null;
+}
+
+// A call's decision in a few words: "Allowed by you", "Refused in Orca".
+export const decisionWords = (decision: ChatDecision) =>
+  `${decision.allowed ? "Allowed" : "Refused"} ${decision.by === "owner" ? "by you" : "in Orca"}`;
 
 /** What sits inside a step, or a subagent's fold. */
 export type ChatInner =
@@ -1140,6 +1153,7 @@ function toolOf(block: Json, key: string): ChatTool {
     output: null,
     error: false,
     refused: false,
+    decision: null,
   };
   const path = str(input.file_path) ?? str(input.notebook_path);
   if (name === "Bash") {
@@ -1185,7 +1199,13 @@ function toolOf(block: Json, key: string): ChatTool {
 export function chat(lines: Array<string | undefined>): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ChatTool>();
-  const asked: Array<{ name: string; input: string; id: string | null }> = [];
+  const asked: Array<{
+    name: string;
+    input: string;
+    id: string | null;
+    request: string;
+    decision: ChatDecision | null;
+  }> = [];
   let step: { key: string; entries: ChatInner[] } | null = null;
   const close = () => {
     if (step) items.push(stepOf(step.key, step.entries));
@@ -1212,7 +1232,22 @@ export function chat(lines: Array<string | undefined>): ChatItem[] {
           name: String(request.tool_name ?? ""),
           input: JSON.stringify(request.input ?? null),
           id: str(request.tool_use_id),
+          request: String(message.request_id ?? ""),
+          decision: null,
         });
+      return;
+    }
+    // The relay's record of how a permission request was answered.
+    if (message.type === "permission_decision") {
+      const ask = asked.find(
+        (one) => one.request && one.request === str(message.request_id),
+      );
+      if (ask)
+        ask.decision = {
+          allowed: message.behavior === "allow",
+          by: message.by === "orca" ? "orca" : "owner",
+          reason: str(message.message)?.trim() || null,
+        };
       return;
     }
     if (message.type === "user") {
@@ -1228,15 +1263,17 @@ export function chat(lines: Array<string | undefined>): ChatItem[] {
                 : textOf(block.content),
             );
             tool.error = block.is_error === true;
-            if (tool.error) {
-              const sent = JSON.stringify(JSON.parse(tool.input));
-              const wasAsked = asked.some(
-                (ask) =>
-                  ask.id === tool.id ||
-                  (!ask.id && ask.name === tool.name && ask.input === sent),
-              );
-              tool.refused = wasAsked || REFUSAL.test(tool.output);
-            }
+            const sent = JSON.stringify(JSON.parse(tool.input));
+            const ask = asked.find(
+              (one) =>
+                one.id === tool.id ||
+                (!one.id && one.name === tool.name && one.input === sent),
+            );
+            tool.decision = ask?.decision ?? null;
+            if (tool.error)
+              tool.refused =
+                (tool.decision ? !tool.decision.allowed : !!ask) ||
+                REFUSAL.test(tool.output);
           }
       if (parent) return;
       const text = Array.isArray(content)

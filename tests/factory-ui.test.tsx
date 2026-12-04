@@ -64,6 +64,7 @@ import {
   toolSummary,
   transcript,
   chat,
+  decisionWords,
   sessionFigures,
   modelName,
   clockText,
@@ -1751,6 +1752,13 @@ const CHAT_LINES = [
     },
   }),
   bash("b3", "npm run build"),
+  line({
+    type: "permission_decision",
+    request_id: "r1",
+    behavior: "deny",
+    by: "owner",
+    message: "Not now",
+  }),
   result("b3", "Not now"),
   said(
     { type: "text", text: "Done." },
@@ -1800,6 +1808,13 @@ describe("a session's chat", () => {
       "assistant",
     ]);
     expect(agent.output).toBe("Three callers found");
+    // The owner's refusal sits at the call it settled, with the reason.
+    const build = second!.tools.find((tool) => tool.id === "b3")!;
+    expect(build).toMatchObject({
+      refused: true,
+      decision: { allowed: false, by: "owner", reason: "Not now" },
+    });
+    expect(decisionWords(build.decision!)).toBe("Refused by you");
     const edit = second!.tools[0]!;
     expect(edit.diff).toEqual([
       { kind: "same", text: "const a = 1;" },
@@ -1902,7 +1917,7 @@ describe("the session page", () => {
     fireEvent.click(within(tool).getByText("ls -la src", { selector: "code" }));
     expect(tool).toHaveAttribute("open");
     expect(tool).toHaveTextContent("1 more line");
-    expect(tool.querySelector(".tool-script")).toHaveTextContent("echo more");
+    expect(tool.querySelector(".call-script")).toHaveTextContent("echo more");
     expect(tool).toHaveTextContent("cli.ts");
     expect(
       screen.getByRole("group", { name: "Session status" }),
@@ -2009,7 +2024,7 @@ describe("the session page", () => {
         },
       }),
     );
-    // Settled: who settled it shows instead.
+    // Settled: the card goes; the decision shows at its call, in the transcript.
     await push(
       example({
         sessions: [
@@ -2026,10 +2041,12 @@ describe("the session page", () => {
         ],
       }),
     );
-    expect(await screen.findByText(/Denied Bash by you/)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("region", { name: "Approval needed" }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Approval needed" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByText(/Denied Bash by you/)).toBeNull();
   });
 
   it("draws each tool its own way, the current step open, and says the status", async () => {
@@ -2063,6 +2080,9 @@ describe("the session page", () => {
     );
     expect(agent).not.toHaveAttribute("open");
     expect(agent).toHaveTextContent("Three callers.");
+    expect(
+      within(steps[1]!).getByText("Refused by you:").closest("p"),
+    ).toHaveTextContent("Refused by you: Not now");
     // The owner opens the first step: it stays open with the current one.
     fireEvent.click(steps[0]!.querySelector("summary")!);
     expect(steps[0]).toHaveAttribute("open");
@@ -2073,6 +2093,24 @@ describe("the session page", () => {
     expect(status).toHaveTextContent("52k context");
     expect(status).toHaveTextContent("Opus 5.5");
     expect(status).not.toHaveTextContent("claude-opus");
+  });
+
+  it("shows a subagent's report once when it repeats its last words", async () => {
+    const lines = [
+      ...CHAT_LINES.slice(0, -1),
+      line({ type: "result", subtype: "success", total_cost_usd: 0.4249 }),
+    ];
+    const at = lines.findIndex((one) => one.includes("Three callers found"));
+    lines[at] = result("ag", "Three callers.");
+    snapshot = gzipSync(`${lines.join("\n")}\n`);
+    view = example({
+      sessions: [
+        session({ snapshot: { at: "", bytes: 1, lines: lines.length } }),
+      ],
+    });
+    render(<Session factory="fac" session="s1" />);
+    const agent = await screen.findByTestId("subagent");
+    expect(within(agent).getAllByText("Three callers.")).toHaveLength(1);
   });
 
   it("types the agent's words as they come, until its finished text lands", async () => {

@@ -2491,8 +2491,8 @@ a.session-link:hover {
 .chat-agent pre,
 .sub-words pre,
 .subagent-report pre,
-.tool-script,
-.tool-output,
+.call-script,
+.call-output,
 .diff,
 .approval-input {
   max-height: 360px;
@@ -2551,7 +2551,7 @@ a.session-link:hover {
   background: var(--card);
 }
 .step > summary,
-.tool > summary {
+.call > summary {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -2560,7 +2560,7 @@ a.session-link:hover {
   list-style: none;
 }
 .step > summary::-webkit-details-marker,
-.tool > summary::-webkit-details-marker {
+.call > summary::-webkit-details-marker {
   display: none;
 }
 .step > summary {
@@ -2569,14 +2569,14 @@ a.session-link:hover {
   font-weight: 600;
 }
 .step > summary::before,
-.tool > summary::before {
+.call > summary::before {
   content: "▸";
   flex: none;
   color: var(--faint);
   font-size: 11px;
 }
 .step[open] > summary::before,
-.tool[open] > summary::before {
+.call[open] > summary::before {
   content: "▾";
 }
 .step-line {
@@ -2584,10 +2584,10 @@ a.session-link:hover {
   overflow-wrap: anywhere;
 }
 .step-bad,
-.tool-bad {
+.call-bad {
   color: var(--danger);
 }
-.tool-bad {
+.call-bad {
   flex: none;
   font-size: 12px;
   font-weight: 600;
@@ -2606,37 +2606,37 @@ a.session-link:hover {
 .step-list > li {
   min-width: 0;
 }
-.tool {
+.call {
   min-width: 0;
   font-size: 13px;
 }
-.tool-read,
-.tool-file {
+.call-read,
+.call-file {
   display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
 }
-.tool-verb {
+.call-verb {
   flex: none;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
 }
-.tool-path,
-.tool-command,
-.tool-summary {
+.call-path,
+.call-command,
+.call-summary {
   min-width: 0;
   white-space: pre-wrap;
   font: 12.5px var(--mono);
   overflow-wrap: anywhere;
 }
-.tool-more {
+.call-more {
   flex: none;
   color: var(--muted);
   font-size: 12px;
 }
-.tool-summary {
+.call-summary {
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -2644,29 +2644,29 @@ a.session-link:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tool-prompt {
+.call-prompt {
   flex: none;
   color: var(--muted);
   font: 12.5px var(--mono);
 }
-.tool-other summary b {
+.call-other summary b {
   flex: none;
   font: 600 12.5px var(--mono);
 }
-.tool.failed .tool-command,
-.tool.failed .tool-path,
-.tool.failed summary b {
+.call.failed .call-command,
+.call.failed .call-path,
+.call.failed summary b {
   color: var(--danger);
 }
-.tool-output.failed {
+.call-output.failed {
   color: var(--danger);
 }
-.tool-pending {
+.call-pending {
   flex: none;
   color: var(--muted);
 }
-.tool > .tool-script,
-.tool > .tool-output {
+.call > .call-script,
+.call > .call-output {
   margin-left: 19px;
 }
 .diff del,
@@ -2694,7 +2694,7 @@ a.session-link:hover {
 .diff span::before {
   content: "  ";
 }
-.tool-todo {
+.call-todo {
   display: grid;
   gap: 4px;
 }
@@ -2765,19 +2765,28 @@ a.session-link:hover {
   overflow-y: auto;
   gap: 10px;
   margin: 12px -4px 0;
-  padding: 4px 4px 12px;
+  padding: 8px 4px 12px;
+  /* Opaque, with a short fade above it, so the transcript never reads through. */
+  background: var(--card);
+  box-shadow: 0 -12px 12px -4px var(--card);
 }
 .session-dock:empty {
   display: none;
 }
-.settled {
-  justify-self: start;
-  margin: 0;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--panel);
+.call-decision {
+  margin: 4px 0 0 19px;
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.call-decision b {
+  font-weight: 600;
+}
+.call-decision.refused b {
+  color: var(--danger);
+}
+.call-reason {
+  color: var(--ink);
 }
 .approval-card {
   display: grid;
@@ -2832,8 +2841,8 @@ a.session-link:hover {
 .reply-box {
   display: grid;
   gap: 8px;
+  margin-top: 12px;
   padding: 14px 16px;
-  box-shadow: var(--shadow-pop);
 }
 .reply-box .answer-label {
   margin: 0;
@@ -2873,7 +2882,7 @@ a.session-link:hover {
   animation: factory-pulse 1.6s ease-in-out infinite;
 }
 .session-ended {
-  margin: 0;
+  margin: 12px 0 0;
   padding: 12px 16px;
   color: var(--muted);
   font-size: 14px;
@@ -2889,8 +2898,13 @@ a.session-link:hover {
     gap: 2px 10px;
     border-radius: 12px;
   }
-  .session-dock .reply-box textarea {
+  .reply-box textarea {
     min-height: 0;
+  }
+  /* A folded call's line is a tap's height. */
+  .call > summary {
+    align-items: center;
+    min-height: 40px;
   }
   /* The card stays compact so it and the status line fit the screen. */
   .approval-card {

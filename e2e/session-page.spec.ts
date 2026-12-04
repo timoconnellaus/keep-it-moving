@@ -74,6 +74,22 @@ const typed = (text: string): Line => ({
 
 // The element sits in the bottom of the window: wholly on screen, its bottom edge below 60% of
 // the height. toBeInViewport passes a box that is only partly on screen.
+// One element sits wholly below another (a call's output under its command).
+async function below(upper: Locator, lower: Locator) {
+  const top = (await upper.boundingBox())!;
+  const under = (await lower.boundingBox())!;
+  expect(under.y).toBeGreaterThanOrEqual(top.y + top.height - 1);
+}
+
+// One element sits inside another's box (a checklist's last item inside its step).
+async function inside(inner: Locator, outer: Locator) {
+  const box = (await inner.boundingBox())!;
+  const frame = (await outer.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(frame.y);
+  expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
+  expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
+}
+
 async function docked(page: Page, element: Locator) {
   await expect(async () => {
     const box = (await element.boundingBox())!;
@@ -222,6 +238,11 @@ test(
             .getByText('grep -rn "sleep" src', { exact: true })
             .click();
           await expect(output).toBeVisible();
+          // The output is under its command, at full width, not beside it.
+          await below(
+            steps.first().getByText('grep -rn "sleep" src', { exact: true }),
+            output,
+          );
         },
       );
 
@@ -305,6 +326,15 @@ test(
         await expect(
           page.getByRole("checkbox", { name: "Make them fast" }),
         ).not.toBeChecked();
+        // The whole list stays inside its step's box.
+        await inside(
+          page.getByRole("checkbox", { name: "Make them fast" }),
+          steps.nth(1),
+        );
+        await below(
+          page.getByRole("checkbox", { name: "Make them fast" }),
+          page.getByTestId("subagent"),
+        );
       });
 
       await scene(
@@ -432,11 +462,14 @@ test(
           }
           await card.getByRole("button", { name: "Approve" }).click();
           await expect(card).toHaveCount(0);
+          // The decision stays in the transcript, at the call it settled.
+          await expect(steps.last()).toContainText("Allowed by you");
+          await expect(dock).not.toContainText("Allowed");
           await expect(steps.last().locator("summary").first()).toHaveText(
             "Ran commands, 1 command",
           );
           // A script shows its first line, and the whole of it when opened.
-          const script = steps.last().locator(".tool-bash");
+          const script = steps.last().locator(".call-bash");
           await expect(script.locator("summary")).toContainText(
             "npm run build40 more lines",
           );
@@ -467,6 +500,11 @@ test(
         await expect(steps.last().locator("summary").first()).toHaveText(
           "Ran commands, 2 commands, 1 refused",
         );
+        await expect(
+          steps.last().getByText("Refused by you:").locator(".."),
+        ).toHaveText("Refused by you: Keep the build for now");
+        await expect(steps.last()).toContainText("Allowed by you");
+        await expect(dock).not.toContainText("Refused");
         session.print(
           says("I kept the build."),
           ends(0.55, "I kept the build."),
@@ -519,6 +557,10 @@ test(
             0,
           );
           await expect(page.getByRole("textbox")).toHaveCount(0);
+          // A finished session has no turn: only its total.
+          await expect(status).toContainText("Finished");
+          await expect(status).toContainText("total");
+          await expect(status).not.toContainText("this turn");
         },
       );
 
@@ -541,6 +583,11 @@ test(
           await expect(
             reply.getByRole("button", { name: "Send" }),
           ).toBeDisabled();
+          await expect(reply.getByRole("textbox")).toBeDisabled();
+          // Said once, not three ways.
+          await expect(reply).not.toContainText("waits for its next message");
+          // The reply box is in the page under the last message, not docked over it.
+          await expect(page.locator(".session-dock form")).toHaveCount(0);
         },
       );
     } finally {

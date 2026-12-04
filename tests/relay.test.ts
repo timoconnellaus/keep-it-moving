@@ -427,6 +427,16 @@ describe("kim factory relay", () => {
         },
       }),
     );
+    // The transcript keeps the answer at its call, with the owner's reason.
+    expect(r.spool()).toContain(
+      JSON.stringify({
+        type: "permission_decision",
+        request_id: "req-1",
+        behavior: "deny",
+        by: "owner",
+        message: "Not that folder",
+      }),
+    );
     r.stdin.end();
     await r.done;
   });
@@ -466,6 +476,14 @@ describe("kim factory relay", () => {
     await new Promise((done) => setTimeout(done, 50));
     expect(r.childGot().match(/control_response/g)).toHaveLength(1);
     expect(r.out()).not.toContain("control_cancel_request");
+    expect(r.spool()).toContain(
+      JSON.stringify({
+        type: "permission_decision",
+        request_id: "req-1",
+        behavior: "allow",
+        by: "orca",
+      }),
+    );
     r.stdin.end();
     await r.done;
   });

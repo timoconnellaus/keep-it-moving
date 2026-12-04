@@ -10,6 +10,7 @@ import { relativeTime } from "../overview.js";
 import {
   chat,
   clockText,
+  decisionWords,
   endsTyping,
   heldThrough,
   itemUrl,
@@ -17,7 +18,6 @@ import {
   modelName,
   sessionBadge,
   sessionFigures,
-  settledWords,
   thousands,
   type ChatInner,
   type ChatItem,
@@ -322,34 +322,25 @@ function SessionPage({
           </div>
         )}
       </section>
+      {session.state === "stopped" && (
+        <ReplyBox view={view} session={session} />
+      )}
+      {session.state === "ended" && (
+        <p className="card session-ended">
+          This session has finished. Replying to a finished session isn't
+          possible from kim yet.
+        </p>
+      )}
       <div className="session-dock">
         {session.pendingApproval &&
-        session.state !== "ended" &&
-        session.state !== "lost" ? (
-          <ApprovalCard
-            view={view}
-            session={session}
-            pending={session.pendingApproval}
-          />
-        ) : (
-          session.lastApproval && (
-            <p className="settled" role="status">
-              {settledWords(session.lastApproval)}{" "}
-              <span className="when">
-                · {relativeTime(session.lastApproval.at, now)}
-              </span>
-            </p>
-          )
-        )}
-        {session.state === "stopped" && (
-          <ReplyBox view={view} session={session} />
-        )}
-        {session.state === "ended" && (
-          <p className="card session-ended">
-            This session has finished. Replying to a finished session isn't
-            possible from kim yet.
-          </p>
-        )}
+          session.state !== "ended" &&
+          session.state !== "lost" && (
+            <ApprovalCard
+              view={view}
+              session={session}
+              pending={session.pendingApproval}
+            />
+          )}
         <StatusLine session={session} figures={figures} />
       </div>
     </div>
@@ -375,7 +366,11 @@ function StatusLine({
       ? time(session.turnStoppedAt ?? session.updatedAt)
       : now;
   const parts = [
-    `${clockText(turnEnd - Date.parse(session.turnStartedAt))} this turn`,
+    ...(session.state === "ended"
+      ? []
+      : [
+          `${clockText(turnEnd - Date.parse(session.turnStartedAt))} this turn`,
+        ]),
     `${clockText(end - Date.parse(session.startedAt))} total`,
     ...(figures.cost !== null ? [`$${figures.cost.toFixed(2)}`] : []),
     ...(figures.context !== null
@@ -511,7 +506,7 @@ function shortPath(path: string) {
 }
 
 const Pending = () => (
-  <span className="tool-pending" aria-label="Waiting for its result">
+  <span className="call-pending" aria-label="Waiting for its result">
     …
   </span>
 );
@@ -519,28 +514,58 @@ const Pending = () => (
 function ToolOutput({ tool }: { tool: ChatTool }) {
   if (tool.output === null) return null;
   return (
-    <pre className={`tool-output${tool.error ? " failed" : ""}`} tabIndex={0}>
+    <pre className={`call-output${tool.error ? " failed" : ""}`} tabIndex={0}>
       {tool.output || "(no output)"}
     </pre>
   );
 }
 
+// A call, and under it the answer to its permission request, if it had one.
 function Tool({ tool }: { tool: ChatTool }) {
+  if (!tool.decision) return <ToolRow tool={tool} />;
+  const { allowed, reason } = tool.decision;
+  return (
+    <>
+      <ToolRow tool={tool} />
+      <p className={`call-decision${allowed ? "" : " refused"}`}>
+        <b>
+          {decisionWords(tool.decision)}
+          {reason ? ":" : ""}
+        </b>
+        {reason && <span className="call-reason"> {reason}</span>}
+      </p>
+    </>
+  );
+}
+
+// A subagent's report, when it only repeats its last words.
+const saidLast = (tool: ChatTool) => {
+  const last = tool.children?.at(-1);
+  return last?.kind === "assistant" && last.text.trim() === tool.output?.trim();
+};
+
+function ToolRow({ tool }: { tool: ChatTool }) {
   const failed = tool.error ? " failed" : "";
-  const said = tool.refused ? "Refused" : tool.error ? "Failed" : null;
-  const mark = said && <span className="tool-bad">{said}</span>;
+  const said = tool.refused
+    ? tool.decision
+      ? null
+      : "Refused"
+    : tool.error
+      ? "Failed"
+      : null;
+  const mark = said && <span className="call-bad">{said}</span>;
   if (tool.shape === "bash") {
     // A script's first line stands for it; the whole of it is inside, above its output.
     const [first = "", ...more] = (tool.command ?? "").split("\n");
     return (
-      <details className={`tool tool-bash${failed}`}>
+      <details className={`call call-bash${failed}`}>
         <summary>
-          <span className="tool-prompt" aria-hidden="true">
+          <span className="call-prompt" aria-hidden="true">
             $
           </span>
-          <code className="tool-command">{first}</code>
+          <code className="call-command">{first}</code>
           {more.length > 0 && (
-            <span className="tool-more">
+            <span className="call-more">
               {more.length === 1 ? "1 more line" : `${more.length} more lines`}
             </span>
           )}
@@ -548,7 +573,7 @@ function Tool({ tool }: { tool: ChatTool }) {
           {tool.output === null && <Pending />}
         </summary>
         {more.length > 0 && (
-          <pre className="tool-script" tabIndex={0}>
+          <pre className="call-script" tabIndex={0}>
             {tool.command}
           </pre>
         )}
@@ -558,9 +583,9 @@ function Tool({ tool }: { tool: ChatTool }) {
   }
   if (tool.shape === "read")
     return (
-      <div className={`tool tool-read${failed}`}>
-        <span className="tool-verb">Read</span>
-        <code className="tool-path" title={tool.path!}>
+      <div className={`call call-read${failed}`}>
+        <span className="call-verb">Read</span>
+        <code className="call-path" title={tool.path!}>
           {shortPath(tool.path!)}
         </code>
         {mark}
@@ -568,12 +593,12 @@ function Tool({ tool }: { tool: ChatTool }) {
     );
   if (tool.shape === "edit")
     return (
-      <div className={`tool tool-edit${failed}`}>
-        <div className="tool-file">
-          <span className="tool-verb">
+      <div className={`call call-edit${failed}`}>
+        <div className="call-file">
+          <span className="call-verb">
             {tool.name === "Write" ? "Wrote" : "Edited"}
           </span>
-          <code className="tool-path" title={tool.path!}>
+          <code className="call-path" title={tool.path!}>
             {shortPath(tool.path!)}
           </code>
           {mark}
@@ -594,8 +619,8 @@ function Tool({ tool }: { tool: ChatTool }) {
     );
   if (tool.shape === "todo")
     return (
-      <div className="tool tool-todo">
-        <span className="tool-verb">Plan</span>
+      <div className="call call-todo">
+        <span className="call-verb">Plan</span>
         <ul className="todo-list">
           {tool.todos!.map((todo, at) => (
             <li key={at} className={todo.done ? "done" : undefined}>
@@ -617,16 +642,16 @@ function Tool({ tool }: { tool: ChatTool }) {
     );
   if (tool.shape === "agent")
     return (
-      <details data-testid="subagent" className={`tool subagent${failed}`}>
+      <details data-testid="subagent" className={`call subagent${failed}`}>
         <summary>
-          <span className="tool-verb">Subagent</span>
+          <span className="call-verb">Subagent</span>
           <span className="subagent-name">{tool.description}</span>
           {mark}
           {tool.output === null && <Pending />}
         </summary>
         <div className="subagent-body">
           {tool.children!.length > 0 && <Inner entries={tool.children!} />}
-          {tool.output !== null && (
+          {tool.output !== null && !saidLast(tool) && (
             <div className="md subagent-report">
               <Markdown remarkPlugins={[remarkGfm]}>{tool.output}</Markdown>
             </div>
@@ -635,14 +660,14 @@ function Tool({ tool }: { tool: ChatTool }) {
       </details>
     );
   return (
-    <details className={`tool tool-other${failed}`}>
+    <details className={`call call-other${failed}`}>
       <summary>
         <b>{tool.name}</b>
-        <span className="tool-summary">{tool.summary}</span>
+        <span className="call-summary">{tool.summary}</span>
         {mark}
         {tool.output === null && <Pending />}
       </summary>
-      <pre className="tool-output">{tool.input}</pre>
+      <pre className="call-output">{tool.input}</pre>
       <ToolOutput tool={tool} />
     </details>
   );
@@ -831,7 +856,10 @@ function ReplyBox({
       }}
     >
       <label htmlFor={replyId} className="answer-label">
-        Reply <span>the session waits for its next message</span>
+        Reply
+        {session.connected && (
+          <span>the session waits for its next message</span>
+        )}
       </label>
       <textarea
         id={replyId}
@@ -841,9 +869,7 @@ function ReplyBox({
         value={text}
         disabled={!session.connected}
         placeholder={
-          session.connected
-            ? "Tell the agent what to do next"
-            : "The session's relay isn't connected"
+          session.connected ? "Tell the agent what to do next" : undefined
         }
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {

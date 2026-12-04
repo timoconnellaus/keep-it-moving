@@ -342,14 +342,19 @@ class Relay {
         this.pending.delete(id);
         this.answered.add(id);
         const inner = response?.response as Json | undefined;
+        const allowed =
+          response?.subtype === "success" && inner?.behavior === "allow";
+        this.decided(
+          id,
+          allowed,
+          "orca",
+          typeof inner?.message === "string" ? inner.message : null,
+        );
         this.event({
           type: "approval.settled",
           session: this.session,
           requestId: id,
-          behavior:
-            response?.subtype === "success" && inner?.behavior === "allow"
-              ? "allow"
-              : "deny",
+          behavior: allowed ? "allow" : "deny",
           by: "orca",
         });
       }
@@ -485,6 +490,25 @@ class Relay {
     this.safely("spool", () => appendFileSync(this.spool!, `${text}\n`));
     const index = this.lineCount++;
     if (this.watching) this.sendLive(index, text);
+  }
+
+  // How a permission request was answered goes in the transcript, at the call
+  // it settled: the page shows it there ("Refused by you" and the reason).
+  private decided(
+    requestId: string,
+    allowed: boolean,
+    by: "owner" | "orca",
+    message: string | null,
+  ) {
+    this.append(
+      JSON.stringify({
+        type: "permission_decision",
+        request_id: requestId,
+        behavior: allowed ? "allow" : "deny",
+        by,
+        ...(message ? { message } : {}),
+      }),
+    );
   }
 
   // ----------------------------------------------------------------- kim
@@ -700,6 +724,12 @@ class Relay {
               : { behavior: "deny", message: said || "Denied from kim" },
         },
       })}\n`,
+    );
+    this.decided(
+      requestId,
+      behavior === "allow",
+      "owner",
+      behavior === "allow" ? null : said || "Denied from kim",
     );
     this.toOrca(
       `${JSON.stringify({ type: "control_cancel_request", request_id: requestId })}\n`,
