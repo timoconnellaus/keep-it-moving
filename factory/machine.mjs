@@ -223,12 +223,52 @@ export function verifierModel(item) {
 // One event, one transition. Events that need the owner leave the item `waiting` at its station.
 // An event with a commit (other than the merge's) records it as the item's `head`, so a hold knows
 // whether a new commit came since the last one.
+// A transition that clears the verdict keeps its commit as `verified`: the last commit a verifier
+// reviewed, so the engine can tell a build it already reviewed (README.md, "Verify").
 export function apply(item, e) {
   const head =
     isSha(e.sha) && e.type !== "merged" && item.head !== e.sha
       ? { ...item, head: e.sha }
       : item;
-  return transition(head, e);
+  const next = transition(head, e);
+  return item.verdict?.sha && !next.verdict
+    ? { ...next, verified: item.verdict.sha }
+    : next;
+}
+
+// The event that last brought the item to verify (built, fixed, contract-ok, head-moved,
+// ci-passed-unverified), or null. A hold and its resolve at verify don't count.
+export function verifyEntry(item) {
+  const h = item.history ?? [];
+  for (let k = h.length - 1; k >= 0; k--) {
+    if (h[k].station !== "verify") return null;
+    if (k === 0 || h[k - 1].station !== "verify") return h[k].event;
+  }
+  return null;
+}
+
+// What follows a scenario run the engine made at verify (README.md, "Verify"):
+// - "judge": it failed; a short session judges the failure (verify-fail or scenarios-wrong).
+// - "pass": it passed, back from the contract (scenarios-wrong) with the build a verifier already
+//   reviewed: verify-pass with no session.
+// - "reverify": it passed on a new commit after a reviewed one (a CI fix): a cheap session reads
+//   only the diff since the reviewed commit.
+// - "review": it passed on a new build: the verifier reviews the diff against the item.
+export function verifyMode(item, run) {
+  if (!run.passed) return "judge";
+  const entry = verifyEntry(item);
+  // A verdict may name its commit short.
+  const reviewed =
+    !!item.verified &&
+    (run.sha.startsWith(item.verified) || item.verified.startsWith(run.sha));
+  if (entry === "contract-ok" && reviewed) return "pass";
+  if (
+    ["fixed", "head-moved", "ci-passed-unverified"].includes(entry) &&
+    item.verified &&
+    !reviewed
+  )
+    return "reverify";
+  return "review";
 }
 
 function transition(item, e) {
