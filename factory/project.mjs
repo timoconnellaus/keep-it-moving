@@ -58,6 +58,10 @@ export const ROLE_MODELS = {
 // "Budget"; $7.56 for kim and $9.64 for Composable OS on 2026-12-04).
 export const ITEM_BUDGET = 30;
 
+// What the account pays per list dollar on its plan (a subscription, not the API): the measures'
+// token costs are list dollars × this (README.md, "Measures"), set per project as `plan.factor`.
+export const PLAN_FACTOR = 0.045;
+
 // Each role's reasoning effort, passed to `orca agent launch --effort` (unset: Orca's default,
 // medium). The short, mechanical stations run low.
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -96,6 +100,7 @@ const KNOWN = {
     "deploy",
     "checks",
     "budget",
+    "plan",
     "sessions",
   ],
   paths: ["state", "home"],
@@ -114,6 +119,7 @@ const KNOWN = {
   deploy: ["run"],
   checks: ["built"],
   budget: ["item"],
+  plan: ["factor"],
   sessions: ["skills", "codeMode"],
 };
 
@@ -507,6 +513,18 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     else itemBudget = budgetSection.item;
   }
   config.budget = { item: itemBudget };
+  const planSection = section("plan", raw.plan);
+  let planFactor = PLAN_FACTOR;
+  if (planSection.factor !== undefined) {
+    if (
+      typeof planSection.factor !== "number" ||
+      !Number.isFinite(planSection.factor) ||
+      planSection.factor <= 0
+    )
+      bad("plan.factor", "must be a number above 0, e.g. 0.045");
+    else planFactor = planSection.factor;
+  }
+  config.plan = { factor: planFactor };
   // How many CI fix rounds an item gets before it is held for the coordinator (machine.mjs).
   if (ci.fixRounds !== undefined) {
     if (!Number.isInteger(ci.fixRounds) || ci.fixRounds < 0)

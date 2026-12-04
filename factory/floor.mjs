@@ -30,10 +30,13 @@ import {
 import { gateFiles, ownerEvent, toSnapshot } from "./kim.mjs";
 import { launchMoved, machineNow, open, print } from "./line.mjs";
 import { apply, decisionOptions, TransitionError } from "./machine.mjs";
-import { measures, reworkLinks } from "./measures.mjs";
+import { measures, reworkLinks, tokenTotals } from "./measures.mjs";
 import { MAIN_CHECKOUT, stagePlan } from "./queue.mjs";
+import { PLAN_FACTOR } from "./project.mjs";
+import { readRecords, transcriptOf } from "./sessions.mjs";
 import { poolStatus } from "./slots.mjs";
 import { save, sessionsCap, shared } from "./store.mjs";
+import { fileKinds, planCost, transcriptRoots } from "./tokens.mjs";
 
 // The measures for kim's floor, read from GitHub at most every 15 minutes (a push follows every
 // change). Best effort: without gh, the last measures read, or none.
@@ -338,12 +341,39 @@ export function gatherMeasures(s) {
       "conclusion",
     ]),
   );
-  return measures({
-    items: Object.values(s.items),
-    rework: s.rework,
-    actions: s.actions,
-    reworkPrs: reworkLinks(prs),
-    mainRuns,
+  return {
+    ...measures({
+      items: Object.values(s.items),
+      rework: s.rework,
+      actions: s.actions,
+      reworkPrs: reworkLinks(prs),
+      mainRuns,
+    }),
+    tokens: sessionTokens(s),
+  };
+}
+
+// Every recorded session's tokens (sessions/<item>/*.json, merged items too), by kind, item,
+// model, role and rework, at the plan's rates (README.md, "Measures"). A transcript is read once,
+// for its first record, and again only when it changes (tokens.mjs, fileKinds).
+export function sessionTokens(s, { roots = transcriptRoots() } = {}) {
+  const seen = new Set();
+  const sessions = [];
+  for (const id of Object.keys(s.items ?? {}))
+    for (const record of readRecords(shared(), id)) {
+      const file = transcriptOf(record, { roots });
+      if (!file || seen.has(file)) continue;
+      seen.add(file);
+      sessions.push({
+        record: { ...record, item: record.item ?? id },
+        kinds: fileKinds(file),
+      });
+    }
+  return tokenTotals({
+    items: Object.values(s.items ?? {}),
+    sessions,
+    cost: (kinds, model) =>
+      planCost(kinds, model, P.plan?.factor ?? PLAN_FACTOR),
   });
 }
 
