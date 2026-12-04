@@ -262,7 +262,7 @@ can't fix a finding in the item says so (`blocked`). Every return or block carri
 under it. Past any of these the item is held, and every hold is classed ("Holds"). A product hold
 waits for the owner, who decides in kim (a decision gate): send it back to the builder (counted
 apart, so it doesn't use up a check's returns), pass the design check over its finding, try the
-station again, or drop it.
+station again (or, for a hold that repeats, hand it to the coordinator), or drop it.
 
 ## Holds
 
@@ -293,7 +293,9 @@ this>"`, kept on the hold (`waiting.prevent`) and its history entry.
   sha), and nothing new came since: no linked fix merged, no `resolve` with a detail (from a gate,
   only the owner's own note counts), no owner's words (a mockup round asked, walkthrough changes, a
   send-back). It is marked `waiting.repeat`: a `resolve` with no detail is refused, and its decision
-  gate offers no retry. The returns' own `--repeat` guard is unchanged.
+  gate offers no retry. In its place a product hold's gate offers "Hand it to the coordinator"
+  (`to-coordinator`: the hold is reclassed `spec`), so it still opens, even at a station with
+  nothing built to send back. The returns' own `--repeat` guard is unchanged.
 - **Blast radius.** A hold shows what waits behind it (`waitingBehind`): other items held on one
   of the same fix issues, and unbuilt stage steps whose Needs name the held step (or its whole
   stage). `factory status` and kim's snapshot (`waiting.behind`) list them; the rest of the line

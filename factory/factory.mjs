@@ -511,7 +511,12 @@ function decideGate(s, payload) {
   const now = new Date().toISOString();
   // A retry brings something new only with the owner's own note (`answered`), not the context.
   let next = {
-    ...apply(item, { type: e.type, detail: e.detail, answered: e.answered }),
+    ...apply(item, {
+      type: e.type,
+      detail: e.detail,
+      answered: e.answered,
+      class: e.class,
+    }),
     gate: null,
   };
   if (e.option)

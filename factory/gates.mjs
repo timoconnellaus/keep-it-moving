@@ -6,7 +6,11 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { DECISION_EVENTS, decisionOptions } from "./machine.mjs";
+import {
+  DECISION_CLASSES,
+  DECISION_EVENTS,
+  decisionOptions,
+} from "./machine.mjs";
 
 // The machine's events for each gate's decision.
 export const GATES = {
@@ -275,6 +279,9 @@ export function gateEvent(gate, payload) {
       return null;
     return {
       type: DECISION_EVENTS[option.id],
+      ...(DECISION_CLASSES[option.id]
+        ? { class: DECISION_CLASSES[option.id] }
+        : {}),
       // Whether the owner said anything of their own: only that is something new for a retry.
       answered: !!comment,
       detail: [

@@ -3,7 +3,7 @@
 // shows what waits behind it and what would have prevented it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decisionGate } from "./gates.mjs";
+import { decisionGate, gateEvent } from "./gates.mjs";
 import { toSnapshot } from "./kim.mjs";
 import {
   apply,
@@ -128,6 +128,45 @@ test("a hold the same way as the one before it can't be retried bare, and isn't 
   assert.equal(
     run(answered, { ...BLOCK, class: "product" }).waiting.repeat,
     false,
+  );
+});
+
+test("a repeated product hold with nothing to send back still opens its gate: to the coordinator, or drop", () => {
+  const first = run(toBuild(), { ...BLOCK, class: "product" });
+  const again = run(first, "resolve", { ...BLOCK, class: "product" });
+  assert.equal(again.station, "build");
+  assert.equal(again.waiting.repeat, true);
+  const options = decisionOptions(again);
+  assert.deepEqual(
+    options.map((o) => o.id),
+    ["to-coordinator", "drop"],
+  );
+  assert.equal(options.filter((o) => o.primary).length, 1);
+  const gate = decisionGate(again, { now });
+  assert.ok(gate, "the owner has a gate to answer");
+  assert.deepEqual(
+    gate.decision.options.map((o) => o.id),
+    ["to-coordinator", "drop"],
+  );
+  // The owner hands it on: it becomes a spec defect, waiting on the coordinator, not the owner.
+  const e = gateEvent(gate, {
+    decision: "choose",
+    option: "to-coordinator",
+    round: gate.round,
+  });
+  assert.equal(e.type, "reclass");
+  assert.equal(e.class, "spec");
+  const handed = apply(again, e);
+  assert.equal(handed.waiting.class, "spec");
+  assert.deepEqual(decisionOptions(handed), []);
+  // Past the builder, a repeat offers it too, beside sending it back.
+  const atVerify = run(toVerify(), { ...BLOCK, class: "product" }, "resolve", {
+    ...BLOCK,
+    class: "product",
+  });
+  assert.deepEqual(
+    decisionOptions(atVerify).map((o) => o.id),
+    ["send-back", "to-coordinator", "drop"],
   );
 });
 

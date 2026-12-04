@@ -652,8 +652,12 @@ export const DECISION_EVENTS = {
   "send-back": "owner-send-back",
   "pass-design": "owner-pass-design",
   retry: "resolve",
+  "to-coordinator": "reclass",
   drop: "drop",
 };
+
+// The class an option's event sets: handing a hold to the coordinator makes it a spec defect.
+export const DECISION_CLASSES = { "to-coordinator": "spec" };
 
 // The choices an item held for the owner offers when no walkthrough or mockup gate covers it
 // (kim shows them as a decision gate), each with its event in DECISION_EVENTS: retry is `resolve`
@@ -661,7 +665,8 @@ export const DECISION_EVENTS = {
 // check, drop ends it.
 // Only a product hold is the owner's to decide (a hold from before holds were classed is taken as
 // one): a factory fault waits on its fix and a spec defect on the coordinator. A hold that repeats
-// the one before it offers no retry, since nothing new would come with it.
+// the one before it offers no retry, since nothing new would come with it, but to-coordinator
+// (reclass as spec), so a product hold always has two choices and opens its gate.
 export function decisionOptions(item) {
   if (!item.waiting || ["walkthrough", "mockup"].includes(item.station))
     return [];
@@ -696,6 +701,18 @@ export function decisionOptions(item) {
         : "You've dealt with what held it: the station's session runs again, with your note.",
       primary: !stuck,
       needsComment: stuck,
+    });
+  // In its place, a repeat can go to the coordinator: held the same way twice, something in the
+  // spec or the way the item is asked for may need changing. So the owner always has a choice
+  // beyond dropping it, even before anything is built to send back.
+  else
+    options.push({
+      id: "to-coordinator",
+      label: "Hand it to the coordinator",
+      detail:
+        "It was held the same way twice. The coordinator works out what has to change, then carries it on.",
+      primary: !options.some((o) => o.primary),
+      needsComment: false,
     });
   options.push({
     id: "drop",
