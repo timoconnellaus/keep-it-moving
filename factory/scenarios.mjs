@@ -153,6 +153,12 @@ export function overwriteRefusal(id, sha, files) {
   return `refused: ${files.join(", ")} ${files.length > 1 ? "are" : "is"} already in the build at ${sha.slice(0, 12)} and ${files.length > 1 ? "aren't" : "isn't"} one of ${id}'s scenario files, so adding the scenarios would overwrite the builder's file. Nothing was changed: the contract names each scenario's file factory-${id} and sends contract-ok again`;
 }
 
+// The same finding at `built` or `fixed`, worded for the session that can rename its file. It
+// names only files the build already has.
+export function reservedRefusal(id, type, files) {
+  return `refused: ${files.join(", ")}: names carrying factory-${id} are reserved for the factory's scenarios; rename your ${files.length > 1 ? "files" : "file"}, commit and send ${type} again`;
+}
+
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where
 // the scenario runs' ports start. A run takes one at random, clear of the browser slots' ports.
 // Returns the command's whole output, and its exit (a signal's name when one stopped it).

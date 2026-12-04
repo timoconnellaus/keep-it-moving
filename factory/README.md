@@ -455,7 +455,9 @@ width in `screens.widths`). Each `to` carries the item's id in its file name
 (`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
 overwrites a file of the builder's: the run and the adoption after the verdict refuse, before
 changing anything, a `to` the build already has at its commit that isn't one of the item's own
-scenario files (adopted before). The runner checks out the commit in a fresh worktree under the home,
+scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
+so the builder renames it in its own session: nothing is saved or launched, the refusal names only
+the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
 sets it up (`scenarios.setup`), copies the scenarios in and runs the commands: a pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.

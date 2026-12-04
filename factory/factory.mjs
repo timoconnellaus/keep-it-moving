@@ -12,7 +12,8 @@
 //                         contract-ok tags the work: --kind screens|risky|routine|docs
 //                         --size small|normal|large (models.mjs picks each station's model)
 //                         built and fixed run the project's checks first ([--skip-checks], not
-//                         from an item's workspace)
+//                         from an item's workspace), and refuse a build with its own file at a
+//                         scenario's target
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
 //   verify-run <id> [--sha <sha>]   the engine's own scenario run at verify, before any verifier
 //                         session (launch starts it in the background; README, "Verify")
