@@ -35,31 +35,105 @@ export const STATIONS = [
 export const FINISHED = ["deployable", "done", "dropped"];
 
 const at = () => new Date().toISOString();
+const isSha = (s) => /^[0-9a-f]{7,40}$/.test(String(s ?? ""));
 
-// Each entry names the station the item was at after it, for the floor's history in kim.
-function log(item, event, detail, station = item.station) {
+// Each entry names the station the item was at after it, for the floor's history in kim. `facts`
+// are kept on the entry: a hold's class, or that the event brought something new (`news`).
+function log(item, event, detail, station = item.station, facts = {}) {
   return [
     ...(item.history ?? []),
-    { at: at(), event, station, ...(detail ? { detail } : {}) },
+    { at: at(), event, station, ...(detail ? { detail } : {}), ...facts },
   ];
 }
 
+// `news`: the event brings the item something new (the owner's words, a merged fix), so a hold
+// after it isn't the one before it again.
 function move(item, station, event, extra = {}) {
-  const { detail, ...fields } = extra;
+  const { detail, news, ...fields } = extra;
   return {
     ...item,
     ...fields,
     station,
     waiting: null,
-    history: log(item, event, detail, station),
+    history: log(item, event, detail, station, news ? { news: true } : {}),
   };
 }
 
-function hold(item, reason, event, detail) {
+// Every hold is classed when it is raised (README.md, "Holds"):
+// - factory: the factory's own tools, limits or CI broke; the item waits on a factory fix.
+// - spec: the spec contradicts the code or itself; the item waits on the coordinator.
+// - product: a real choice for the owner. Only these reach the owner's decisions in kim.
+export const HOLD_CLASSES = ["factory", "spec", "product"];
+
+// A hold's class from an event: `class`, or the old `factory: true` (`blocked --factory`).
+function classOf(e) {
+  const c = e.class ?? (e.factory === true ? "factory" : undefined);
+  if (!HOLD_CLASSES.includes(c))
+    throw new TransitionError(
+      `${e.type} needs --class ${HOLD_CLASSES.join("|")}${c === undefined ? "" : ` (not ${c})`}`,
+    );
+  return c;
+}
+
+// The item's holds, oldest first, from its history: where each was raised, its class (as the
+// coordinator last reclassed it), the commit the item was at, and whether anything new arrived
+// after it (an answer, a merged fix, the owner's words).
+export function holdsOf(item) {
+  const out = [];
+  for (const h of item.history ?? []) {
+    if (h.hold)
+      out.push({
+        at: h.at,
+        event: h.event,
+        station: h.station ?? null,
+        class: h.class ?? "product",
+        head: h.head ?? null,
+        repeat: !!h.repeat,
+        news: false,
+      });
+    else if (!out.length) continue;
+    else if (h.event === "reclass" && h.class) out.at(-1).class = h.class;
+    else if (h.news) out.at(-1).news = true;
+  }
+  return out;
+}
+
+// A hold, classed. It repeats the one before it ("the same way") when it is at the same station,
+// of the same class, at the same commit, and nothing new (an answer, a merged fix) arrived since:
+// then a bare retry is refused (`resolve` with no detail) and the owner isn't offered one.
+function hold(
+  item,
+  reason,
+  event,
+  detail,
+  { class: cls, prevent = null, issues = [] } = {},
+) {
+  const prev = holdsOf(item).at(-1);
+  const head = item.head ?? null;
+  const repeat =
+    !!prev &&
+    prev.station === item.station &&
+    prev.class === cls &&
+    prev.head === head &&
+    !prev.news;
   return {
     ...item,
-    waiting: { reason, since: at() },
-    history: log(item, event, detail),
+    waiting: {
+      reason,
+      since: at(),
+      class: cls,
+      repeat,
+      ...(prevent ? { prevent } : {}),
+      ...(issues.length ? { issues } : {}),
+    },
+    history: log(item, event, detail, item.station, {
+      hold: true,
+      class: cls,
+      head,
+      ...(repeat ? { repeat: true } : {}),
+      ...(prevent ? { prevent } : {}),
+      ...(issues.length ? { issues } : {}),
+    }),
   };
 }
 
@@ -78,6 +152,7 @@ function sendBack(item, e, count, check) {
       `stuck: the ${check} found the same thing ${repeats + 1} times in a row`,
       e.type,
       e.detail,
+      { class: "factory" },
     );
   if (n > LIMITS[count])
     return hold(
@@ -85,6 +160,7 @@ function sendBack(item, e, count, check) {
       `stuck: the ${check} sent it back ${n} times`,
       e.type,
       e.detail,
+      { class: "factory" },
     );
   return move(item, "build", e.type, {
     [count]: n,
@@ -145,7 +221,17 @@ export function verifierModel(item) {
 }
 
 // One event, one transition. Events that need the owner leave the item `waiting` at its station.
+// An event with a commit (other than the merge's) records it as the item's `head`, so a hold knows
+// whether a new commit came since the last one.
 export function apply(item, e) {
+  const head =
+    isSha(e.sha) && e.type !== "merged" && item.head !== e.sha
+      ? { ...item, head: e.sha }
+      : item;
+  return transition(head, e);
+}
+
+function transition(item, e) {
   switch (e.type) {
     case "start":
       expect(item, "queued");
@@ -189,7 +275,9 @@ export function apply(item, e) {
     case "mockup-ready":
       // The designer has options, a critique and a pick. For now the owner agrees every mockup.
       expect(item, "mockup");
-      return hold(item, "agree the mockup", "mockup-ready", e.detail);
+      return hold(item, "agree the mockup", "mockup-ready", e.detail, {
+        class: "product",
+      });
 
     case "mockup-approve":
       expect(item, "mockup");
@@ -204,14 +292,19 @@ export function apply(item, e) {
       return move(item, "mockup", "mockup-change", {
         designRework: (item.designRework ?? 0) + 1,
         detail: e.detail,
+        news: true,
       });
 
+    // The spec and the code (or the spec and itself) disagree: a spec defect, which the
+    // coordinator settles, then sends `resolve --detail`.
     case "contract-drift":
       expect(item, "contract");
       return hold(
         item,
         `spec drift: ${e.detail ?? "see the contract session"}`,
         "contract-drift",
+        undefined,
+        { class: "spec", prevent: e.prevent },
       );
 
     case "built":
@@ -247,6 +340,7 @@ export function apply(item, e) {
         "watch the walkthrough",
         "walkthrough-ready",
         e.detail,
+        { class: "product" },
       );
 
     // The design check has its own budget: the verifier's returns don't use it up.
@@ -265,6 +359,7 @@ export function apply(item, e) {
         verdict: null,
         ownerRework: (item.ownerRework ?? 0) + 1,
         detail: e.detail,
+        news: true,
       });
 
     case "ci-passed":
@@ -287,6 +382,7 @@ export function apply(item, e) {
           `stuck: CI failed after ${LIMITS.ciFixes} fixes`,
           "ci-failed",
           e.detail,
+          { class: "factory" },
         );
       return move(item, "ci-fix", "ci-failed", { ciFixes, detail: e.detail });
     }
@@ -302,6 +398,7 @@ export function apply(item, e) {
           `stuck: the PR conflicted with main ${LIMITS.conflicts} times`,
           "conflict",
           e.detail,
+          { class: "factory" },
         );
       return move(item, "ci-fix", "conflict", { conflicts, detail: e.detail });
     }
@@ -310,7 +407,9 @@ export function apply(item, e) {
     // the owner looks, since no session can make GitHub run CI.
     case "ci-silent":
       expect(item, "ci");
-      return hold(item, "no CI has run on the PR", "ci-silent", e.detail);
+      return hold(item, "no CI has run on the PR", "ci-silent", e.detail, {
+        class: "factory",
+      });
 
     case "fixed":
       // A CI fix is a new commit after the verdict, so it is verified again.
@@ -346,23 +445,63 @@ export function apply(item, e) {
       expect(item, "deployable");
       return move(item, "done", "deployed", { detail: e.sha });
 
-    case "blocked":
-      // A session that can't finish its station hands the item to the owner, saying why.
-      return hold(
-        item,
-        `blocked: ${e.detail ?? "see the session"}`,
-        "blocked",
-        e.detail,
-      );
+    case "blocked": {
+      // A session that can't finish its station says why, and what kind of hold it is: the
+      // factory's fault (it waits on the factory-fix issues in `issues`), a spec defect (it waits
+      // on the coordinator), or a product choice (the owner decides).
+      const cls = classOf(e);
+      const issues =
+        cls === "factory"
+          ? [...new Set((e.issues ?? []).map(Number).filter((n) => n > 0))]
+          : [];
+      const what = e.summary ?? e.detail ?? "see the session";
+      const reason =
+        cls === "factory"
+          ? `factory problem: ${what}${issues.length ? ` (${issues.map((n) => `#${n}`).join(", ")})` : ""}`
+          : cls === "spec"
+            ? `spec defect: ${what}`
+            : `blocked: ${e.detail ?? what}`;
+      return hold(item, reason, "blocked", e.detail, {
+        class: cls,
+        prevent: e.prevent,
+        issues,
+      });
+    }
 
-    case "resolve":
-      // The owner dealt with whatever held the item; it carries on at its station.
+    // The coordinator classes a hold again (a "factory" hold that is really the owner's choice).
+    case "reclass": {
       if (!item.waiting) throw new TransitionError(`${item.id} is not waiting`);
+      const cls = classOf(e);
+      return {
+        ...item,
+        waiting: { ...item.waiting, class: cls },
+        history: log(item, "reclass", e.detail, item.station, { class: cls }),
+      };
+    }
+
+    case "resolve": {
+      // Whatever held the item was dealt with; it carries on at its station. Something new came
+      // with it when it has words (`detail`, or from a gate, `answered`: the owner's own note) or
+      // the factory fix it waited on merged (`fix`). A hold that repeats the one before it can't
+      // be retried bare: it would fail the same way again.
+      if (!item.waiting) throw new TransitionError(`${item.id} is not waiting`);
+      const news = !!(e.fix || (e.answered ?? !!e.detail));
+      if (item.waiting.repeat && !news)
+        throw new TransitionError(
+          `${item.id} is held the same way as last time, with nothing new since (no new commit, no merged fix, no answer): resolve it with --detail saying what changed, or deal with what holds it`,
+        );
       return {
         ...item,
         waiting: null,
-        history: log(item, "resolve", e.detail),
+        history: log(
+          item,
+          "resolve",
+          e.detail,
+          item.station,
+          news ? { news: true } : {},
+        ),
       };
+    }
 
     // The owner's choices on an item held for them (decisionOptions lists which apply).
     case "owner-send-back":
@@ -378,6 +517,7 @@ export function apply(item, e) {
         ownerSendBacks: (item.ownerSendBacks ?? 0) + 1,
         verdict: null,
         detail: e.detail,
+        news: true,
       });
 
     case "owner-pass-design":
@@ -386,9 +526,14 @@ export function apply(item, e) {
       if (!item.waiting)
         throw new TransitionError(`${item.id} is not waiting for the owner`);
       return hold(
-        move(item, "walkthrough", "owner-pass-design", { detail: e.detail }),
+        move(item, "walkthrough", "owner-pass-design", {
+          detail: e.detail,
+          news: true,
+        }),
         "watch the walkthrough",
         "walkthrough-ready",
+        undefined,
+        { class: "product" },
       );
 
     case "drop":
@@ -510,16 +655,25 @@ export const DECISION_EVENTS = {
   "send-back": "owner-send-back",
   "pass-design": "owner-pass-design",
   retry: "resolve",
+  "to-coordinator": "reclass",
   drop: "drop",
 };
+
+// The class an option's event sets: handing a hold to the coordinator makes it a spec defect.
+export const DECISION_CLASSES = { "to-coordinator": "spec" };
 
 // The choices an item held for the owner offers when no walkthrough or mockup gate covers it
 // (kim shows them as a decision gate), each with its event in DECISION_EVENTS: retry is `resolve`
 // with the owner's note, send-back returns it to the builder, pass-design overrules the design
 // check, drop ends it.
+// Only a product hold is the owner's to decide (a hold from before holds were classed is taken as
+// one): a factory fault waits on its fix and a spec defect on the coordinator. A hold that repeats
+// the one before it offers no retry, since nothing new would come with it, but to-coordinator
+// (reclass as spec), so a product hold always has two choices and opens its gate.
 export function decisionOptions(item) {
   if (!item.waiting || ["walkthrough", "mockup"].includes(item.station))
     return [];
+  if ((item.waiting.class ?? "product") !== "product") return [];
   const stuck = /^stuck/.test(item.waiting.reason);
   const options = [];
   // Past the builder: what it built can go back to it.
@@ -529,7 +683,7 @@ export function decisionOptions(item) {
       label: "Send it back to the builder",
       detail:
         "With the last finding and your note. It doesn't count against the limit.",
-      primary: stuck,
+      primary: stuck || !!item.waiting.repeat,
       needsComment: false,
     });
   if (item.station === "design")
@@ -541,15 +695,28 @@ export function decisionOptions(item) {
       primary: false,
       needsComment: true,
     });
-  options.push({
-    id: "retry",
-    label: stuck ? "Try this station again" : "Carry on",
-    detail: stuck
-      ? "A fresh session at this station, with your note."
-      : "You've dealt with what held it: the station's session runs again, with your note.",
-    primary: !stuck,
-    needsComment: stuck,
-  });
+  if (!item.waiting.repeat)
+    options.push({
+      id: "retry",
+      label: stuck ? "Try this station again" : "Carry on",
+      detail: stuck
+        ? "A fresh session at this station, with your note."
+        : "You've dealt with what held it: the station's session runs again, with your note.",
+      primary: !stuck,
+      needsComment: stuck,
+    });
+  // In its place, a repeat can go to the coordinator: held the same way twice, something in the
+  // spec or the way the item is asked for may need changing. So the owner always has a choice
+  // beyond dropping it, even before anything is built to send back.
+  else
+    options.push({
+      id: "to-coordinator",
+      label: "Hand it to the coordinator",
+      detail:
+        "It was held the same way twice. The coordinator works out what has to change, then carries it on.",
+      primary: !options.some((o) => o.primary),
+      needsComment: false,
+    });
   options.push({
     id: "drop",
     label: "Drop it",
@@ -559,3 +726,48 @@ export function decisionOptions(item) {
   });
   return options;
 }
+
+// The blast radius of a hold: what waits behind the held item. Other open items held on one of the
+// same factory-fix issues, and stage steps not yet built whose Needs name the held step (one by
+// one, or its whole stage). Each as `{ kind: "item" | "step", id, title }`; the rest of the line
+// keeps moving. `stages` is the plan's (`stages.read`): `{ stage, name, steps: [{ id, text,
+// state, needs: [{ stage, step, raw }] }] }`.
+export function waitingBehind(item, items = [], stages = []) {
+  if (!item?.waiting) return [];
+  const issues = new Set(item.waiting.issues ?? []);
+  const held = items
+    .filter(
+      (i) =>
+        i.id !== item.id &&
+        i.waiting &&
+        !["done", "dropped"].includes(i.station) &&
+        (i.waiting.issues ?? []).some((n) => issues.has(n)),
+    )
+    .map((i) => ({ kind: "item", id: i.id, title: i.title ?? i.id }));
+  const src = item.source ?? {};
+  const steps = [];
+  if (src.stage !== undefined && src.step !== undefined)
+    for (const st of stages)
+      for (const x of st.steps ?? []) {
+        if (["built", "superseded"].includes(x.state)) continue;
+        if (st.stage === src.stage && String(x.id) === String(src.step))
+          continue;
+        const needs = (x.needs ?? []).some((n) =>
+          n.stage === undefined
+            ? new RegExp(`\\bstage ${src.stage}\\b`, "i").test(n.raw ?? "")
+            : Number(n.stage) === Number(src.stage) &&
+              (n.step === undefined || String(n.step) === String(src.step)),
+        );
+        if (needs)
+          steps.push({
+            kind: "step",
+            id: `${st.stage}.${x.id}`,
+            title: `Stage ${st.stage}, step ${x.id}${x.text ? `: ${String(x.text).split(/(?<=[.:;])\s/)[0]}` : ""}`,
+          });
+      }
+  return [...held, ...steps];
+}
+
+// A thing behind a hold in words: "i9: Its title" or "Stage 91, step 3: Its title".
+export const behindLine = (b) =>
+  b.kind === "item" ? `${b.id}: ${b.title}` : b.title;

@@ -121,14 +121,23 @@ export function deployView(
 
 // --------------------------------------------------------------------- items
 
-/** you: it waits for the owner; agent: a session has it; queued; done. */
-export type ItemState = "you" | "agent" | "queued" | "done";
+/** you: it waits for the owner; held: it waits on a factory fix or the coordinator, so no session has it and it isn't the owner's; agent: a session has it; queued; done. */
+export type ItemState = "you" | "held" | "agent" | "queued" | "done";
+
+// Who a hold that isn't the owner's waits on, by its class (the engine's README, "Holds"): a
+// factory fault on its fix, a spec defect on the coordinator. Null for any other item.
+export function heldOn(item: FactoryItem): string | null {
+  if (item.waiting?.class === "factory") return "Waiting on a factory fix";
+  if (item.waiting?.class === "spec") return "Waiting on the coordinator";
+  return null;
+}
 
 export function itemState(
   item: FactoryItem,
   view: Pick<FactoryView, "waiting" | "state">,
 ): ItemState {
   if (view.waiting.some((thing) => thing.item === item.id)) return "you";
+  if (heldOn(item)) return "held";
   const stations = view.state?.stations ?? [];
   const station = stations.find((known) => known.id === item.station);
   // Merged and waiting to deploy: no session has it, its work is done.
@@ -146,6 +155,8 @@ export function itemBadge(
   const state = itemState(item, view);
   if (state === "you")
     return { label: "Waiting for you", className: "state-you" };
+  if (state === "held")
+    return { label: heldOn(item)!, className: "state-held" };
   if (state === "agent")
     return {
       label: view.line?.state === "stopped" ? "Paused" : "Agent working",
@@ -164,13 +175,14 @@ export const waitingCount = (view: FactoryView): number =>
   (view.state?.items ?? []).filter((item) => itemState(item, view) === "you")
     .length;
 
-/** "2 waiting for you · 3 in progress · 3 queued · 3 done". */
+/** "2 waiting for you · 3 in progress · 3 queued · 3 done", with "1 held" after in progress while a factory fix or the coordinator holds any. */
 export function floorSummary(view: FactoryView, withWaiting = true): string {
-  const counts = { you: 0, agent: 0, queued: 0, done: 0 };
+  const counts = { you: 0, held: 0, agent: 0, queued: 0, done: 0 };
   for (const item of view.state?.items ?? []) counts[itemState(item, view)]++;
   return [
     ...(withWaiting ? [`${counts.you} waiting for you`] : []),
     `${counts.agent} in progress`,
+    ...(counts.held ? [`${counts.held} held`] : []),
     `${counts.queued} queued`,
     `${counts.done} done`,
   ].join(" · ");

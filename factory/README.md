@@ -143,7 +143,7 @@ export default {
 | `kim.factory`                                  | the project's factory in kim. A state naming another is refused.                                                                                                                                                                                                                                                                                                             | the state's                                                  |
 | `docs.readme`                                  | the project's own factory rules, which every session reads after this README                                                                                                                                                                                                                                                                                                 | none                                                         |
 | `docs.roles`                                   | the folder of role briefs ("Roles")                                                                                                                                                                                                                                                                                                                                          | `.factory/roles`                                             |
-| `models.ids`, `models.roles`                   | the model ids by name, and each role's model (`contract`, `designer`, `builder`, `design`, `ci-fixer`, `retro`). The builder's is a default: an item can name its own (`--builder`). The verifier is always the other of `opus` and `fable` from the builder.                                                                                                                | opus, fable for design and the designer, sonnet for CI fixes |
+| `models.ids`, `models.roles`                   | the model ids by name, and each role's model (`contract`, `designer`, `builder`, `design`, `ci-fixer`, `retro`). The builder's is a default: an item can name its own (`--builder`). The verifier is the other of `opus` and `fable` from the builder, unless `models.roles.verifier` names one.                                                                             | opus, fable for design and the designer, sonnet for CI fixes |
 | `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the scenarios' commit).                                                                                                                                                | none                                                         |
 | `scenarios.setup`                              | sets up the clean checkout a scenario run uses                                                                                                                                                                                                                                                                                                                               | `commands.install`                                           |
 | `scenarios.listTests`                          | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed                                                                                                                                                                                               | none                                                         |
@@ -299,10 +299,48 @@ three CI fixes. What can't be fixed stops sooner: a check marks a finding still 
 last return (`--repeat`), and one back unfixed twice in a row holds the item; a builder that
 can't fix a finding in the item says so (`blocked`). Every return or block carries a
 `--summary`, one plain sentence that kim shows the owner, with the agents' Markdown detail folded
-under it; a block the factory caused (`--factory`) files a `factory-fix` issue and is shown as a
-factory problem. Past any of these, the item waits for the owner, who decides in kim (a decision
-gate): send it back to the builder (counted apart, so it doesn't use up a check's returns), pass
-the design check over its finding, try the station again, or drop it.
+under it. Past any of these the item is held, and every hold is classed ("Holds"). A product hold
+waits for the owner, who decides in kim (a decision gate): send it back to the builder (counted
+apart, so it doesn't use up a check's returns), pass the design check over its finding, try the
+station again (or, for a hold that repeats, hand it to the coordinator), or drop it.
+
+## Holds
+
+The owner should only ever be asked a product choice. So every hold is classed when it is raised
+(`waiting.class`; agreed on issue #17, 2026-12-04):
+
+- **`factory`: the factory's own tools, limits or CI broke** (a walkthrough's caption tripping its
+  own test). Raised by `blocked --class factory` (or the old `--factory`), a check's send-back
+  limits, the CI fix and conflict limits, and `ci-silent`. The item waits on its fix: the issues
+  `--issue <n>` names (repeatable), or else a new `factory-fix` issue, as before. When every linked
+  issue is closed, `reconcile` runs the item's station again by itself and says so in its history.
+- **`spec`: the spec contradicts the code or itself.** Raised by `blocked --class spec` and
+  `contract-drift`. The item waits on the coordinator (kim shows "Waiting on the coordinator", a
+  note, not a decision), who amends the spec and sends `resolve --detail`, which runs the station
+  again with the detail.
+- **`product`: a real choice for the owner.** Raised by `blocked --class product`, and the mockup
+  and walkthrough gates. The owner decides in kim, through the decision gate (`decisionOptions`).
+
+Around the classes:
+
+- **Only product holds reach the owner.** A factory or spec hold opens no decision gate (one
+  already open closes) and isn't in kim's "waiting for you"; the item's card says what it waits
+  on. The coordinator can class a hold again: `factory event <id> reclass --class <class>`.
+- **Root cause.** `blocked` and `contract-drift` need `--prevent "<what would have prevented
+this>"`, kept on the hold (`waiting.prevent`) and its history entry.
+- **Loop guard.** A hold repeats the one before it ("the same way") when it is at the same
+  station, of the same class, at the same commit (the item's `head`, from the last event with a
+  sha), and nothing new came since: no linked fix merged, no `resolve` with a detail (from a gate,
+  only the owner's own note counts), no owner's words (a mockup round asked, walkthrough changes, a
+  send-back). It is marked `waiting.repeat`: a `resolve` with no detail is refused, and its decision
+  gate offers no retry. In its place a product hold's gate offers "Hand it to the coordinator"
+  (`to-coordinator`: the hold is reclassed `spec`), so it still opens, even at a station with
+  nothing built to send back. The returns' own `--repeat` guard is unchanged.
+- **Blast radius.** A hold shows what waits behind it (`waitingBehind`): other items held on one
+  of the same fix issues, and unbuilt stage steps whose Needs name the held step (or its whole
+  stage). `factory status` and kim's snapshot (`waiting.behind`) list them; the rest of the line
+  keeps moving.
+- **Measures** count holds per station and class, and returns per station ("Measures").
 
 **Wrong scenarios go back to the contract.** When the verifier or the CI fixer finds the hidden
 scenarios themselves wrong (they assert what the agreed examples never said, or don't typecheck),
@@ -506,6 +544,9 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **First-pass yield:** the share of items merged with no bounce, no CI fix, no change asked by the
   owner and no drift stop.
 - **Main health:** the share of recent CI runs on the main branch that are green (`ci.workflow`).
+- **Holds and returns:** every item's holds, per station and class, and its returns, per station
+  (over every item in the state, since a held item isn't merged), so changes to the factory can be
+  judged by them.
 
 ## Commands
 

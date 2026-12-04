@@ -9,6 +9,7 @@ import {
   gateAction,
   gateUrl,
   waitingNote,
+  heldOn,
   isFolded,
   itemState,
   itemUrl,
@@ -326,6 +327,7 @@ function Row({
           <span className="item-id">{item.id}</span>
           <KindTag item={item} />
           <Tags item={item} />
+          {state === "held" && <HeldBadge item={item} />}
         </span>
         <Last
           item={item}
@@ -345,6 +347,11 @@ function Row({
       {thing && <WaitingAction view={view} thing={thing} />}
     </div>
   );
+}
+
+// An item held on a factory fix or the coordinator: no agent has it, and it isn't the owner's.
+function HeldBadge({ item }: { item: FactoryItem }) {
+  return <span className="state-badge state-held">{heldOn(item)}</span>;
 }
 
 function List({
@@ -526,6 +533,7 @@ function Card({
             aria-label="An agent is working on this"
           />
         )}
+        {state === "held" && <HeldBadge item={item} />}
         <FullLink view={view} item={item} />
       </div>
       {things.map((thing) => (

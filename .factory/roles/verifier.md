@@ -56,7 +56,8 @@ under "Full finding", for the builder.
   (`gh issue create --label bug --title "<what>" --body "<the problems, Markdown>"`), and put its
   number in the detail: "Older problems noticed: #N".
 - **A problem with the factory itself** (a tool, the sandbox or the manifest, not the item) is
-  `factory event <id> blocked --factory --summary "<what failed>" --detail "<the error, and what's needed>"`.
-  The factory files the fix issue and tells the owner it is the factory's problem.
+  `factory event <id> blocked --class factory --summary "<what failed>" --prevent "<what would have prevented this>" --detail "<the error, and what's needed>"` (add `--issue <n>` for a fix already filed).
+  The factory files the fix issue (or links the one named), the item waits on it and retries by
+  itself once it is closed. A finding that is a real choice for the owner is `--class product`.
 
 **Don't fix anything yourself.** Report only what you can point to, and don't bounce on taste.

@@ -2251,6 +2251,12 @@ html.previewing-full body {
   background: var(--panel);
   color: var(--muted);
 }
+/* Held on a factory fix or the coordinator: not the owner's, and no agent has it. */
+.state-held {
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
 .switcher-foot {
   display: flex;
   align-items: center;

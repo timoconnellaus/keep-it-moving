@@ -25,6 +25,8 @@ export default {
       design: "fable",
       "ci-fixer": "sonnet",
       retro: "opus",
+      // The verifier runs on Opus too, for cost (owner, 2026-12-04), rather than the other model.
+      verifier: "opus",
     },
   },
 

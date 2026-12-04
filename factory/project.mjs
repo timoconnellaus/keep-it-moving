@@ -28,7 +28,8 @@ export const CONFIG = ".factory/config.mjs";
 export class ConfigError extends Error {}
 
 // The models a role may name, and what each role runs on unless the config says otherwise. The
-// verifier is always the other model from the builder (machine.mjs, verifierModel).
+// verifier is the other model from the builder (machine.mjs, verifierModel) unless the config's
+// `models.roles.verifier` names one.
 export const MODEL_IDS = {
   opus: "claude-opus-5-5",
   fable: "claude-fable-5-2",
@@ -201,10 +202,10 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   for (const [r, m] of Object.entries(
     models.roles === undefined ? {} : models.roles,
   )) {
-    if (!(r in ROLE_MODELS))
+    if (!(r in ROLE_MODELS) && r !== "verifier")
       bad(
         `models.roles.${r}`,
-        `is not a role (roles: ${Object.keys(ROLE_MODELS).join(", ")})`,
+        `is not a role (roles: ${[...Object.keys(ROLE_MODELS), "verifier"].join(", ")})`,
       );
     else if (!(m in ids))
       bad(`models.roles.${r}`, `names ${m}, which isn't in models.ids`);

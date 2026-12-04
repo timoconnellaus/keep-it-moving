@@ -5,10 +5,45 @@
 // retro's fix with `factory action <class> --fix <what>`. A corrective PR also carries a
 // `Reworks: #N` line, which `found` reads, so rework is counted even if nobody records it.
 
+import { holdsOf } from "./machine.mjs";
+
 export const WINDOW = 20;
 export const ESCAPE_DAYS = 30;
 
 const pct = (n, d) => (d ? `${Math.round((100 * n) / d)}%` : "-");
+
+// A check's return, by the station that sent it (a hold past a limit counts as a hold instead).
+const RETURNS = {
+  "verify-fail": "verify",
+  "design-fail": "design",
+  "ci-failed": "ci",
+  "walkthrough-comment": "walkthrough",
+  "scenarios-wrong": "contract",
+};
+
+// Holds per station and class, and returns per station, over every item given (held items are
+// on the line, not merged), so later changes to the factory can be judged by them.
+export function holdCounts(items) {
+  const holds = { total: 0, byClass: {}, byStation: {} };
+  const returns = { total: 0, byStation: {} };
+  for (const i of items) {
+    for (const h of holdsOf(i)) {
+      const station = h.station ?? "queued";
+      holds.total++;
+      holds.byClass[h.class] = (holds.byClass[h.class] ?? 0) + 1;
+      holds.byStation[station] ??= {};
+      holds.byStation[station][h.class] =
+        (holds.byStation[station][h.class] ?? 0) + 1;
+    }
+    for (const h of i.history ?? []) {
+      const station = RETURNS[h.event];
+      if (!station || h.hold) continue;
+      returns.total++;
+      returns.byStation[station] = (returns.byStation[station] ?? 0) + 1;
+    }
+  }
+  return { holds, returns };
+}
 
 export function measures({
   items,
@@ -77,6 +112,7 @@ export function measures({
       i.history.some((h) => h.event === "contract-drift"),
     ).length,
     mainGreen: pct(green.length, finished.length),
+    ...holdCounts(items),
   };
 }
 

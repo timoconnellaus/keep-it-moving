@@ -88,6 +88,10 @@ import {
   TransitionError,
   troubles,
   verifierModel,
+  HOLD_CLASSES,
+  waitingBehind,
+  behindLine,
+  decisionOptions,
 } from "./machine.mjs";
 import { measures, reworkLinks } from "./measures.mjs";
 import {
@@ -545,14 +549,19 @@ function openMockupGate(s, item, round) {
 }
 
 // An item held for the owner with no open gate gets a decision gate (gates.mjs, decisionGate: send
-// it back, try again, drop it); an item that no longer waits has its decision gate closed. Says
-// whether anything changed.
+// it back, try again, drop it); an item that no longer waits, or whose hold is no longer the
+// owner's to decide (a factory fault or a spec defect, decisionOptions), has its decision gate
+// closed. Says whether anything changed.
 function syncDecisions(s) {
   const now = new Date().toISOString();
   let changed = false;
   for (const item of open(s)) {
     const gate = s.gates?.[item.gate] ?? null;
-    if (gate?.type === "decision" && gate.status === "open" && !item.waiting) {
+    if (
+      gate?.type === "decision" &&
+      gate.status === "open" &&
+      (!item.waiting || decisionOptions(item).length < 2)
+    ) {
       s.gates[gate.id] = closeGate(gate, now);
       s.items[item.id] = { ...item, gate: null };
       changed = true;
@@ -614,7 +623,16 @@ function decideGate(s, payload) {
     return null;
   }
   const now = new Date().toISOString();
-  let next = { ...apply(item, { type: e.type, detail: e.detail }), gate: null };
+  // A retry brings something new only with the owner's own note (`answered`), not the context.
+  let next = {
+    ...apply(item, {
+      type: e.type,
+      detail: e.detail,
+      answered: e.answered,
+      class: e.class,
+    }),
+    gate: null,
+  };
   if (e.option)
     next = {
       ...next,
@@ -1037,6 +1055,31 @@ function launchMoved(s, before, again = new Set()) {
   }
 }
 
+// A hold in `factory status`: its class, what would have prevented it, the fix it waits on, and
+// its blast radius (the items and stage steps waiting behind it).
+function holdLines(s, item) {
+  const w = item.waiting;
+  let stages = [];
+  try {
+    stages = readStages();
+  } catch {
+    // No stages to read: only the items behind it.
+  }
+  const behind = waitingBehind(item, Object.values(s.items), stages);
+  return [
+    `         class ${w.class ?? "product (not classed)"}${w.repeat ? " · repeats the hold before it: retry only with something new" : ""}`,
+    ...(w.issues?.length
+      ? [
+          `         waits on ${w.issues.map((n) => `#${n}`).join(", ")} (retries by itself when they close)`,
+        ]
+      : []),
+    ...(w.prevent ? [`         would have prevented it: ${w.prevent}`] : []),
+    behind.length
+      ? `         waiting behind it: ${behind.map(behindLine).join("; ")}`
+      : "         nothing waits behind it",
+  ];
+}
+
 // An item's line. `waits` (stagePlan's) is what a queued issue waits on, shown in place of
 // "queued": "waits on 89.5".
 function print(item, waits = null) {
@@ -1103,7 +1146,7 @@ function rolePrompt(item, r) {
     `You are the ${r} for factory item ${item.id}: ${item.title}. ${src}`,
     `Read ${readmes()} and your role below before anything else. When you`,
     `finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
-    `can't finish your station, don't just stop: run factory event ${item.id} blocked --detail "<why, and what you need>".`,
+    `can't finish your station, don't just stop: run factory event ${item.id} blocked --class factory|spec|product --summary "<one plain sentence>" --prevent "<what would have prevented this>" --detail "<why, and what you need>" (factory: the factory's own tools broke, add --issue <n> for a fix already filed; spec: the spec contradicts the code or itself; product: a real choice for the owner).`,
     `\`factory\` is a command on your PATH; this workspace's branch may not have the factory's files. Run it as a plain command (no cd, pipe, redirect or $(...)): only a plain call runs outside the sandbox. It takes your commit from HEAD, and \`--sha main\` for ${P.mainBranch}.`,
     ...(commandLines().length
       ? [`This project's commands: ${commandLines().join("; ")}.`]
@@ -1136,12 +1179,12 @@ const ROLE_EVENTS = {
 };
 
 // A role's model: the project's (its config's `models.roles`), but the builder's is the item's
-// own and the verifier's is always the other model from the builder's.
+// own and the verifier's is the config's, or else the other model from the builder's.
 const ROLE_MODEL = (item, r) =>
   r === "builder"
     ? (item.builderModel ?? P.models.roles.builder)
     : r === "verifier"
-      ? verifierModel(item)
+      ? (P.models.roles.verifier ?? verifierModel(item))
       : P.models.roles[r];
 
 function launch(item, { dryRun } = {}) {
@@ -1856,9 +1899,18 @@ const commands = {
         );
     }
     // A commit defaults to the caller's HEAD, so no session needs `$(git rev-parse HEAD)`, which
-    // would keep the call in the sandbox.
+    // would keep the call in the sandbox. A block records it too, if it can (the loop guard asks
+    // whether a new commit came since the last hold).
     if (["built", "verify-pass", "fixed"].includes(type) && !f.sha && caller)
       f.sha = sh("git", ["rev-parse", "HEAD"], { cwd: process.cwd() }).trim();
+    if (type === "blocked" && !f.sha && caller)
+      try {
+        f.sha = sh("git", ["rev-parse", "HEAD"], {
+          cwd: process.cwd(),
+        }).trim();
+      } catch {
+        // Not a checkout: the hold keeps the item's last known commit.
+      }
     // Every scenario's file is the item's own (factory-<id>), so it never lands on the builder's.
     if (type === "contract-ok") {
       const m = existsSync(join(paths.scenarios(id), "manifest.json"))
@@ -1898,13 +1950,44 @@ const commands = {
       throw new TransitionError(
         `${type} needs --summary "<one plain sentence for the owner: what is wrong, no paths or ids>"`,
       );
+    // Every hold says what kind it is (`--class`; `--factory` is `--class factory`) and what
+    // would have prevented it (`--prevent`), so the measures can judge later changes.
+    const cls = f.factory === true ? "factory" : words(f.class);
+    const prevent = words(f.prevent);
+    if (["blocked", "contract-drift"].includes(type) && !prevent)
+      throw new TransitionError(
+        `${type} needs --prevent "<what would have prevented this: a check, a rule, a clearer spec>"`,
+      );
+    if (["blocked", "reclass"].includes(type) && !HOLD_CLASSES.includes(cls))
+      throw new TransitionError(
+        `${type} needs --class ${HOLD_CLASSES.join("|")}: factory (the factory's own tools broke), spec (the spec contradicts the code or itself) or product (a real choice for the owner)`,
+      );
+    // A factory fault waits on its fix: the issues given (`--issue`, repeatable), or else a new
+    // factory-fix issue, which goes first in the queue. When they all close, reconcile retries.
+    let issues = [];
+    if (type === "blocked" && cls === "factory") {
+      issues = [f.issue ?? []]
+        .flat()
+        .flatMap((v) => String(v).split(","))
+        .map((v) => Number(v.trim().replace(/^#/, "")))
+        .filter((n) => n > 0);
+      if (!issues.length) {
+        const filed = factoryIssue(item, summary);
+        if (filed) issues = [filed];
+      }
+    }
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
     let next = apply(item, {
       type,
+      model: type === "verify-pass" ? ROLE_MODEL(item, "verifier") : undefined,
       sha: f.sha,
       pr: f.pr ? Number(f.pr) : undefined,
       detail: words(f.detail),
+      summary,
       repeat: f.repeat === true,
+      class: cls,
+      prevent,
+      issues,
       deploy: !!P.deploy,
     });
     // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
@@ -1931,20 +2014,10 @@ const commands = {
       summary: summary?.slice(0, 500),
       // Who found the scenarios wrong, for the contract's prompt.
       by: type === "scenarios-wrong" && caller ? role(caller) : null,
+      // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
+      factory: type === "blocked" && cls === "factory" ? true : null,
+      issue: issues[0] ?? null,
     });
-    // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item:
-    // a factory-fix issue, which goes first in the queue, and the owner told it is the factory's.
-    if (type === "blocked" && f.factory === true) {
-      const issue = factoryIssue(next, summary);
-      next = noteLast(next, { factory: true, issue });
-      next = {
-        ...next,
-        waiting: {
-          ...next.waiting,
-          reason: `factory problem: ${summary ?? "see the session"}${issue ? ` (#${issue})` : ""}`,
-        },
-      };
-    }
     if (type === "verify-pass") next = adoptScenarios(next);
     // The owner's gates open in kim; the push after this command shows them.
     if (next.waiting?.reason === "watch the walkthrough")
@@ -1954,10 +2027,11 @@ const commands = {
     s.items[id] = next;
     save(s);
     console.log(print(next));
-    // Moving to a station with a session launches it, unless the item is held for the owner.
+    // Moving to a station with a session launches it, unless the item is held; so does a hold
+    // dealt with (`resolve`), which runs the station's session again with the detail.
     if (
       !next.waiting &&
-      next.station !== item.station &&
+      (next.station !== item.station || item.waiting) &&
       !["idle", null].includes(role(next)) &&
       !f["no-launch"]
     ) {
@@ -2073,10 +2147,38 @@ const commands = {
         console.log(print(next));
       }
     }
+    // A factory fault waits on its fix: when every issue it is linked to is closed, the item
+    // carries on at its station by itself, and its history says so.
+    const again = new Set();
+    for (const item of open(s).filter((i) => i.waiting?.issues?.length)) {
+      const { issues } = item.waiting;
+      let closed;
+      try {
+        closed = issues.every(
+          (n) =>
+            JSON.parse(gh(["issue", "view", String(n), "--json", "state"]))
+              .state === "CLOSED",
+        );
+      } catch (err) {
+        console.error(
+          `(couldn't read ${item.id}'s fix issues: ${err.message.split("\n")[0]})`,
+        );
+        continue;
+      }
+      if (!closed) continue;
+      const list = issues.map((n) => `#${n}`).join(", ");
+      s.items[item.id] = apply(item, {
+        type: "resolve",
+        fix: true,
+        detail: `The factory fix it waited on is in (${list} closed): the ${item.station} station runs again.`,
+      });
+      again.add(item.id);
+      console.log(print(s.items[item.id]));
+    }
     save(s);
     // An item that moved to a station with a session (a CI fix, a build after the owner's
-    // comments) gets its session, as `event` does.
-    launchMoved(s, before);
+    // comments), or whose factory fix merged, gets its session, as `event` does.
+    launchMoved(s, before, again);
   },
 
   // The heartbeat (README, "Using it"): waits on kim for events (the owner's decisions, ranking
@@ -2312,7 +2414,20 @@ const commands = {
   repeat-cause rate  ${m.repeatCauseRate}  (rework whose cause a retro had already fixed)
   first-pass yield   ${m.firstPassYield}  (no bounce, no CI fix, no change asked, no drift stop)
   bounces ${m.bounces} · CI fixes ${m.ciFixes} · drift stops ${m.contractStops}
-main: ${m.mainGreen} of the last finished CI runs green`);
+main: ${m.mainGreen} of the last finished CI runs green
+holds ${m.holds.total} (${HOLD_CLASSES.map((c) => `${m.holds.byClass[c] ?? 0} ${c}`).join(" · ")})${Object.entries(
+      m.holds.byStation,
+    )
+      .map(
+        ([st, by]) =>
+          `\n  ${st.padEnd(12)} ${Object.entries(by)
+            .map(([c, n]) => `${n} ${c}`)
+            .join(", ")}`,
+      )
+      .join("")}
+returns ${m.returns.total}${Object.entries(m.returns.byStation)
+      .map(([st, n]) => `\n  ${st.padEnd(12)} ${n}`)
+      .join("")}`);
   },
 
   rank(f) {
@@ -2394,6 +2509,7 @@ main: ${m.mainGreen} of the last finished CI runs green`);
       const item = s.items[f._[0]];
       if (!item) throw new Error(`no item ${f._[0]}`);
       console.log(print(item, stagePlan(s).waits[item.id]));
+      if (item.waiting) console.log(holdLines(s, item).join("\n"));
       for (const h of item.history ?? []) {
         console.log(
           `\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`,
@@ -2418,7 +2534,10 @@ main: ${m.mainGreen} of the last finished CI runs green`);
       (x) => !s.items[`i${x.issue}`] && plan.waits[`i${x.issue}`],
     );
     if (!items.length && !held.length) console.log("No open items.");
-    for (const i of items) console.log(print(i, plan.waits[i.id]));
+    for (const i of items) {
+      console.log(print(i, plan.waits[i.id]));
+      if (i.waiting) console.log(holdLines(s, i).join("\n"));
+    }
     for (const x of held)
       console.log(
         `${`i${x.issue}`.padEnd(8)} ${plan.waits[`i${x.issue}`].padEnd(11)} ${x.title ?? `issue #${x.issue}`} (open issue, not added yet)`,
