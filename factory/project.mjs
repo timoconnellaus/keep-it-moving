@@ -76,6 +76,7 @@ const KNOWN = {
     "screens",
     "guard",
     "ci",
+    "deploy",
     "checks",
   ],
   paths: ["state", "home"],
@@ -91,6 +92,7 @@ const KNOWN = {
   "screens.checks": ["files", "note"],
   guard: ["tests"],
   ci: ["workflow"],
+  deploy: ["run"],
   checks: ["built"],
 };
 
@@ -325,6 +327,20 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       );
   }
 
+  // The owner's Deploy: a merged item waits at deployable until it runs. None, and merge is done.
+  let deploy = null;
+  if (raw.deploy !== undefined && raw.deploy !== null) {
+    const d = section("deploy", raw.deploy);
+    if (isObj(raw.deploy)) {
+      if (!isStr(d.run))
+        bad(
+          "deploy.run",
+          'is needed: the shell command that deploys, e.g. "npm ci && npm run deploy"',
+        );
+      else deploy = { run: d.run };
+    }
+  }
+
   // The project's checks: shell commands the engine runs in the item's workspace, in order, before
   // it accepts `built` or `fixed` (checks.mjs). Each may name its `fix`, what to run to mend it.
   const checksSection = section("checks", raw.checks);
@@ -394,6 +410,7 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     },
     guard: { tests: regex("guard.tests", guard.tests, null) },
     ci: { workflow: str("ci.workflow", ci.workflow, null) },
+    deploy,
     checks: { built },
   };
   if (problems.length)
