@@ -1,0 +1,341 @@
+// The heartbeat's commands: reconcile, watch, deploy, merge, and kim (the floor's link, push and
+// events).
+
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { gh, P, ROOT, sh } from "./context.mjs";
+import { deploy } from "./deploy.mjs";
+import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
+import { sweepSessions } from "./launch.mjs";
+import { launchMoved, noRoom, open, print } from "./line.mjs";
+import { apply } from "./machine.mjs";
+import { CONFIG } from "./project.mjs";
+import { load, save, shared } from "./store.mjs";
+
+// How long the heartbeat waits on kim before it reconciles anyway (the owner's choice, 2026-12-03).
+const WAIT_MS = 30 * 60_000;
+
+export const heartbeatCommands = {
+  reconcile() {
+    const s = load();
+    try {
+      sweepSessions(s);
+    } catch (err) {
+      console.error(
+        `(couldn't sweep the sessions: ${err.message.split("\n")[0]})`,
+      );
+    }
+    const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
+    for (const item of open(s).filter((i) => i.pr)) {
+      const pr = JSON.parse(
+        gh([
+          "pr",
+          "view",
+          String(item.pr),
+          "--json",
+          "state,headRefOid,statusCheckRollup,mergeCommit,mergeable",
+        ]),
+      );
+      let next = item;
+      if (pr.state === "MERGED")
+        next = {
+          ...apply(
+            { ...item, station: "merge" },
+            { type: "merged", sha: pr.mergeCommit?.oid, deploy: !!P.deploy },
+          ),
+        };
+      else if (pr.state === "OPEN") {
+        next = apply(next, { type: "head-moved", sha: pr.headRefOid });
+        if (
+          ["ci", "merge"].includes(next.station) &&
+          !next.waiting &&
+          pr.mergeable === "CONFLICTING"
+        )
+          next = apply(next, {
+            type: "conflict",
+            detail: `the PR conflicts with ${P.mainBranch}, so CI can't run: merge origin/${P.mainBranch} and resolve it`,
+          });
+        else if (next.station === "ci" && !next.waiting) {
+          const checks = pr.statusCheckRollup ?? [];
+          const done =
+            checks.length > 0 &&
+            checks.every((c) => (c.status ?? "COMPLETED") === "COMPLETED");
+          const failed = checks.some((c) =>
+            ["FAILURE", "TIMED_OUT", "CANCELLED", "ERROR"].includes(
+              c.conclusion ?? c.state,
+            ),
+          );
+          const since =
+            Date.now() - new Date(next.history.at(-1)?.at ?? Date.now());
+          if (checks.length === 0 && since > 30 * 60_000)
+            next = apply(next, {
+              type: "ci-silent",
+              detail: `no check started in ${Math.round(since / 60_000)} min`,
+            });
+          else if (done && failed)
+            next = apply(next, {
+              type: "ci-failed",
+              sha: pr.headRefOid,
+              fixRounds: P.ci.fixRounds,
+            });
+          else if (done)
+            next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
+        }
+      }
+      if (next !== item) {
+        s.items[item.id] = next;
+        console.log(print(next));
+      }
+    }
+    // A factory fault waits on its fix: when every issue it is linked to is closed, the item
+    // carries on at its station by itself, and its history says so.
+    const again = new Set();
+    for (const item of open(s).filter((i) => i.waiting?.issues?.length)) {
+      const { issues } = item.waiting;
+      let closed;
+      try {
+        closed = issues.every(
+          (n) =>
+            JSON.parse(gh(["issue", "view", String(n), "--json", "state"]))
+              .state === "CLOSED",
+        );
+      } catch (err) {
+        console.error(
+          `(couldn't read ${item.id}'s fix issues: ${err.message.split("\n")[0]})`,
+        );
+        continue;
+      }
+      if (!closed) continue;
+      const list = issues.map((n) => `#${n}`).join(", ");
+      s.items[item.id] = apply(item, {
+        type: "resolve",
+        fix: true,
+        detail: `The factory fix it waited on is in (${list} closed): the ${item.station} station runs again.`,
+      });
+      again.add(item.id);
+      console.log(print(s.items[item.id]));
+    }
+    save(s);
+    // An item that moved to a station with a session (a CI fix, a build after the owner's
+    // comments), or whose factory fix merged, gets its session, as `event` does.
+    launchMoved(s, before, again);
+  },
+
+  // The heartbeat (README, "Using it"): waits on kim for events (the owner's decisions, ranking
+  // and line, GitHub's CI results and merges), applies them, then reconciles, merges and feeds;
+  // when nothing happens for 30 minutes it does the same anyway. Each step runs in its own
+  // process, so a failure never ends the loop. --poll reconciles every --every seconds instead,
+  // for when kim can't be reached.
+  watch(f) {
+    const step = (...args) => {
+      const r = spawnSync(
+        process.execPath,
+        [process.argv[1], ...args, "--project", ROOT],
+        {
+          stdio: "inherit",
+          cwd: ROOT,
+        },
+      );
+      if (r.status)
+        console.error(
+          `(factory ${args[0]} failed at ${new Date().toISOString()})`,
+        );
+    };
+    const tick = () => {
+      step("reconcile");
+      // With --merge, an item whose verdict and green CI are for its latest commit merges.
+      if (f.merge)
+        for (const i of open(load()).filter(
+          (i) => i.station === "merge" && !i.waiting,
+        ))
+          step("merge", i.id);
+      // With --feed, a free line fills up to `parallel`: one item a feed, so a raised limit or
+      // several items finishing at once doesn't leave the line half empty until later wakes.
+      if (f.feed) {
+        for (let room = 0; room < 100; room++) {
+          const s = load();
+          const busy = open(s).filter((i) => i.station !== "queued").length;
+          if (s.line !== "running" || noRoom(s)) break;
+          const before = Object.keys(s.items).length;
+          step("feed");
+          const after = load();
+          const nowBusy = open(after).filter(
+            (i) => i.station !== "queued",
+          ).length;
+          if (nowBusy <= busy && Object.keys(after.items).length === before)
+            break; // nothing to feed
+        }
+      }
+    };
+    const sleep = (ms) =>
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    if (f.poll || !load().kim?.id) {
+      const every = Number(f.every ?? 120) * 1000;
+      if (!f.poll)
+        console.log(
+          "no factory in kim yet (factory kim --init): polling instead",
+        );
+      console.log(`reconciling every ${every / 1000}s; Ctrl-C to stop`);
+      for (;;) {
+        tick();
+        sleep(every);
+      }
+    }
+    console.log(
+      "waiting on kim's events (30 minutes at most between reconciles); Ctrl-C to stop",
+    );
+    const batchFile = join(shared(), "kim", "events.json");
+    for (;;) {
+      const { kim } = load();
+      const r = spawnSync(
+        "kim",
+        [
+          "factory",
+          "wait",
+          kim.id,
+          "--timeout",
+          String(WAIT_MS),
+          ...(kim.cursor != null ? ["--ack", String(kim.cursor)] : []),
+        ],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          timeout: WAIT_MS + 5 * 60_000,
+          maxBuffer: 64 << 20,
+        },
+      );
+      let batch = null;
+      try {
+        if (r.status === 0) batch = JSON.parse(r.stdout);
+      } catch {
+        // Not JSON: no batch, and the wait is tried again.
+      }
+      if (!batch) {
+        console.error(
+          `(kim factory wait failed at ${new Date().toISOString()}: ${(r.stderr || r.error?.message || "").trim().split("\n")[0]}; again in 60s)`,
+        );
+        sleep(60_000);
+        continue;
+      }
+      const events = batch.events ?? [];
+      if (events.length) {
+        console.log(
+          `${new Date().toISOString()} ${events.length} event(s): ${[...new Set(events.map((e) => e.type))].join(", ")}`,
+        );
+        mkdirSync(dirname(batchFile), { recursive: true });
+        writeFileSync(batchFile, JSON.stringify(batch));
+        step("kim", "events", "--file", batchFile);
+        // Not applied (the cursor didn't move): they come again on the next wait, in a minute.
+        if (load().kim?.cursor !== batch.cursor) sleep(60_000);
+      } else {
+        // The backstop: nothing came in 30 minutes. The cursor stays as it was.
+        const s = load();
+        if (batch.cursor != null && s.kim.cursor == null) {
+          s.kim.cursor = batch.cursor;
+          save(s);
+        }
+      }
+      tick();
+    }
+  },
+
+  // The owner's Deploy, from the command line: what kim's Deploy button asks for.
+  deploy() {
+    const done = deploy(load());
+    if (done && !done.ok) process.exitCode = 1;
+  },
+
+  merge(f) {
+    const s = load();
+    const item = s.items[f._[0]];
+    if (!item) throw new Error(`no item ${f._[0]}`);
+    if (s.line !== "running") throw new Error("the line is stopped");
+    if (item.station !== "merge")
+      throw new Error(`${item.id} is at ${item.station}, not merge`);
+    const pr = JSON.parse(
+      gh([
+        "pr",
+        "view",
+        String(item.pr),
+        "--json",
+        "headRefOid,statusCheckRollup",
+      ]),
+    );
+    if (item.verdict?.sha !== pr.headRefOid)
+      throw new Error(
+        `the verdict is for ${item.verdict?.sha}, the PR is at ${pr.headRefOid}: verify again`,
+      );
+    const bad = (pr.statusCheckRollup ?? []).filter(
+      (c) =>
+        !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? c.state),
+    );
+    if (bad.length)
+      throw new Error(
+        `CI is not green on ${pr.headRefOid}: ${bad.map((c) => c.name ?? c.context).join(", ")}`,
+      );
+    if (f["dry-run"])
+      return console.log(`would merge #${item.pr} at ${pr.headRefOid}`);
+    // --match-head-commit makes GitHub refuse if anything was pushed since the check above.
+    gh([
+      "pr",
+      "merge",
+      String(item.pr),
+      "--squash",
+      "--auto",
+      "--match-head-commit",
+      pr.headRefOid,
+    ]);
+    console.log(`#${item.pr} queued to merge at ${pr.headRefOid}`);
+  },
+
+  // The factory in Keep it moving. `--init` makes it (one a repo: asking again returns it) and
+  // registers its GitHub webhook; `push` sends the state now (every change does this itself);
+  // `events --file` applies a batch from `kim factory wait`, as the heartbeat does.
+  kim(f) {
+    const s = load();
+    if (f.init) {
+      const repo = P.repo;
+      const created = JSON.parse(
+        sh("kim", ["factory", "create"], { cwd: ROOT }),
+      );
+      // The hook's address and secret go to GitHub; neither is printed or kept here.
+      sh(
+        "kim",
+        ["factory", "webhook", created.id, "--register", "--repo", repo],
+        { cwd: ROOT },
+      );
+      s.kim = {
+        id: created.id,
+        url: created.url,
+        repo,
+        cursor: s.kim?.cursor ?? null,
+      };
+      delete s.floor;
+      save(s);
+      console.log(
+        `The factory is at ${s.kim.url} (the state goes there after this)`,
+      );
+      return console.log(
+        `Name it in ${join(ROOT, CONFIG)}: kim: { factory: "${created.id}" }, then factory install`,
+      );
+    }
+    if (!s.kim?.id)
+      throw new Error("no factory in kim yet: factory kim --init");
+    // --dry-run prints what a push would send, and sends and saves nothing.
+    if (f._[0] === "push" && f["dry-run"]) {
+      const copy = structuredClone(s);
+      syncDecisions(copy);
+      return console.log(JSON.stringify(kimSnapshot(copy), null, 2));
+    }
+    if (f._[0] === "push") {
+      pushKim(s);
+      return console.log(`pushed to ${s.kim.url}`);
+    }
+    if (f._[0] === "events") {
+      if (!f.file) throw new Error("kim events needs --file <batch.json>");
+      return applyEvents(s, JSON.parse(readFileSync(f.file, "utf8")));
+    }
+    console.log(s.kim.url ?? s.kim.id);
+  },
+};

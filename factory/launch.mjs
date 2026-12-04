@@ -1,0 +1,254 @@
+// Launching sessions: each role's model, effort and events, one session per item and station
+// (stopping the rest), resuming a builder, the heartbeat's sweep, and the quick retro.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { modelFor, P, sh } from "./context.mjs";
+import { FINISHED, role, troubles, verifierModel } from "./machine.mjs";
+import { pick } from "./models.mjs";
+import {
+  digest,
+  NOTES,
+  readFirst,
+  resumePrompt,
+  rolePrompt,
+} from "./prompts.mjs";
+import {
+  ancestors,
+  isLive,
+  lastContext,
+  readRecords,
+  recordedItems,
+  resumable,
+  stopSession,
+  transcriptOf,
+  writeLaunch,
+} from "./sessions.mjs";
+import { shared } from "./store.mjs";
+import { startVerifyRun } from "./verify.mjs";
+import { guardWorkspace, retroWorkspace } from "./workspace.mjs";
+
+export function launchRetro(s, item) {
+  const worktree = retroWorkspace(s);
+  s.retroWorktree = worktree;
+  guardWorkspace(worktree, { role: "retro", id: "retro" });
+  const file = join(P.docs.roles, "retro.md");
+  const record = { ...item, troubles: troubles(item) };
+  const prompt = [
+    `You are the retro for factory item ${item.id}: ${item.title}. Do the quick retro ("After an item") in your role below.`,
+    `${readFirst()} \`factory\` is a command on your PATH; run it as a plain command.`,
+    `Its workspace was ${item.worktree ?? item.workspaceWas}; its sessions' transcripts are under $CLAUDE_CONFIG_DIR/projects/ (or ~/.claude/projects/), in the folder named from that path with every / and . turned into -.`,
+    `When you finish, run \`factory retro ${item.id} --cause <class> [--issue <n>]\` and stop.`,
+    "",
+    "The item's record:",
+    "```json",
+    JSON.stringify(record, null, 2),
+    "```",
+    "",
+    digest("retro"),
+    "",
+    existsSync(file) ? readFileSync(file, "utf8") : "",
+  ].join("\n");
+  writeLaunch(shared(), "retro", {
+    role: "retro",
+    at: new Date().toISOString(),
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+  });
+  sh("orca", [
+    "agent",
+    "launch",
+    "--agent",
+    "claude",
+    "--worktree",
+    `path:${worktree}`,
+    "--model",
+    modelFor("retro"),
+    ...effortArgs("retro"),
+    "--prompt",
+    prompt,
+    "--json",
+  ]);
+  console.log(
+    `launched the retro for ${item.id}: ${record.troubles.join("; ")}`,
+  );
+  return {
+    ...item,
+    retro: { launchedAt: new Date().toISOString(), troubles: record.troubles },
+  };
+}
+
+export const ROLE_EVENTS = {
+  contract: ["contract-ok", "contract-drift", "blocked"],
+  designer: ["mockup-ready", "blocked"],
+  builder: ["built", "blocked"],
+  verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
+  design: ["design-pass", "design-fail", "blocked"],
+  "ci-fixer": ["fixed", "scenarios-wrong", "blocked"],
+};
+
+// A role's model: the project's (its config's `models.roles`), by the item's work when the
+// contract has tagged it (`models.byWork`, `models.bySize`; models.mjs). The builder's is the
+// item's own, set from the table at contract-ok unless the item named one (--builder). The
+// verifier's is the table's, the config's, or else the other model from the builder's. The
+// verifier's judge and re-verify sessions have their own (`judge`, `reverify`).
+export const ROLE_MODEL = (item, r, mode = null) =>
+  r === "builder"
+    ? (item.builderModel ?? P.models.roles.builder)
+    : r === "verifier" && ["judge", "reverify"].includes(mode)
+      ? pick(P.models, item.work, mode, P.models.roles[mode])
+      : r === "verifier"
+        ? pick(
+            P.models,
+            item.work,
+            "verifier",
+            P.models.roles.verifier ?? verifierModel(item),
+          )
+        : pick(P.models, item.work, r, P.models.roles[r]);
+
+// The builder's advisor (Claude Code's advisor tool), when its work has one (models.mjs).
+const advisorOf = (item, r) =>
+  r === "builder" && item.advisorModel
+    ? (P.models.ids[item.advisorModel] ?? null)
+    : null;
+
+// A role's reasoning effort: the config's `models.effort`, else Orca's default.
+const effortArgs = (r) =>
+  P.models.effort?.[r] ? ["--effort", P.models.effort[r]] : [];
+
+// One session per item and station (issue #93): every live session of the item (any role) is
+// stopped before the next starts. One that is this process's own ancestor (it sent the event that
+// launches the next) is stopped a little later, so its command can finish.
+function stopItemSessions(id, { why = "a new session starts" } = {}) {
+  const live = readRecords(shared(), id).filter((r) => isLive(r));
+  const mine = live.length ? ancestors() : new Set();
+  const stopped = [];
+  for (const rec of live) {
+    const how = stopSession(rec, { later: mine.has(rec.pid) });
+    stopped.push({ ...rec, how });
+    console.log(
+      `stopped ${id}'s ${rec.role} session (pid ${rec.pid})${how === "later" ? " in 90s, once its command finishes" : ""}: ${why}`,
+    );
+  }
+  return stopped;
+}
+
+// The builder's last session, and whether it may be resumed (sessions.mjs, resumable).
+function lastBuilder(item) {
+  const prev = readRecords(shared(), item.id)
+    .filter((r) => r.role === "builder" && r.sessionId)
+    .at(-1);
+  if (!prev) return null;
+  let context = null;
+  try {
+    context = lastContext(transcriptOf(prev));
+  } catch {
+    // No transcript to read: start fresh.
+  }
+  return { record: prev, context, resume: resumable(context) };
+}
+
+// The station's session. At verify the engine runs the scenarios first (verify-run, in the
+// background), and that run launches the verifier in the mode its result calls for; `mode` is
+// that launch. A dry run shows the session's launch (the review, unless `mode` says otherwise).
+export function launch(item, { dryRun, mode = null } = {}) {
+  const r = role(item);
+  if (!r || r === "idle")
+    throw new Error(`${item.id} at ${item.station} has no session to launch`);
+  if (!item.worktree)
+    throw new Error(`${item.id} has no workspace yet: run start`);
+  if (mode && !["review", "judge", "reverify"].includes(mode))
+    throw new Error(`--mode is review, judge or reverify, not ${mode}`);
+  // Its scenario run comes first; any session still live for the item stops now, not when the
+  // run's verifier starts.
+  if (r === "verifier" && !mode && !dryRun) {
+    stopItemSessions(item.id, { why: `${item.id} is at verify` });
+    return startVerifyRun(item);
+  }
+  if (r === "verifier") mode ??= "review";
+  const model = P.models.ids[ROLE_MODEL(item, r, mode)];
+  const prev = r === "builder" ? lastBuilder(item) : null;
+  const resume = prev?.resume ? prev.record.sessionId : null;
+  const args = [
+    "agent",
+    "launch",
+    "--agent",
+    "claude",
+    "--worktree",
+    `path:${item.worktree}`,
+    "--model",
+    model,
+    ...effortArgs(mode && mode !== "review" ? mode : r),
+    "--prompt",
+    resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
+    "--json",
+  ];
+  const advisor = advisorOf(item, r);
+  if (dryRun)
+    return {
+      role: r,
+      model,
+      args,
+      resume,
+      ...(advisor ? { advisor } : {}),
+      ...(mode ? { mode } : {}),
+    };
+  guardWorkspace(item.worktree, { role: r, id: item.id });
+  const stopped = stopItemSessions(item.id, {
+    why: `${item.id} launches its ${r}`,
+  });
+  // What the stand-in reads when the chat starts (session.mjs): which session to resume and the
+  // skills sessions may see, beside the item's session records (not in state.json: the
+  // command that launches holds its own copy of the state, and saves it after).
+  writeLaunch(shared(), item.id, {
+    role: r,
+    station: item.station,
+    at: new Date().toISOString(),
+    resume,
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+    advisor: advisorOf(item, r),
+    previous: prev
+      ? {
+          id: prev.record.sessionId,
+          station: prev.record.station,
+          context: prev.context?.tokens ?? null,
+        }
+      : null,
+  });
+  sh("orca", args);
+  if (prev)
+    console.log(
+      resume
+        ? `${item.id}'s builder resumes its last session (${prev.record.sessionId}, ${Math.round(prev.context.tokens / 1000)}k context)`
+        : `${item.id}'s builder starts fresh from ${NOTES}${prev.context ? ` (its last session was ${Math.round(prev.context.tokens / 1000)}k, last spoke ${prev.context.at})` : ""}`,
+    );
+  return {
+    role: r,
+    model: advisor ? `${model} (advisor ${advisor})` : model,
+    resume,
+    stopped: stopped.length,
+  };
+}
+
+// The heartbeat's sweep: a live session whose item has finished, or has left the station the
+// session was started for, is stopped; so is any but the newest live one of the item's current
+// role. The retro's sessions are left alone.
+export function sweepSessions(s) {
+  for (const id of recordedItems(shared())) {
+    if (id === "retro") continue;
+    const item = s.items[id];
+    const live = readRecords(shared(), id).filter((r) => isLive(r));
+    if (!live.length) continue;
+    const current =
+      item && !FINISHED.includes(item.station) ? role(item) : null;
+    const keep = live.filter((r) => r.role === current).at(-1);
+    for (const rec of live) {
+      if (rec === keep) continue;
+      stopSession(rec);
+      console.log(
+        `stopped ${id}'s ${rec.role} session (pid ${rec.pid}): ${!item ? "no such item" : rec.role === current ? "a newer one runs" : `the item is at ${item.station}`}`,
+      );
+    }
+  }
+}

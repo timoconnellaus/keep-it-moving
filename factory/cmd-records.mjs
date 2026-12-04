@@ -1,0 +1,160 @@
+// The records' commands: rework, action, retro, measures, status.
+
+import { deployRunning } from "./deploy.mjs";
+import { gatherMeasures } from "./floor.mjs";
+import {
+  deployable,
+  holdLines,
+  machineNow,
+  open,
+  poolLine,
+  print,
+} from "./line.mjs";
+import { HOLD_CLASSES, order } from "./machine.mjs";
+import { refreshNeeds, stagePlan } from "./queue.mjs";
+import { isLive, readRecords, sessionLine } from "./sessions.mjs";
+import { poolStatus } from "./slots.mjs";
+import { load, paths, poolSize, save, sessionsCap, shared } from "./store.mjs";
+
+export const recordCommands = {
+  rework(f) {
+    const s = load();
+    const item = s.items[f._[0]];
+    if (!item) throw new Error(`no item ${f._[0]}`);
+    if (!f.by || !f.cause)
+      throw new Error("rework needs --by <PR or issue> and --cause <class>");
+    s.rework = [
+      ...(s.rework ?? []),
+      {
+        item: item.id,
+        pr: item.pr,
+        by: Number(String(f.by).replace("#", "")),
+        cause: f.cause,
+        at: new Date().toISOString(),
+      },
+    ];
+    save(s);
+    const seen = (s.actions ?? []).some((a) => a.cause === f.cause);
+    console.log(
+      `rework on ${item.id} (${f.cause})${seen ? ": a REPEAT, a retro already acted on this cause" : ""}`,
+    );
+  },
+
+  action(f) {
+    const s = load();
+    if (!f._[0] || !f.fix)
+      throw new Error("action needs a cause and --fix <what changed>");
+    s.actions = [
+      ...(s.actions ?? []),
+      { cause: f._[0], fix: f.fix, at: new Date().toISOString() },
+    ];
+    save(s);
+    console.log(`fix recorded for ${f._[0]}`);
+  },
+
+  // The quick retro's verdict on one item: the cause class, and the factory-fix issue it opened.
+  retro(f) {
+    const s = load();
+    const item = s.items[f._[0]];
+    if (!item) throw new Error(`no item ${f._[0]}`);
+    if (!f.cause)
+      throw new Error("retro needs --cause <class> (or --cause none)");
+    s.items[item.id] = {
+      ...item,
+      retro: {
+        ...item.retro,
+        doneAt: new Date().toISOString(),
+        cause: f.cause,
+        issue: f.issue ? Number(String(f.issue).replace("#", "")) : undefined,
+        detail: f.detail,
+      },
+    };
+    save(s);
+    console.log(
+      `retro recorded for ${item.id}: ${f.cause}${f.issue ? ` (#${f.issue})` : ""}`,
+    );
+  },
+
+  measures(f) {
+    const m = gatherMeasures(load());
+    if (f.json) return console.log(JSON.stringify(m, null, 2));
+    console.log(`Last ${m.window} merged items
+  escape rate        ${m.escapeRate}  (merged items needing any fix within 30 days)${m.escaped.length ? ` ${m.escaped.join(", ")}` : ""}
+  repeat-cause rate  ${m.repeatCauseRate}  (rework whose cause a retro had already fixed)
+  first-pass yield   ${m.firstPassYield}  (no bounce, no CI fix, no change asked, no drift stop)
+  bounces ${m.bounces} · CI fixes ${m.ciFixes} · drift stops ${m.contractStops}
+main: ${m.mainGreen} of the last finished CI runs green
+holds ${m.holds.total} (${HOLD_CLASSES.map((c) => `${m.holds.byClass[c] ?? 0} ${c}`).join(" · ")})${Object.entries(
+      m.holds.byStation,
+    )
+      .map(
+        ([st, by]) =>
+          `\n  ${st.padEnd(12)} ${Object.entries(by)
+            .map(([c, n]) => `${n} ${c}`)
+            .join(", ")}`,
+      )
+      .join("")}
+returns ${m.returns.total}${Object.entries(m.returns.byStation)
+      .map(([st, n]) => `\n  ${st.padEnd(12)} ${n}`)
+      .join("")}`);
+  },
+
+  status(f) {
+    const s = load();
+    if (f.json)
+      return console.log(
+        JSON.stringify({ ...s, home: paths.state() }, null, 2),
+      );
+    // One item: its line, then its history, each event with its summary and detail.
+    if (f._[0]) {
+      const item = s.items[f._[0]];
+      if (!item) throw new Error(`no item ${f._[0]}`);
+      console.log(print(item, stagePlan(s).waits[item.id]));
+      if (item.waiting) console.log(holdLines(s, item).join("\n"));
+      const live = readRecords(shared(), item.id).filter((r) => isLive(r));
+      console.log(
+        live.length
+          ? live.map((r) => `live session: ${sessionLine(r)}`).join("\n")
+          : "no live session",
+      );
+      for (const h of item.history ?? []) {
+        console.log(
+          `\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`,
+        );
+        if (h.summary) console.log(`  ${h.summary}`);
+        if (h.detail) console.log(String(h.detail).replace(/^/gm, "    "));
+      }
+      return;
+    }
+    console.log(
+      `line ${s.line} · ${s.parallel} at a time · browsers ${poolSize("browser", s)} at a time · ranking ${s.ranking.join(", ") || "none"}`,
+    );
+    const m = machineNow(s);
+    console.log(
+      `machine: sessions ${m.busy} of ${sessionsCap()} · ${poolStatus(s).map(poolLine).join(" · ")}`,
+    );
+    refreshNeeds(s);
+    const plan = stagePlan(s);
+    const items = order(open(s), plan.ranking, plan.pulls);
+    // The open issues feed doesn't add yet, as feed or queue last read them.
+    const held = (s.issueNeeds ?? []).filter(
+      (x) => !s.items[`i${x.issue}`] && plan.waits[`i${x.issue}`],
+    );
+    if (!items.length && !held.length) console.log("No open items.");
+    for (const i of items) {
+      console.log(print(i, plan.waits[i.id]));
+      if (i.waiting) console.log(holdLines(s, i).join("\n"));
+    }
+    for (const x of held)
+      console.log(
+        `${`i${x.issue}`.padEnd(8)} ${plan.waits[`i${x.issue}`].padEnd(11)} ${x.title ?? `issue #${x.issue}`} (open issue, not added yet)`,
+      );
+    const waiting = deployable(s);
+    const last = s.deploy?.last;
+    if (waiting.length || deployRunning(s))
+      console.log(
+        `\n${waiting.length} merged, waiting to deploy${deployRunning(s) ? " (deploying now)" : last && !last.ok ? ` (the last deploy failed at ${last.at}: ${last.log})` : ""}`,
+      );
+    for (const i of waiting) console.log(print(i));
+  },
+};

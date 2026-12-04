@@ -591,7 +591,7 @@ Merging doesn't deploy. In a project whose config has `deploy: { run }`, a merge
 the Deployable station. It is off the line: it takes no place in `parallel`, and its workspace is
 cleaned up and its quick retro runs at merge, as for a done item. kim's floor shows a banner while
 items wait: how many, which, and one **Deploy** button (`deploy.requested`; `factory deploy` does
-the same from the command line). Then the heartbeat (`deploy` in `factory.mjs`):
+the same from the command line). Then the heartbeat (`deploy` in `deploy.mjs`):
 
 - **Deploys main as it is:** it fetches the main branch to origin's head and checks it out afresh
   in its own worktree in the hidden home (`deploy/checkout`), so nothing from a session or an
@@ -750,7 +750,16 @@ Hidden scenarios and private briefs never go to kim.
 
 | File                         | What                                                                                                         |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `factory.mjs`                | the `factory` command                                                                                        |
+| `factory.mjs`                | the `factory` command: its usage, the checks on who may run what, and the dispatch                           |
+| `context.mjs`                | the project the command runs for (its config and checkout), `sh` and `gh`, and the commands by name          |
+| `cmd-*.mjs`                  | the commands, by job: `queue`, `slots`, `items`, `verify`, `heartbeat`, `records`, `setup`                   |
+| `queue.mjs`                  | the stages read from main, their ready steps, the factory issues and their needs, and the stage plan         |
+| `line.mjs`                   | the open items, room on the line, the budget check, launching the items that moved, the status lines         |
+| `launch.mjs`, `prompts.mjs`  | launching a station's session (model, effort, one per item, resuming), and the sessions' prompts             |
+| `verify.mjs`                 | the engine's scenario run at verify, and adopting the scenarios into the PR                                  |
+| `floor.mjs`                  | kim's floor: the snapshot, the gates opened and decided, kim's events                                        |
+| `workspace.mjs`              | an item's workspace: guarding it, the retro's, cleaning up                                                   |
+| `deploy.mjs`, `bot.mjs`      | the owner's Deploy, and the Factory bot's issues and automations                                             |
 | `project.mjs`                | a project's config and its checks, the installed projects, which project a command is for, the launchd agent |
 | `store.mjs`                  | where things are, and the state file                                                                         |
 | `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
@@ -766,3 +775,5 @@ Hidden scenarios and private briefs never go to kim.
 | `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
 | `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                           |
 | `args.mjs`                   | the command line's flags                                                                                     |
+
+`factory install` copies every `.mjs` here but the tests, so a new module ships with the engine.
