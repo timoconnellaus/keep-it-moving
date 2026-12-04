@@ -238,7 +238,7 @@ To the relay: `{ type: "watch", on, from }` (start or stop sending live lines; `
 
 ### The snapshot
 
-At every `result` line and at exit the relay gzips the spool (strings over 20,000 characters cut), seals it in an encrypted factory, and puts it to `PUT /api/sessions/factories/<f>/sessions/<s>/snapshot` (the CLI's token, the factory's owner only, at most 20 MB). The Worker writes it to the bucket itself (`factories/<f>/sessions/<s>.jsonl.gz` under the workspace), without the hub; its size and line count reach the hub inside the `session.stopped` or `session.ended` event. The session page reads it from `GET /api/browser/factories/<f>/sessions/<s>/snapshot` (an attachment; `x-kim-sealed: 1` when it is sealed: open it with the factory's key, then gunzip).
+At every `result` line and at exit the relay gzips the spool as it was then (strings over 20,000 characters cut), seals it in an encrypted factory, and puts it to `PUT /api/sessions/factories/<f>/sessions/<s>/snapshot` (the CLI's token, the factory's owner only, at most 20 MB). The Worker writes it to the bucket itself (`factories/<f>/sessions/<s>.jsonl.gz` under the workspace), without the hub; its size and line count reach the hub inside the `session.stopped` or `session.ended` event. The session page reads it from `GET /api/browser/factories/<f>/sessions/<s>/snapshot` (an attachment; `x-kim-sealed: 1` when it is sealed: open it with the factory's key, then gunzip). Events wait for the factory: a turn that stops before the relay has reached kim still gets its snapshot (of that turn's lines) and its sealing once kim answers.
 
 ### The session page
 

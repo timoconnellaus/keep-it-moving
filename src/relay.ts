@@ -192,6 +192,8 @@ class Relay {
   // kim
   private factory: string | null = null;
   private key: RelayKey | null = null;
+  /** Settles once kim's factory and key are known, or can't be. */
+  private ready: Promise<void> = Promise.resolve();
   private socket: RelaySocket | null = null;
   private connecting = false;
   private replaced = false;
@@ -275,7 +277,7 @@ class Relay {
       },
     );
     if (this.session) this.begin();
-    this.safely("kim", () => void this.setup());
+    this.safely("kim", () => (this.ready = this.setup()));
 
     return new Promise((resolve) => {
       let ended = false;
@@ -578,9 +580,15 @@ class Relay {
    * and at a stop (`snapshot`) after the transcript's upload.
    */
   private event(event: Json, snapshot = false) {
+    // The transcript as it is now: a stop's snapshot is of its own lines,
+    // even when kim's factory is known only later.
+    const upto = this.lineCount;
     this.chain = this.chain
       .then(async () => {
-        if (snapshot) event.snapshot = await this.uploadSnapshot();
+        // The factory and its key first: a stop before kim is reached still
+        // gets its snapshot, and an encrypted factory's words are sealed.
+        await this.ready;
+        if (snapshot) event.snapshot = await this.uploadSnapshot(upto);
         if (this.key)
           for (const field of ["title", "description", "input", "lastMessage"])
             if (typeof event[field] === "string")
@@ -596,8 +604,8 @@ class Relay {
       );
   }
 
-  /** The spool, gzipped (and sealed), to the bucket; what kim records of it. */
-  private async uploadSnapshot(): Promise<Json | null> {
+  /** The spool's first `upto` lines, gzipped (and sealed), to the bucket; what kim records of it. */
+  private async uploadSnapshot(upto: number): Promise<Json | null> {
     if (!this.full || !this.spool || !this.factory || !this.session)
       return null;
     try {
@@ -605,6 +613,7 @@ class Relay {
       const kept = text
         .split("\n")
         .filter(Boolean)
+        .slice(0, upto)
         .map((line) => shrinkLine(line));
       let bytes: Uint8Array = await gzip(Buffer.from(`${kept.join("\n")}\n`));
       if (this.key) bytes = await this.key.sealBytes(bytes);
