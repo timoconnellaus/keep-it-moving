@@ -43,6 +43,7 @@ import {
   clock,
   commentOrder,
   decisionWord,
+  deployView,
   gateAction,
   dropIndex,
   eventKind,
@@ -768,6 +769,126 @@ describe("the floor", () => {
       );
     });
     expect(calls[1]).toMatchObject({ body: { state: "running" } });
+  });
+});
+
+describe("the deploy banner", () => {
+  /** The example with two merged items waiting to deploy. */
+  const waiting = (deploy: Partial<FactorySnapshot["deploy"]> = {}) => {
+    const state = structuredClone(EXAMPLE);
+    state.stations.splice(
+      state.stations.findIndex((station) => station.id === "done"),
+      0,
+      { id: "deployable", label: "Deployable", terminal: false },
+    );
+    for (const id of ["F-108", "F-107"])
+      state.items.find((item) => item.id === id)!.station = "deployable";
+    state.deploy = {
+      waiting: ["F-108", "F-107"],
+      running: false,
+      last: null,
+      ...deploy,
+    };
+    return state;
+  };
+
+  it("shows only while items wait, and works out the button", () => {
+    expect(deployView(example())).toBeNull();
+    const ready = deployView(example({ state: waiting() }))!;
+    expect(ready.heading).toBe("2 merged, waiting to deploy");
+    expect(ready.items.map((item) => item.id)).toEqual(["F-108", "F-107"]);
+    expect(ready.status).toBe("ready");
+    expect(
+      deployView(example({ state: waiting({ running: true }) }))!.status,
+    ).toBe("running");
+    const last = { at: "2026-12-04T01:00:00Z", ok: false, sha: null };
+    const failed = deployView(example({ state: waiting({ last }) }))!;
+    expect(failed).toMatchObject({ status: "failed", failedAt: last.at });
+    // Pressed since: Deploying until the engine has it.
+    expect(
+      deployView(
+        example({
+          state: waiting({ last }),
+          owner: {
+            ranking: null,
+            comments: [],
+            decisions: [],
+            deploy: { at: "2026-12-04T01:05:00Z" },
+          },
+        }),
+      )!.status,
+    ).toBe("running");
+    // The engine pushed since and didn't take it (nothing ran): no longer pending.
+    expect(
+      deployView(
+        example({
+          state: waiting(),
+          pushedAt: "2026-12-04T01:06:00Z",
+          owner: {
+            ranking: null,
+            comments: [],
+            decisions: [],
+            deploy: { at: "2026-12-04T01:05:00Z" },
+          },
+        }),
+      )!.status,
+    ).toBe("ready");
+    // An item waiting to deploy is done, not an agent's.
+    const view = example({ state: waiting() });
+    expect(
+      itemState(
+        view.state!.items.find((item) => item.id === "F-108")!,
+        view,
+      ),
+    ).toBe("done");
+  });
+
+  it("deploys every waiting item with one press, says Deploying, then Retry after a failure", async () => {
+    view = example({ state: waiting() });
+    render(<Floor factory="fac" />);
+    const bar = await screen.findByRole("region", {
+      name: "Waiting to deploy",
+    });
+    expect(bar).toHaveTextContent("2 merged, waiting to deploy");
+    expect(
+      within(bar).getByRole("link", {
+        name: EXAMPLE.items.find((i) => i.id === "F-108")!.title,
+      }),
+    ).toHaveAttribute("href", "/f/fac/items/F-108");
+    await act(async () => {
+      fireEvent.click(
+        within(bar).getByRole("button", { name: "Deploy", exact: true }),
+      );
+    });
+    expect(calls).toEqual([
+      { method: "POST", url: "/api/browser/factories/fac/deploy", body: {} },
+    ]);
+
+    await push(example({ state: waiting({ running: true }) }));
+    expect(
+      within(
+        screen.getByRole("region", { name: "Waiting to deploy" }),
+      ).getByRole("button", { name: "Deploying" }),
+    ).toBeDisabled();
+
+    await push(
+      example({
+        state: waiting({
+          last: { at: new Date().toISOString(), ok: false, sha: null },
+        }),
+      }),
+    );
+    const failed = screen.getByRole("region", { name: "Waiting to deploy" });
+    expect(failed).toHaveTextContent("The deploy failed just now.");
+    await act(async () => {
+      fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
+    });
+    expect(calls).toHaveLength(2);
+
+    await push(example());
+    expect(
+      screen.queryByRole("region", { name: "Waiting to deploy" }),
+    ).toBeNull();
   });
 });
 

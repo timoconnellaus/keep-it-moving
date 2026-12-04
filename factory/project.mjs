@@ -76,6 +76,8 @@ const KNOWN = {
     "screens",
     "guard",
     "ci",
+    "deploy",
+    "checks",
   ],
   paths: ["state", "home"],
   launchd: ["label", "log", "path"],
@@ -90,6 +92,8 @@ const KNOWN = {
   "screens.checks": ["files", "note"],
   guard: ["tests"],
   ci: ["workflow"],
+  deploy: ["run"],
+  checks: ["built"],
 };
 
 const isObj = (v) =>
@@ -323,6 +327,47 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       );
   }
 
+  // The owner's Deploy: a merged item waits at deployable until it runs. None, and merge is done.
+  let deploy = null;
+  if (raw.deploy !== undefined && raw.deploy !== null) {
+    const d = section("deploy", raw.deploy);
+    if (isObj(raw.deploy)) {
+      if (!isStr(d.run))
+        bad(
+          "deploy.run",
+          'is needed: the shell command that deploys, e.g. "npm ci && npm run deploy"',
+        );
+      else deploy = { run: d.run };
+    }
+  }
+
+  // The project's checks: shell commands the engine runs in the item's workspace, in order, before
+  // it accepts `built` or `fixed` (checks.mjs). Each may name its `fix`, what to run to mend it.
+  const checksSection = section("checks", raw.checks);
+  const built = [];
+  if (checksSection.built !== undefined && checksSection.built !== null) {
+    if (!Array.isArray(checksSection.built))
+      bad(
+        "checks.built",
+        'must be a list of { run: "<shell command>", fix: "<shell command>" }',
+      );
+    else
+      checksSection.built.forEach((c, n) => {
+        const at = `checks.built[${n}]`;
+        if (!isObj(c)) {
+          bad(at, 'must be { run: "<shell command>", fix: "<shell command>" }');
+          return;
+        }
+        for (const x of Object.keys(c))
+          if (!["run", "fix"].includes(x))
+            bad(`${at}.${x}`, "is not a setting (known: run, fix)");
+        if (!isStr(c.run)) bad(`${at}.run`, "must be a shell command");
+        if (c.fix !== undefined && c.fix !== null && !isStr(c.fix))
+          bad(`${at}.fix`, "must be a shell command");
+        built.push({ run: c.run, fix: isStr(c.fix) ? c.fix : null });
+      });
+  }
+
   const guard = section("guard", raw.guard);
   const ci = section("ci", raw.ci);
   const docsReadme = str("docs.readme", docs.readme, null);
@@ -365,6 +410,8 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     },
     guard: { tests: regex("guard.tests", guard.tests, null) },
     ci: { workflow: str("ci.workflow", ci.workflow, null) },
+    deploy,
+    checks: { built },
   };
   if (problems.length)
     throw new ConfigError(

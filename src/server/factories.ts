@@ -104,7 +104,7 @@ export class FactoryStore {
         ranking TEXT, ranking_at TEXT, line TEXT,
         hook_id TEXT UNIQUE, hook_secret TEXT, hook_seen_at TEXT, hook_event TEXT,
         acked_through INTEGER NOT NULL DEFAULT 0, notified TEXT NOT NULL DEFAULT '[]',
-        engine_seen_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        engine_seen_at TEXT, deploy_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS factory_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, factory_id TEXT NOT NULL, type TEXT NOT NULL,
@@ -132,6 +132,13 @@ export class FactoryStore {
       CREATE INDEX IF NOT EXISTS factory_events_factory ON factory_events(factory_id, id);
       CREATE INDEX IF NOT EXISTS factory_comments_gate ON factory_comments(factory_id, gate_id, round);
     `);
+    // Columns added after the first deploy; adding one that exists throws.
+    for (const column of ["deploy_at"])
+      try {
+        sql.exec(`ALTER TABLE factories ADD COLUMN ${column} TEXT`);
+      } catch {
+        /* already there */
+      }
   }
 
   // ------------------------------------------------------------ factories
@@ -244,6 +251,7 @@ export class FactoryStore {
         ranking: this.ranking(id),
         comments: this.comments(id),
         decisions: this.decisions(id),
+        deploy: row.deploy_at ? { at: String(row.deploy_at) } : null,
       },
       webhook: {
         configured: Boolean(row.hook_id),
@@ -371,6 +379,9 @@ export class FactoryStore {
           `Item ${item.id} waits at gate ${item.waiting.gate}, which isn't in gates`,
         );
     }
+    for (const waiting of state.deploy.waiting)
+      if (!items.has(waiting))
+        throw new Error(`Item ${waiting} waits to deploy, but isn't in items`);
     const blobs = new Set<string>();
     for (const gate of state.gates) {
       if (!items.has(gate.item))
@@ -546,6 +557,26 @@ export class FactoryStore {
     );
     this.refresh(id);
     return line;
+  }
+
+  /**
+   * The owner's Deploy (or Retry, after a failed one): the engine hears it
+   * as `deploy.requested` and deploys every merged item waiting for it. It
+   * decides what to do: nothing when none waits or a deploy is running.
+   */
+  requestDeploy(id: string): { at: string; waiting: string[] } {
+    this.row(id);
+    const at = now();
+    const waiting = this.state(id)?.deploy?.waiting ?? [];
+    this.sql.all(
+      "UPDATE factories SET deploy_at = ?, updated_at = ? WHERE id = ?",
+      at,
+      at,
+      id,
+    );
+    this.queue(id, "deploy.requested", { waiting });
+    this.refresh(id);
+    return { at, waiting };
   }
 
   /** An open gate of the last snapshot, and the round the owner decides. */

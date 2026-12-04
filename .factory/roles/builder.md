@@ -28,7 +28,10 @@ You build one item, in this workspace, as one PR.
   is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
   `Reworks: #N`.
 - **Never deploy.** Merged work waits for the owner's go-ahead.
-- **Commit everything, then finish with:** `factory event <id> built --pr <N>`
+- **Commit everything, then finish with:** `factory event <id> built --pr <N>`. It runs the
+  project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
+  the event if one fails, with its output and the fix to run. Run the fix, commit, and send
+  `built` again. Never ask for `--skip-checks`: if a check can't pass in this item, send `blocked`.
 
 **On a bounce,** the verifier's or the design check's findings are in the item's history
 (`factory status`). Fix the cause, not the symptom, then send `built` again. If a finding can't

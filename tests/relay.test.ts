@@ -13,6 +13,13 @@ import {
   type RelaySocket,
 } from "../src/relay.js";
 
+/** A promise the test settles when it chooses. */
+function later() {
+  let settle!: () => void;
+  const promise = new Promise<void>((done) => (settle = done));
+  return { promise, settle };
+}
+
 const fake = new URL("./helpers/fakeClaude.mjs", import.meta.url).pathname;
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -73,6 +80,8 @@ function fakeKim(
     down?: boolean;
     hang?: boolean;
     key?: RelayKey | null;
+    /** kim is reached only once this settles. */
+    late?: Promise<void>;
   } = {},
 ) {
   const sockets: FakeSocket[] = [];
@@ -83,7 +92,10 @@ function fakeKim(
         ? new Promise(() => undefined)
         : options.down
           ? Promise.reject(new Error("ECONNREFUSED"))
-          : Promise.resolve({ factory: "fac-1", key: options.key ?? null }),
+          : (options.late ?? Promise.resolve()).then(() => ({
+              factory: "fac-1",
+              key: options.key ?? null,
+            })),
     socket: async (path) => {
       if (options.down) throw new Error("ECONNREFUSED");
       const socket = new FakeSocket(path);
@@ -622,6 +634,97 @@ describe("kim factory relay", () => {
     expect(k.uploads[0]!.bytes[0]).toBe(9);
     k.sockets[0]!.tell({ type: "reply", text: "sealed(Go on)" });
     await until(() => r.out().includes("You said: Go on"));
+    r.stdin.end();
+    await r.done;
+  });
+
+  it("sends a stop's snapshot of its own lines once kim is reached late", async () => {
+    const kim = later();
+    const k = fakeKim({ late: kim.promise });
+    const r = relay(k.kim);
+    r.user("hello");
+    // Count only after the stop itself: the assistant line comes first and
+    // the result line may reach the relay in a later chunk.
+    await until(
+      () =>
+        r
+          .out()
+          .split("\n")
+          .filter((line) => line.includes('"result"')).length === 1,
+    );
+    const first = r.spool().split("\n").filter(Boolean).length;
+    // A later turn stops before kim is reached too.
+    r.user("again");
+    await until(
+      () =>
+        r
+          .out()
+          .split("\n")
+          .filter((line) => line.includes('"result"')).length === 2,
+    );
+    const second = r.spool().split("\n").filter(Boolean).length;
+    expect(k.events()).toEqual([]);
+    kim.settle();
+    await until(
+      () =>
+        k.events().filter((event) => event.type === "session.stopped")
+          .length === 2,
+    );
+    const stops = k
+      .events()
+      .filter((event) => event.type === "session.stopped");
+    expect(stops[0]).toMatchObject({
+      lastMessage: "You said: hello",
+      snapshot: { lines: first },
+    });
+    expect(stops[1]).toMatchObject({
+      lastMessage: "You said: again",
+      snapshot: { lines: second },
+    });
+    expect(k.uploads).toHaveLength(2);
+    const snapshot = gunzipSync(k.uploads[0]!.bytes).toString("utf8");
+    expect(snapshot).toContain("You said: hello");
+    expect(snapshot).not.toContain("again");
+    r.stdin.end();
+    await r.done;
+  });
+
+  it("sends no snapshot with --content none, even when kim is reached late", async () => {
+    const kim = later();
+    const k = fakeKim({ late: kim.promise });
+    const r = relay(k.kim, { content: "none" });
+    r.user("hello");
+    await until(() => r.out().includes("You said: hello"));
+    kim.settle();
+    await until(() =>
+      k.events().some((event) => event.type === "session.stopped"),
+    );
+    expect(
+      k.events().find((event) => event.type === "session.stopped"),
+    ).toMatchObject({ lastMessage: null, snapshot: null });
+    expect(k.uploads).toEqual([]);
+    r.stdin.end();
+    await r.done;
+  });
+
+  it("seals what happened before an encrypted factory was reached", async () => {
+    const key: RelayKey = {
+      seal: async (text) => `sealed(${text})`,
+      open: async (text) => text.replace(/^sealed\((.*)\)$/, "$1"),
+      sealBytes: async (bytes) => new Uint8Array([9, ...bytes]),
+    };
+    const kim = later();
+    const k = fakeKim({ key, late: kim.promise });
+    const r = relay(k.kim);
+    r.user("hello");
+    await until(() => r.out().includes("You said: hello"));
+    kim.settle();
+    await until(() =>
+      k.events().some((event) => event.type === "session.stopped"),
+    );
+    expect(k.events()[0].title).toBe("sealed(Build the quote screen)");
+    expect(k.events()[1].lastMessage).toBe("sealed(You said: hello)");
+    expect(k.uploads[0]!.bytes[0]).toBe(9);
     r.stdin.end();
     await r.done;
   });

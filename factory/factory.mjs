@@ -7,7 +7,9 @@
 //   next                  the item to start next (respects the stopped line and parallelism)
 //   start <id>            create the item's Orca workspace and launch its contract session
 //   launch <id>           launch the session for the item's current station
-//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types)
+//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
+//                         built and fixed run the project's checks first ([--skip-checks], not
+//                         from an item's workspace)
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
 //   reconcile             check every open item against GitHub
 //   watch [--merge] [--feed] [--poll [--every <s>]]   the heartbeat: waits on kim's events (the
@@ -19,6 +21,8 @@
 //   browsers <n>          how many browser runs (e2e, pictures, scenario runs) at once, machine-wide
 //   screens proved|wait   whether feed may take screen steps
 //   merge <id>            merge, if the verdict and green CI are both for the PR's latest commit
+//   deploy                deploy main (the config's `deploy.run`, from a clean checkout) for every
+//                         merged item waiting at deployable, as kim's Deploy button asks
 //   rework <id> --by <#> --cause <class>   record rework on a merged item (a bug, a follow-up, a revert)
 //   action <class> --fix <text>             record a retro's fix for a cause
 //   retro <id> --cause <class> [--issue <n>]   the quick retro's verdict on an item
@@ -40,10 +44,12 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  closeSync,
   copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -54,6 +60,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { flags } from "./args.mjs";
 import { browserCommand } from "./browser.mjs";
+import { checkRefusal, runChecks } from "./checks.mjs";
 import {
   closeGate,
   decisionGate,
@@ -68,6 +75,7 @@ import {
 import { gateFiles, ownerEvent, toSnapshot } from "./kim.mjs";
 import {
   apply,
+  FINISHED,
   NEEDS_SUMMARY,
   newItem,
   noteLast,
@@ -85,9 +93,12 @@ import { measures, reworkLinks } from "./measures.mjs";
 import { effectiveRanking, looksLikeScreens, pulls } from "./plan.mjs";
 import {
   failureReport,
+  overwriteRefusal,
+  overwrites,
   readManifest,
   registerScriptTests,
   runScenarios,
+  targetProblem,
   unregisterScriptTests,
   walkthroughProblem,
 } from "./scenarios.mjs";
@@ -654,10 +665,13 @@ const repoRoot = () =>
     }).trim(),
   );
 
+// The items on the line: not yet merged or dropped. One merged and waiting to deploy is off it.
 const open = (s) =>
-  Object.values(s.items).filter(
-    (i) => !["done", "dropped"].includes(i.station),
-  );
+  Object.values(s.items).filter((i) => !FINISHED.includes(i.station));
+
+// The items merged and waiting for the owner's Deploy.
+const deployable = (s) =>
+  Object.values(s.items).filter((i) => i.station === "deployable");
 
 // The measures (measures.mjs), with what they need from GitHub.
 function gatherMeasures(s) {
@@ -705,9 +719,12 @@ function applyEvents(s, batch) {
   const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
   const again = new Set();
   let github = 0;
+  // The owner's Deploy (or Retry): one deploy a batch, however often it was pressed.
+  let deployAsked = null;
   for (const e of batch.events ?? []) {
     try {
-      if (e.type === "gate.decided") {
+      if (e.type === "deploy.requested") deployAsked ??= e;
+      else if (e.type === "gate.decided") {
         const d = decideGate(s, e.payload ?? {});
         if (d && d.after.station === d.before.station) again.add(d.after.id);
       } else if (
@@ -745,6 +762,124 @@ function applyEvents(s, batch) {
           `(couldn't watch ${item.id}'s CI: ${err.message.split("\n")[0]})`,
         );
       }
+  // After the cursor is saved, so a deploy is asked for once even if this process stops in it.
+  if (deployAsked) deploy(s, { askedAt: deployAsked.at });
+}
+
+// Whether a deploy another process started is still running. One whose process is gone (it
+// stopped half way) is not, so the next Deploy runs.
+function deployRunning(s) {
+  const d = s.deploy;
+  if (!d?.running) return false;
+  if (!d.pid) return true;
+  try {
+    process.kill(d.pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+
+// The owner's Deploy (factory/README.md, "Deploys"): the config's `deploy.run`, in the engine's own
+// clean checkout of the main branch fetched to origin's head, so it ships whatever main is
+// (commits that aren't items too). Every item waiting at deployable when it starts goes to done
+// when it succeeds; when it fails they stay, the line runs on, and the floor says so, with Retry.
+// The log is kept in the hidden home only, since a deploy's output may hold secrets. With nothing
+// waiting, or a deploy running, or a request made before the last deploy finished, it does nothing.
+function deploy(s, { askedAt = null } = {}) {
+  if (!P.deploy) {
+    console.log(`(${P.name} has no deploy in its config: nothing to do)`);
+    return null;
+  }
+  if (deployRunning(s)) {
+    console.log("a deploy is running already: this request is left");
+    return null;
+  }
+  // A press made before the last deploy finished was made while it ran (or before it began), and
+  // is left: a second request while one runs is ignored, even when that deploy then fails. A
+  // Retry pressed after it finished runs.
+  const lastEnd = s.deploy?.last?.at;
+  if (askedAt && lastEnd && askedAt < lastEnd) {
+    console.log("asked for before the last deploy finished: left");
+    return null;
+  }
+  const waiting = deployable(s).map((i) => i.id);
+  if (!waiting.length) {
+    console.log("nothing waits to deploy");
+    return null;
+  }
+  const startedAt = new Date().toISOString();
+  s.deploy = { ...s.deploy, running: true, pid: process.pid, startedAt };
+  save(s);
+  pushKim(s);
+
+  const dir = join(home(), "deploy");
+  const checkout = join(dir, "checkout");
+  const log = join(dir, "logs", `${startedAt.replace(/[:.]/g, "-")}.log`);
+  mkdirSync(dirname(log), { recursive: true });
+  const write = (text) => writeFileSync(log, text, { flag: "a" });
+  write(
+    `deploy for ${P.name} at ${startedAt}\nwaiting: ${waiting.join(", ")}\n$ ${P.deploy.run}\n\n`,
+  );
+  let sha = null;
+  let ok = false;
+  try {
+    sh("git", ["fetch", "--quiet", "origin", P.mainBranch]);
+    sha = sh("git", ["rev-parse", `origin/${P.mainBranch}`]).trim();
+    // A fresh checkout every time: nothing left from the last deploy.
+    if (existsSync(checkout)) {
+      try {
+        sh("git", ["worktree", "remove", "--force", checkout]);
+      } catch {
+        rmSync(checkout, { recursive: true, force: true });
+      }
+    }
+    sh("git", ["worktree", "prune"]);
+    sh("git", ["worktree", "add", "--quiet", "--detach", checkout, sha]);
+    write(`main is at ${sha}\n\n`);
+    console.log(
+      `deploying ${P.mainBranch} at ${sha.slice(0, 12)} (${waiting.join(", ")})`,
+    );
+    const out = openSync(log, "a");
+    try {
+      const r = spawnSync("/bin/sh", ["-c", P.deploy.run], {
+        cwd: checkout,
+        stdio: ["ignore", out, out],
+        env: { ...process.env, FACTORY_DEPLOY_SHA: sha },
+      });
+      ok = r.status === 0;
+      if (!ok)
+        write(
+          `\nthe deploy ${r.error ? `couldn't run: ${r.error.message}` : `exited with ${r.status ?? r.signal}`}\n`,
+        );
+    } finally {
+      closeSync(out);
+    }
+  } catch (err) {
+    write(`\n${err.stderr || err.message}\n`);
+  }
+  const at = new Date().toISOString();
+  write(`\n${ok ? "deployed" : "failed"} at ${at}\n`);
+  // The state as it is now: other processes may have changed it while this ran.
+  const fresh = load();
+  if (ok)
+    for (const id of waiting) {
+      const item = fresh.items[id];
+      if (item?.station === "deployable")
+        fresh.items[id] = apply(item, { type: "deployed", sha });
+    }
+  fresh.deploy = {
+    running: false,
+    last: { at, ok, sha, startedAt, log, items: waiting },
+  };
+  save(fresh);
+  Object.assign(s, fresh);
+  console.log(
+    ok
+      ? `deployed ${sha.slice(0, 12)}: ${waiting.join(", ")} done`
+      : `the deploy failed: ${waiting.join(", ")} still wait (the log: ${log})`,
+  );
+  return { ok, sha, log, items: waiting };
 }
 
 // How long the heartbeat waits on kim before it reconciles anyway (the owner's choice, 2026-12-03).
@@ -931,6 +1066,17 @@ function adoptScenarios(item) {
     );
   if (git("status", "--porcelain"))
     throw new Error(`${item.worktree} has uncommitted changes`);
+  // A scenario never overwrites a file of the builder's (s39-8): refused before anything changes.
+  const head = git("rev-parse", "HEAD");
+  const over = overwrites({
+    manifest: m,
+    id: item.id,
+    sha: head,
+    cwd: item.worktree,
+    own: item.scenarioFiles ?? [],
+  });
+  if (over.length)
+    throw new TransitionError(overwriteRefusal(item.id, head, over));
   for (const f of m.files) {
     mkdirSync(dirname(join(item.worktree, f.to)), { recursive: true });
     copyFileSync(
@@ -1489,9 +1635,20 @@ const commands = {
       } catch {
         // Not a checkout: the hold keeps the item's last known commit.
       }
-    if (type === "contract-ok" && item.screens) {
-      const problem = walkthroughProblem(readManifest(id), P.screens.widths);
-      if (problem) throw new TransitionError(`not yet: ${problem}`);
+    // Every scenario's file is the item's own (factory-<id>), so it never lands on the builder's.
+    if (type === "contract-ok") {
+      const m = existsSync(join(paths.scenarios(id), "manifest.json"))
+        ? readManifest(id)
+        : null;
+      const named = m && targetProblem(m, id);
+      if (named) throw new TransitionError(`not yet: ${named}`);
+      if (item.screens) {
+        const problem = walkthroughProblem(
+          m ?? readManifest(id),
+          P.screens.widths,
+        );
+        if (problem) throw new TransitionError(`not yet: ${problem}`);
+      }
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
@@ -1551,8 +1708,29 @@ const commands = {
       class: cls,
       prevent,
       issues,
+      deploy: !!P.deploy,
     });
+    // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
+    // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
+    // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,
+    // and the skip is kept in the item's history.
+    const checked = ["built", "fixed"].includes(type);
+    if (f["skip-checks"] === true && !checked)
+      throw new TransitionError("--skip-checks is only for built and fixed");
+    const skipChecks = checked && f["skip-checks"] === true;
+    if (skipChecks && caller)
+      throw new TransitionError(
+        `--skip-checks may be sent only from outside an item's workspace (by the coordinator); run the project's checks and fix what they report`,
+      );
+    if (checked && !skipChecks && P.checks.built.length) {
+      const failed = runChecks(P.checks.built, {
+        cwd: item.worktree,
+        home: home(),
+      });
+      if (failed) throw new TransitionError(checkRefusal(type, failed));
+    }
     next = noteLast(next, {
+      skipChecks: skipChecks || null,
       summary: summary?.slice(0, 500),
       // Who found the scenarios wrong, for the contract's prompt.
       by: type === "scenarios-wrong" && caller ? role(caller) : null,
@@ -1613,6 +1791,7 @@ const commands = {
       setup: P.scenarios.setup,
       ports: P.ports,
       browsers: browsers(s),
+      own: item.scenarioFiles ?? [],
     });
     const fresh = load();
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
@@ -1642,11 +1821,11 @@ const commands = {
         ]),
       );
       let next = item;
-      if (pr.state === "MERGED" && item.station !== "done")
+      if (pr.state === "MERGED")
         next = {
           ...apply(
             { ...item, station: "merge" },
-            { type: "merged", sha: pr.mergeCommit?.oid },
+            { type: "merged", sha: pr.mergeCommit?.oid, deploy: !!P.deploy },
           ),
         };
       else if (pr.state === "OPEN") {
@@ -1838,6 +2017,12 @@ const commands = {
       }
       tick();
     }
+  },
+
+  // The owner's Deploy, from the command line: what kim's Deploy button asks for.
+  deploy() {
+    const done = deploy(load());
+    if (done && !done.ok) process.exitCode = 1;
   },
 
   merge(f) {
@@ -2063,6 +2248,13 @@ returns ${m.returns.total}${Object.entries(m.returns.byStation)
       console.log(print(i));
       if (i.waiting) console.log(holdLines(s, i).join("\n"));
     }
+    const waiting = deployable(s);
+    const last = s.deploy?.last;
+    if (waiting.length || deployRunning(s))
+      console.log(
+        `\n${waiting.length} merged, waiting to deploy${deployRunning(s) ? " (deploying now)" : last && !last.ok ? ` (the last deploy failed at ${last.at}: ${last.log})` : ""}`,
+      );
+    for (const i of waiting) console.log(print(i));
   },
 
   // Installs the engine outside every checkout, once for the machine: its scripts in the engine's
@@ -2264,9 +2456,7 @@ try {
   const after = load();
   const finished = Object.values(after.items).filter(
     (i) =>
-      ["done", "dropped"].includes(i.station) &&
-      i.worktree &&
-      !i.worktree.startsWith("<"),
+      FINISHED.includes(i.station) && i.worktree && !i.worktree.startsWith("<"),
   );
   if (finished.length && !caller && !inRetro) {
     for (const i of finished) {
@@ -2280,8 +2470,7 @@ try {
   }
   // An item that finished with trouble gets its quick retro, once.
   const needRetro = Object.values(after.items).filter(
-    (i) =>
-      ["done", "dropped"].includes(i.station) && !i.retro && troubles(i).length,
+    (i) => FINISHED.includes(i.station) && !i.retro && troubles(i).length,
   );
   if (
     needRetro.length &&

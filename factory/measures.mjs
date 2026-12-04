@@ -52,14 +52,17 @@ export function measures({
   reworkPrs = [],
   mainRuns = [],
 }) {
+  // An item counts as merged when it merges, whether or not it has been deployed since: the
+  // owner's Deploy is no part of how long it took.
+  const mergedOn = (i) =>
+    i.history.findLast((h) => h.event === "merged")?.at ??
+    i.history.at(-1)?.at ??
+    "";
   const merged = items
-    .filter((i) => i.station === "done" && i.pr)
-    .sort((a, b) =>
-      (a.history.at(-1)?.at ?? "").localeCompare(b.history.at(-1)?.at ?? ""),
-    )
+    .filter((i) => ["deployable", "done"].includes(i.station) && i.pr)
+    .sort((a, b) => mergedOn(a).localeCompare(mergedOn(b)))
     .slice(-WINDOW);
-  const mergedAt = (i) =>
-    new Date(i.history.findLast((h) => h.event === "merged")?.at ?? 0);
+  const mergedAt = (i) => new Date(mergedOn(i) || 0);
   const byPr = new Map(merged.map((i) => [i.pr, i]));
 
   // An escape: rework recorded against the item, or a PR saying `Reworks: #N` for its PR, within

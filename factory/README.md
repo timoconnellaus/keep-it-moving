@@ -45,7 +45,8 @@ package. Its tests: `npm run test:factory`.
 
 When an item merges or is dropped, the factory removes its Orca workspace and branch, and its
 hidden scenarios (merged, they are regression tests in the repo). Its brief, walkthroughs and
-session transcripts stay for the retro.
+session transcripts stay for the retro. In a project with a deploy (its config's `deploy`), a
+merged item then waits at Deployable for the owner's Deploy ("Deploys").
 
 Everything else happens on its own: each station's session starts when the item reaches it, in
 the item's Orca workspace. `factory merge <id>` merges once the verdict and green CI are for the
@@ -125,6 +126,10 @@ export default {
   },
   guard: { tests: null },
   ci: { workflow: "ci.yml" },
+  deploy: { run: "npm ci && npm run deploy" },
+  checks: {
+    built: [{ run: "npm run api -- --check", fix: "npm run api" }],
+  },
 };
 ```
 
@@ -149,6 +154,8 @@ export default {
 | `screens.checks`                               | `{ files, note }`: the project's screen checks, which only a factory item may change                                                                                                                                                                          | none                                                         |
 | `guard.tests`                                  | which files are tests, which the CI fixer may not edit                                                                                                                                                                                                        | `.test.`, `.spec.`, `e2e/`, `test/`...                       |
 | `ci.workflow`                                  | the workflow whose runs on the main branch are its health                                                                                                                                                                                                     | every workflow                                               |
+| `deploy.run`                                   | the shell command that deploys the project, run from a clean checkout of the main branch when the owner presses Deploy ("Deploys"). Set, a merged item waits at Deployable until a deploy succeeds; with no `deploy`, merging is done.                        | none                                                         |
+| `checks.built`                                 | `[{ run, fix }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built")                                                                                                              | none                                                         |
 
 ### Stages
 
@@ -245,6 +252,7 @@ proved on small fixes: `factory screens proved` lets them in.
 | ci          | GitHub Actions; `factory reconcile` reads the result                                                                                                                                                                     | `ci-passed` on the verified commit, or `ci-failed`                                                       |
 | ci-fix      | `roles/ci-fixer.md`                                                                                                                                                                                                      | `fixed --sha S`, which goes back to verify, or `scenarios-wrong`                                         |
 | merge       | `factory merge`                                                                                                                                                                                                          | merged through the merge queue                                                                           |
+| deployable  | the owner's Deploy, with a `deploy` in the config only (else a merge is done)                                                                                                                                            | `deployed`, when a deploy with it in succeeds                                                            |
 
 **Limits:** ten returns from the verifier and ten from the design check (each its own count), and
 three CI fixes. What can't be fixed stops sooner: a check marks a finding still there from its
@@ -308,12 +316,34 @@ the scenarios are already in the PR, so the next verdict's commit changes only w
 fixed, and takes out a scenario file the factory added before that the manifest no longer names
 (renamed or removed). The commit is checked before it is pushed.
 
+## Checks before built
+
+Some checks are easy for a builder to miss, such as a test of generated files that only a wider
+run covers, and a miss costs a verify bounce. A project names them in `checks.built`, and the
+engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
+
+- **In the item's workspace, in order, stopping at the first failure.** Each `run` is a shell
+  command, run under the same macOS sandbox as `factory browser`, so the factory's home stays
+  hidden from the builder's code.
+- **A failure refuses the event:** it exits non-zero, the item stays at its station, and nothing is
+  saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it) and
+  the end of its output. Fix it, commit, and send the event again.
+- **`--skip-checks`** lets an event through without them. Only the coordinator or the owner may
+  use it, from outside every item's workspace, and the item's history keeps it (kim shows "checks
+  skipped").
+
+A project with no `checks.built` is unchanged.
+
 ## Verify
 
 The contract session writes the item's scenarios to `<home>/scenarios/<item>/` with a
 `manifest.json` (`scenarios.mjs`): the files, where each goes in the checkout (`to`), the commands
 that run them and, for a screen item, the walkthrough (`{ command, videos }`, recording every
-width in `screens.widths`). The runner checks out the commit in a fresh worktree under the home,
+width in `screens.widths`). Each `to` carries the item's id in its file name
+(`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
+overwrites a file of the builder's: the run and the adoption after the verdict refuse, before
+changing anything, a `to` the build already has at its commit that isn't one of the item's own
+scenario files (adopted before). The runner checks out the commit in a fresh worktree under the home,
 sets it up (`scenarios.setup`), copies the scenarios in and runs the commands: a pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
@@ -398,9 +428,36 @@ Replay the fix against the commit that failed, to show it would have caught it. 
 - **At the end of a stage**, a fuller retro across its items, looking for patterns one item can't
   show, walked through with the owner in kim.
 
+## Deploys
+
+Merging doesn't deploy. In a project whose config has `deploy: { run }`, a merged item waits at
+the Deployable station. It is off the line: it takes no place in `parallel`, and its workspace is
+cleaned up and its quick retro runs at merge, as for a done item. kim's floor shows a banner while
+items wait: how many, which, and one **Deploy** button (`deploy.requested`; `factory deploy` does
+the same from the command line). Then the heartbeat (`deploy` in `factory.mjs`):
+
+- **Deploys main as it is:** it fetches the main branch to origin's head and checks it out afresh
+  in its own worktree in the hidden home (`deploy/checkout`), so nothing from a session or an
+  earlier deploy is in it, and runs `deploy.run` there with `FACTORY_DEPLOY_SHA` set. It ships
+  every commit on main, items or not.
+- **Takes every waiting item at once:** when the command succeeds, each item that waited when it
+  started goes to done (`deployed`).
+- **Does nothing** when no item waits, when a deploy is running already (the button says
+  Deploying, and a second press is left), or for a press made before the last deploy finished (while it ran).
+- **A failure holds nothing:** the items stay at Deployable, the line runs on, and the floor shows
+  when it failed, with Retry (another `deploy.requested`). The output is kept in the hidden home
+  only (`deploy/logs/<when>.log`), never on GitHub or in kim, since it may hold secrets; the
+  status command names the last one. No issue is filed.
+
+The state keeps `deploy: { running, pid, startedAt, last: { at, ok, sha, startedAt, log, items } }`;
+the snapshot sends kim `deploy: { waiting, running, last: { at, ok, sha } }`.
+
 ## Measures
 
 `factory measures`, over the last 20 merged items:
+
+An item counts as merged when it merges, deployed yet or not: the wait for the owner's Deploy is
+no part of how long it took (its `finishedAt` in kim is its merge, too).
 
 - **Escape rate (the headline):** the share of merged items with any rework within 30 days.
 - **Repeat-cause rate:** the share of rework whose cause a retro had already acted on. This is the
@@ -428,6 +485,7 @@ factory kim push --dry-run     # the snapshot a push would send, sending nothing
 factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
+factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it
 ```

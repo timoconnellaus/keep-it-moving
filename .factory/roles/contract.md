@@ -23,7 +23,9 @@ session that may write to the factory's home.
      per example, titled with it
 
    Add `manifest.json` (format in `factory/scenarios.mjs`), with `files[].to` where each test
-   belongs in the repo, and `walkthrough` for screen items: its command runs both
+   belongs in the repo, its file name carrying the item's id as `factory-<id>` (the factory
+   refuses `contract-ok` otherwise, and refuses to add a scenario over a file the build already
+   has: a scenario never replaces the builder's tests), and `walkthrough` for screen items: its command runs both
    `--project=desktop` and `--project=phone` (the factory refuses `contract-ok` otherwise). For
    example:
 

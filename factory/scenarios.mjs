@@ -16,7 +16,10 @@
 //   }
 //
 // `files[].to` is where each scenario goes in the checkout, and where it is committed as a
-// regression test when the item merges. Before the commands, the run sets the checkout up with
+// regression test when the item merges. Its file name carries the item's id (`factory-<id>`, as
+// `test/factory-s91-2.test.ts`), so it never lands on a file of the builder's: contract-ok refuses
+// a manifest whose target doesn't (`targetProblem`), and a run or the adoption refuses a target the
+// build already has that isn't one of the item's own scenario files (`overwrites`). Before the commands, the run sets the checkout up with
 // the project's `scenarios.setup` (or its `commands.install`).
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -56,6 +59,63 @@ export function readManifest(id) {
     if (f.to.startsWith("/") || f.to.includes(".."))
       throw new Error(`bad target ${f.to}`);
   return m;
+}
+
+// What is wrong with the manifest's targets whose file names don't carry the item's id as `factory-<id>` (s39-8,
+// 2026-12-04: a target that was the builder's own test file replaced its 15 tests), as a sentence
+// for the contract; null when every target does.
+export function targetProblem(manifest, id) {
+  const esc = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const mark = new RegExp(`factory-${esc}(?![A-Za-z0-9])`);
+  const bad = (manifest.files ?? []).filter(
+    (f) => !mark.test(String(f.to).split("/").at(-1)),
+  );
+  if (!bad.length) return null;
+  return `every scenario's file name carries the item's id as factory-${id} (as tests/factory-${id}.test.ts), so a scenario never overwrites a file of the builder's: rename ${bad.map((f) => f.to).join(", ")} in the manifest`;
+}
+
+// The files an earlier adoption committed (its commit's message is the factory's), so a second run
+// or adoption may replace them.
+function adoptedAt(id, sha, cwd) {
+  try {
+    return execFileSync(
+      "git",
+      [
+        "log",
+        "--format=",
+        "--name-only",
+        "--diff-filter=AM",
+        "--fixed-strings",
+        `--grep=Factory ${id}: the agreed scenarios as regression tests`,
+        sha,
+      ],
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    )
+      .split("\n")
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+const inCommit = (sha, path, cwd) =>
+  spawnSync("git", ["cat-file", "-e", `${sha}:${path}`], {
+    cwd,
+    stdio: "ignore",
+  }).status === 0;
+
+// The manifest's targets that the build already has at `sha` and that aren't the item's own
+// scenario files (`own`, the item's scenarioFiles, or an earlier adoption's): adding the scenarios
+// there would overwrite the builder's file.
+export function overwrites({ manifest, id, sha, cwd, own = [] }) {
+  const mine = new Set([...own, ...adoptedAt(id, sha, cwd)]);
+  return manifest.files
+    .map((f) => f.to)
+    .filter((to) => !mine.has(to) && inCommit(sha, to, cwd));
+}
+
+export function overwriteRefusal(id, sha, files) {
+  return `refused: ${files.join(", ")} ${files.length > 1 ? "are" : "is"} already in the build at ${sha.slice(0, 12)} and ${files.length > 1 ? "aren't" : "isn't"} one of ${id}'s scenario files, so adding the scenarios would overwrite the builder's file. Nothing was changed: the contract names each scenario's file factory-${id} and sends contract-ok again`;
 }
 
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where
@@ -104,6 +164,7 @@ export function runScenarios({
   setup = null,
   ports = null,
   browsers = 2,
+  own = [],
 }) {
   const manifest = readManifest(id);
   const dir = join(home(), "runs", `${id}-${sha.slice(0, 12)}`);
@@ -119,6 +180,9 @@ export function runScenarios({
     cwd: repoRoot,
     stdio: "ignore",
   });
+  // A scenario never overwrites a file of the builder's: the run is refused before it starts.
+  const over = overwrites({ manifest, id, sha, cwd: repoRoot, own });
+  if (over.length) throw new Error(overwriteRefusal(id, sha, over));
   execFileSync("git", ["worktree", "add", "--detach", dir, sha], {
     cwd: repoRoot,
     stdio: "ignore",
