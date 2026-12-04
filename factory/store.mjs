@@ -139,7 +139,7 @@ export function mergeState(base, mine, disk) {
 
 // A short lock around read-merge-write: a folder made atomically, taken back from a holder that
 // died (older than 30 s; a save takes milliseconds).
-function withLock(file, fn) {
+export function withLock(file, fn) {
   const lock = `${file}.lock`;
   const until = Date.now() + 15_000;
   for (;;) {

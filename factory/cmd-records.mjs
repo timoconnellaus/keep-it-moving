@@ -1,5 +1,12 @@
 // The records' commands: rework, action, retro, measures, status.
 
+import {
+  changeLine,
+  listChanges,
+  parseAction,
+  setVerdict,
+} from "./changes.mjs";
+import { P } from "./context.mjs";
 import { deployRunning } from "./deploy.mjs";
 import { gatherMeasures } from "./floor.mjs";
 import {
@@ -60,22 +67,51 @@ export const recordCommands = {
     const s = load();
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
-    if (!f.cause)
+    if (!f.cause || f.cause === true)
       throw new Error("retro needs --cause <class> (or --cause none)");
+    if (f.fix === true || (f.fix !== undefined && !String(f.fix).trim()))
+      throw new Error('retro --fix "<the fix in words>"');
+    // The structured fix a button can act on, checked before anything is saved.
+    const action =
+      f.action === undefined
+        ? null
+        : f.action === true
+          ? parseAction("")
+          : parseAction(f.action);
     s.items[item.id] = {
       ...item,
       retro: {
         ...item.retro,
         doneAt: new Date().toISOString(),
-        cause: f.cause,
+        cause: String(f.cause),
         issue: f.issue ? Number(String(f.issue).replace("#", "")) : undefined,
         detail: f.detail,
+        fix: f.fix === undefined ? null : String(f.fix).trim(),
+        action,
+        applied: null,
       },
     };
     save(s);
     console.log(
-      `retro recorded for ${item.id}: ${f.cause}${f.issue ? ` (#${f.issue})` : ""}`,
+      `retro recorded for ${item.id}: ${f.cause}${f.issue ? ` (#${f.issue})` : ""}${f.fix ? `; fix: ${String(f.fix).trim()}` : ""}${action ? `; action: ${JSON.stringify(action)}` : ""}`,
     );
+  },
+
+  // The machine's log of factory changes (changes.mjs), with this project's own, oldest first.
+  changes(f) {
+    const list = listChanges(P.name);
+    if (f.json) return console.log(JSON.stringify(list, null, 2));
+    if (!list.length) return console.log("no changes logged yet");
+    for (const c of list) console.log(changeLine(c));
+  },
+
+  // The coordinator's verdict on a change: `factory change verdict <n> "<text>"`.
+  change(f) {
+    const [what, n, ...words] = f._;
+    if (what !== "verdict")
+      throw new Error('factory change verdict <n> "<text>"');
+    const c = setVerdict(n, words.join(" "));
+    console.log(changeLine(c));
   },
 
   measures(f) {

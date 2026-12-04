@@ -11,7 +11,9 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
 import { coordinator, STANDING } from "./bot.mjs";
+import { seeEngine } from "./changes.mjs";
 import { P, ROOT, sh } from "./context.mjs";
 import { role } from "./machine.mjs";
 import {
@@ -23,6 +25,21 @@ import {
 import { standIn } from "./session.mjs";
 import { engineHome, itemAt, load } from "./store.mjs";
 import { guardWorkspace } from "./workspace.mjs";
+
+// The last commit touching the engine's own folder (the one installed from), or null outside git.
+function engineCommit() {
+  try {
+    return (
+      execFileSync(
+        "git",
+        ["-C", import.meta.dirname, "log", "-1", "--format=%H", "--", "."],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      ).trim() || null
+    );
+  } catch {
+    return null;
+  }
+}
 
 export const setupCommands = {
   // Installs the engine outside every checkout, once for the machine: its scripts in the engine's
@@ -58,6 +75,10 @@ export const setupCommands = {
     console.log(
       `installed the engine in ${bin}, and the factory command (${command})`,
     );
+    // The change log (changes.mjs): an engine whose folder's last commit differs from the one the
+    // last install recorded is a change.
+    const change = seeEngine(engineCommit());
+    if (change) console.log(`change ${change.n}: ${change.text}`);
     if (P) {
       register(P, { commonDir: gitCommonDir(ROOT) });
       console.log(

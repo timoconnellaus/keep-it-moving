@@ -15,6 +15,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { watchCi } from "./bot.mjs";
 import { gh, P, sh } from "./context.mjs";
+import { applyFix, listChanges } from "./changes.mjs";
 import { deploy } from "./deploy.mjs";
 import {
   closeGate,
@@ -86,6 +87,7 @@ export function kimSnapshot(s) {
     mainBranch: P.mainBranch,
     // The stages' specs are read from the engine's checkout of main (queue.mjs, stagesFromMain).
     root: MAIN_CHECKOUT(),
+    changes: listChanges(P.name),
     machine: {
       pools: poolStatus(s),
       sessions: { busy: machineNow(s).busy, max: sessionsCap() },
@@ -373,6 +375,9 @@ export function applyEvents(s, batch) {
   for (const e of batch.events ?? []) {
     try {
       if (e.type === "deploy.requested") deployAsked ??= e;
+      // The owner's apply of a retro's fix: a slots action sets the pool and logs the change, once.
+      else if (e.type === "fix.requested")
+        console.log(applyFix(s, String(e.payload?.item ?? "")));
       else if (e.type === "gate.decided") {
         const d = decideGate(s, e.payload ?? {});
         if (d && d.after.station === d.before.station) again.add(d.after.id);

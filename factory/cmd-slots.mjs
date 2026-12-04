@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { dirname } from "node:path";
 import { browserCommand } from "./browser.mjs";
 import { commands, P, rest } from "./context.mjs";
+import { changePoolSize, changeSessions } from "./changes.mjs";
 import { pushKim } from "./floor.mjs";
 import { machineNow, poolLine } from "./line.mjs";
 import { TransitionError } from "./machine.mjs";
@@ -16,9 +17,7 @@ import {
   POOL_NAME,
   poolNames,
   poolSize,
-  saveSettings,
   sessionsCap,
-  setPoolSize,
   shared,
 } from "./store.mjs";
 import { recordAtStation } from "./times.mjs";
@@ -114,7 +113,7 @@ export const slotCommands = {
       );
     if (f._.length > 2)
       throw new Error("factory slots <pool> <n>: one pool and one number");
-    setPoolSize(pool, n);
+    changePoolSize(pool, n, load());
     const shown = poolStatus(load()).find((p) => p.name === pool) ?? {
       name: pool,
       size: poolSize(pool),
@@ -132,7 +131,7 @@ export const slotCommands = {
       throw new Error(
         "factory browsers <n>, n at least 1 (it is factory slots browser <n>)",
       );
-    setPoolSize("browser", n);
+    changePoolSize("browser", n, load());
     console.log(
       `browser runs ${n} at a time on this machine; ${load().parallel} items at a time`,
     );
@@ -148,7 +147,7 @@ export const slotCommands = {
         throw new Error(
           `factory sessions <n>: n is a whole number, at least 1 (got ${f._.join(" ")})`,
         );
-      saveSettings({ sessions: n });
+      changeSessions(n);
     }
     const m = machineNow(load());
     console.log(
