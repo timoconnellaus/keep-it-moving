@@ -2,6 +2,8 @@
 
 A **factory** is a software factory's face in kim. A headless engine on the owner's machine (any script driving agent sessions) moves work items through stations; it pushes its whole state to kim after each change. The owner watches the floor in kim, reorders stages, stops and restarts the line, and answers gates (a recorded walkthrough, a round of mockups, a decision the factory can't make alone). kim keeps only the owner's own inputs and hands each one to the engine as an event.
 
+The engine that runs a factory for a project lives in this repository too: [`factory/`](../factory/README.md) (not part of the published `kim` package).
+
 This file is the contract between the service and the screens: the data the web app receives, the routes it calls, and where the screens are. The schemas themselves are in [`src/shared/factory.ts`](../src/shared/factory.ts); [`docs/factory/example-state.json`](factory/example-state.json) is a full snapshot with the mockups' sample data (a test checks it stays valid).
 
 ## Who owns what
