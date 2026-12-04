@@ -4,7 +4,14 @@
 // src/shared/factory.ts). Pure: the caller gathers the stage plan and the measures. Nothing hidden
 // (scenarios, private briefs) goes in it.
 
-import { FINISHED, order, role, STATIONS } from "./machine.mjs";
+import {
+  behindLine,
+  FINISHED,
+  order,
+  role,
+  STATIONS,
+  waitingBehind,
+} from "./machine.mjs";
 import { machineBusy } from "./project.mjs";
 import { poolStatus } from "./slots.mjs";
 import { sessionsCap } from "./store.mjs";
@@ -64,6 +71,7 @@ const EVENTS = {
   merged: ["Merged", "github", "ok"],
   deployed: ["Deployed", "owner", "ok"],
   blocked: ["Blocked", "agent", "fail"],
+  reclass: ["Hold reclassed", "agent"],
   resolve: ["Dealt with", "owner"],
   drop: ["Dropped", "owner"],
 };
@@ -93,19 +101,24 @@ function history(item, gates, repo) {
   let ciFixes = 0;
   const all = (item.history ?? []).map((h) => {
     let [title, actor, outcome] = EVENTS[h.event] ?? [cap(h.event), "engine"];
-    if (h.event === "blocked" && h.factory) title = "Factory problem";
+    if (h.event === "blocked" && (h.factory || h.class === "factory"))
+      title = "Factory problem";
+    if (h.event === "blocked" && h.class === "spec") title = "Spec defect";
     // The coordinator let it through without the project's checks (--skip-checks).
     if (h.skipChecks) title = `${title}, checks skipped`;
     let tag = null;
     if (h.event in sent) tag = `Sent back ${++sent[h.event]}`;
     if (h.event === "ci-failed") tag = `CI fix ${++ciFixes}`;
     const links = [];
-    if (h.issue && repo)
-      links.push({
-        label: `Issue #${h.issue}`,
-        url: `https://github.com/${repo}/issues/${h.issue}`,
-        gate: null,
-      });
+    if (repo)
+      for (const n of [...new Set([h.issue, ...(h.issues ?? [])])].filter(
+        Boolean,
+      ))
+        links.push({
+          label: `Issue #${n}`,
+          url: `https://github.com/${repo}/issues/${n}`,
+          gate: null,
+        });
     const kind =
       { "mockup-ready": "mockup", "walkthrough-ready": "walkthrough" }[
         h.event
@@ -144,6 +157,13 @@ function history(item, gates, repo) {
   return all.slice(-MAX_HISTORY);
 }
 
+// Who a hold waits on, by its class: a factory fault on its fix, a spec defect on the coordinator.
+// A product choice is the owner's, and says so with its gate.
+const WAITS_ON = {
+  factory: "Waiting on a factory fix",
+  spec: "Waiting on the coordinator",
+};
+
 // When its work ended: when it merged (a deploy after is no part of how long it took), or when it
 // was dropped. Null while it is on the line.
 function finishedAt(item) {
@@ -157,7 +177,13 @@ function finishedAt(item) {
 
 // The line under the item's title: what happens to it now.
 function activity(item) {
-  if (item.waiting) return cut(cap(item.waiting.reason), 500);
+  if (item.waiting) {
+    const on = WAITS_ON[item.waiting.class];
+    return cut(
+      on ? `${on}: ${item.waiting.reason}` : cap(item.waiting.reason),
+      500,
+    );
+  }
   if (item.station === "deployable") return "Merged · waiting to deploy";
   const last = item.history?.at(-1);
   const title = EVENTS[last?.event]?.[0] ?? cap(last?.event ?? "");
@@ -183,7 +209,7 @@ function prOf(item, repo) {
   };
 }
 
-function toItem(item, { gates, repo, pulls }) {
+function toItem(item, { gates, repo, pulls, items = [], stages = [] }) {
   const pulledFor =
     item.source?.stage === undefined
       ? undefined
@@ -247,6 +273,15 @@ function toItem(item, { gates, repo, pulls }) {
           reason: cut(cap(item.waiting.reason), 1000),
           since: item.waiting.since,
           gate: gate && gate.status === "open" ? gate.id : null,
+          // What kind of hold it is (null for one from before holds were classed), whether it
+          // repeats the one before it, what would have prevented it, and what waits behind it.
+          class: item.waiting.class ?? null,
+          repeat: !!item.waiting.repeat,
+          prevent: cut(item.waiting.prevent, 1000),
+          issues: (item.waiting.issues ?? []).slice(0, 10),
+          behind: waitingBehind(item, items, stages)
+            .slice(0, 50)
+            .map((b) => cut(behindLine(b), 300)),
         }
       : null,
     source: source(item),
@@ -359,8 +394,51 @@ function toStages(state, { stages, ranking, pulls }) {
   });
 }
 
+// "Verify: 2 factory, 1 product · Contract: 1 spec", from measures.mjs's holds by station.
+const byStationLine = (byStation) =>
+  Object.entries(byStation ?? {})
+    .map(
+      ([station, classes]) =>
+        `${LABELS[station] ?? cap(station)}: ${Object.entries(classes)
+          .map(([c, n]) => `${n} ${c}`)
+          .join(", ")}`,
+    )
+    .join(" · ");
+
 function toMeasures(m) {
   if (!m) return { window: null, list: [] };
+  const holds = m.holds
+    ? [
+        {
+          id: "holds",
+          label: "Holds",
+          value: String(m.holds.total),
+          detail: cut(
+            m.holds.total
+              ? `${["factory", "spec", "product"].map((c) => `${m.holds.byClass[c] ?? 0} ${c}`).join(" · ")}. ${byStationLine(m.holds.byStation)}`
+              : "No item was held",
+            500,
+          ),
+        },
+      ]
+    : [];
+  const returns = m.returns
+    ? [
+        {
+          id: "returns",
+          label: "Returns",
+          value: String(m.returns.total),
+          detail: cut(
+            m.returns.total
+              ? Object.entries(m.returns.byStation)
+                  .map(([st, n]) => `${LABELS[st] ?? cap(st)}: ${n}`)
+                  .join(" · ")
+              : "No item was sent back",
+            500,
+          ),
+        },
+      ]
+    : [];
   return {
     window: `last ${m.window} merged item${m.window === 1 ? "" : "s"}`,
     list: [
@@ -390,6 +468,8 @@ function toMeasures(m) {
         value: m.mainGreen,
         detail: "of the last finished CI runs on main green",
       },
+      ...holds,
+      ...returns,
     ],
   };
 }
@@ -498,7 +578,9 @@ export function toSnapshot(
     line: toLine(state),
     machine: toMachine(machine),
     measures: toMeasures(measures),
-    items: kept.map((i) => toItem(i, { gates, repo, pulls })),
+    items: kept.map((i) =>
+      toItem(i, { gates, repo, pulls, items, stages: plan.stages ?? [] }),
+    ),
     stages: toStages(state, {
       stages: plan.stages ?? [],
       ranking: plan.ranking ?? [],

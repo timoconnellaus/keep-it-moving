@@ -855,6 +855,10 @@ export class FactoryStore {
     const gates = new Map(state?.gates.map((gate) => [gate.id, gate]));
     const waiting: FactoryWaiting[] = (state?.items ?? []).flatMap((item) => {
       if (!item.waiting) return [];
+      // A factory fault waits on its fix and a spec defect on the coordinator: only a product
+      // choice is the owner's. The item's card still says what holds it.
+      if (item.waiting.class === "factory" || item.waiting.class === "spec")
+        return [];
       const gate = item.waiting.gate ? gates.get(item.waiting.gate) : undefined;
       // Decided, and the engine hasn't moved it on yet: not the owner's now.
       if (gate && decided.has(`${gate.id}#${gate.round}`)) return [];

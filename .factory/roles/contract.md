@@ -8,7 +8,8 @@ session that may write to the factory's home.
 2. **Check for drift.** Read the parts of the code the item touches and the docs that describe
    them (the README, `docs/factory.md`, `factory/README.md`). Check the item still holds against
    today's `main`. If something has moved under it, or it needs something that isn't built, stop:
-   `factory event <id> contract-drift --detail "<what moved, with file references>"`.
+   `factory event <id> contract-drift --prevent "<what would have prevented this>" --detail "<what moved, with file references>"`.
+   Drift is a spec defect: the coordinator amends the spec and sends the item back to you.
 3. **Write the examples.** Write 5 to 15 "given, when, then" examples covering what this item must
    do, including the edges: empty, wrong input, someone else's data, signed out, the second time.
    Take them from the agreed examples. If you have to invent behaviour they don't state, that is

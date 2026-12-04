@@ -163,7 +163,12 @@ test("items: source, stage, PR, counts, tags, activity and history in kim's word
   );
   assert.equal(by.i702.source, "Issue #702");
   assert.equal(by.i702.waiting.reason, "Spec drift: ADR 1160 moved");
-  assert.equal(by.i702.activity, "Spec drift: ADR 1160 moved");
+  // A spec defect waits on the coordinator, not the owner.
+  assert.equal(by.i702.waiting.class, "spec");
+  assert.equal(
+    by.i702.activity,
+    "Waiting on the coordinator: spec drift: ADR 1160 moved",
+  );
   assert.equal(by["s91-2"].source, "Stage 91, step 2");
   assert.equal(by["s91-2"].stage, "91");
   assert.equal(

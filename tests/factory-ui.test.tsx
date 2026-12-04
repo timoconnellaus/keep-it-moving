@@ -55,6 +55,9 @@ import {
   lineView,
   listOrder,
   heldThrough,
+  heldOn,
+  itemBadge,
+  waitingCount,
   mergeLines,
   sessionBadge,
   settledWords,
@@ -241,6 +244,126 @@ describe("the floor's view", () => {
       "queued",
       "done",
     ]);
+  });
+});
+
+// F-109 (at CI fix, an agent's) held with the class given, as the server sends it: a factory or
+// spec hold isn't in `waiting`.
+function heldView(cls: "factory" | "spec" | "product"): FactoryView {
+  const base = example();
+  const state = structuredClone(base.state!);
+  const item = state.items.find((known) => known.id === "F-109")!;
+  item.waiting = {
+    reason: "the e2e browser can't start in the sandbox",
+    since: "2026-12-03T03:20:00Z",
+    gate: null,
+    class: cls,
+    repeat: false,
+    prevent: "Run the browser outside the session's sandbox",
+    issues: cls === "factory" ? [58] : [],
+    behind: [],
+  };
+  item.activity = `${
+    cls === "factory"
+      ? "Waiting on a factory fix"
+      : cls === "spec"
+        ? "Waiting on the coordinator"
+        : "Blocked"
+  }: the e2e browser can't start in the sandbox`;
+  return example({
+    state,
+    waiting:
+      cls === "product"
+        ? [
+            ...base.waiting,
+            {
+              ...base.waiting[0]!,
+              item: "F-109",
+              title: item.title,
+              station: item.station,
+              reason: item.waiting.reason,
+              gate: null,
+              gateType: null,
+              options: null,
+              question: null,
+            },
+          ]
+        : base.waiting,
+  });
+}
+
+describe("a held item", () => {
+  it("is held, on whom its class says, not an agent's and not the owner's", () => {
+    for (const [cls, on] of [
+      ["factory", "Waiting on a factory fix"],
+      ["spec", "Waiting on the coordinator"],
+    ] as const) {
+      const view = heldView(cls);
+      const item = view.state!.items.find((known) => known.id === "F-109")!;
+      expect(heldOn(item)).toBe(on);
+      expect(itemState(item, view)).toBe("held");
+      expect(itemBadge(item, view)).toEqual({
+        label: on,
+        className: "state-held",
+      });
+      // Not counted as in progress, nor as waiting for you.
+      expect(floorSummary(view)).toBe(
+        "3 waiting for you · 1 in progress · 1 held · 3 queued · 3 done",
+      );
+      expect(waitingCount(view)).toBe(3);
+    }
+  });
+
+  it("is still the owner's when the hold is a product choice", () => {
+    const view = heldView("product");
+    const item = view.state!.items.find((known) => known.id === "F-109")!;
+    expect(heldOn(item)).toBeNull();
+    expect(itemState(item, view)).toBe("you");
+    expect(floorSummary(view)).toBe(
+      "4 waiting for you · 1 in progress · 3 queued · 3 done",
+    );
+  });
+
+  it("says so on its card and row, with no agent's dot, and on its page", async () => {
+    view = heldView("spec");
+    render(<Floor factory="fac" />);
+    await screen.findByRole("region", { name: "Waiting for you" });
+    expect(
+      screen.getByText("1 in progress · 1 held · 3 queued · 3 done"),
+    ).toBeInTheDocument();
+    const row = screen
+      .getByRole("link", {
+        name: "Setup skips an entry whose pack the client lacks",
+      })
+      .closest(".floor-row")!;
+    expect(row).toHaveClass("held");
+    expect(
+      within(row as HTMLElement).getByText("Waiting on the coordinator"),
+    ).toHaveClass("state-held");
+    fireEvent.click(screen.getByRole("button", { name: "Board" }));
+    const card = screen
+      .getByRole("link", {
+        name: "Setup skips an entry whose pack the client lacks",
+      })
+      .closest(".item-card")!;
+    expect(card).toHaveClass("held");
+    expect(
+      within(card as HTMLElement).getByText("Waiting on the coordinator"),
+    ).toHaveClass("state-held");
+    expect(
+      within(card as HTMLElement).queryByRole("img", {
+        name: "An agent is working on this",
+      }),
+    ).toBeNull();
+    cleanup();
+    view = heldView("factory");
+    render(<Item factory="fac" item="F-109" />);
+    expect(
+      await screen.findByText("Waiting on a factory fix", {
+        selector: ".state-badge",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Agent working")).toBeNull();
   });
 });
 

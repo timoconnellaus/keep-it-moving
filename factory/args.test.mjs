@@ -56,3 +56,11 @@ test("--repeat is a switch: the detail after it is still read", () => {
   assert.equal(f.repeat, true);
   assert.equal(f.detail, "1 again");
 });
+
+test("a repeatable flag given twice reads as a list, once as its value", () => {
+  assert.deepEqual(flags(["--issue", "714", "--issue", "715"]).issue, [
+    "714",
+    "715",
+  ]);
+  assert.equal(flags(["--issue", "714"]).issue, "714");
+});

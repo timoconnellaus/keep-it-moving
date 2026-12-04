@@ -15,8 +15,9 @@ and send `fixed`. Otherwise:
      or `*.spec.*`) or scenarios. If one of this item's own
      scenarios (the regression tests the factory added after the verdict) is wrong, send
      `factory event <id> scenarios-wrong --detail "<which test, and why>"`: the contract fixes it.
-     If another test is wrong, send `factory event <id> blocked --summary "<one plain sentence for the owner>" --detail "<which test, and why>"`: the item goes to the
-     owner. If the factory itself stops you (a tool, the sandbox, not the item), add `--factory`.
+     If another test is wrong, send `factory event <id> blocked --class spec --summary "<one plain sentence for the owner>" --prevent "<what would have prevented this>" --detail "<which test, and why>"`:
+     the coordinator settles it. If the factory itself stops you (a tool, the sandbox, not the
+     item), use `--class factory` (and `--issue <n>` for a fix already filed).
    - **A flaky or unrelated failure** (it fails on `main` too, or passes on a re-run): say so, and
      re-run with `gh run rerun <run> --failed`. Don't change code for it. Name the test, so the
      retro can fix the flake.
