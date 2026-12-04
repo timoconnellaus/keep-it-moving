@@ -26,9 +26,21 @@ import { home, itemAt, load, real, useProject } from "./store.mjs";
 // checkouts and scripts.
 const BASH_WRITE =
   /(>|\bsed\b|\btee\b|\bmv\b|\bcp\b|\brm\b|\bgit\s+(checkout|restore|apply)|\bnode\b|\bpython|\bperl\b|\bpatch\b)/;
+// Code that could change a file: the file tools and Node's writes.
+const CODE_WRITE =
+  /\b(Edit|Write|MultiEdit|writeFile|appendFile|rename|unlink|rm|copyFile|cp)\w*\s*\(/;
 export const TEST_FILE =
   /(\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|\/e2e\/|\/test\/|\/tests\/|\/__tests__\/|\/acceptance\/)/;
 const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+// Code mode's tool (the config's `sessions.codeMode`): its JavaScript runs shell commands, reads
+// and writes files outside the Bash sandbox, so its code is held to the Bash rules.
+const CODE_TOOL = "REPL";
+const isShell = (input) =>
+  input.tool_name === "Bash" || input.tool_name === CODE_TOOL;
+const shellText = (input) =>
+  input.tool_name === CODE_TOOL
+    ? input.tool_input?.code
+    : input.tool_input?.command;
 
 // A wildcard path never names the home, so check every wildcard in the call (with ~ and $HOME
 // resolved) against the home's own path, one segment at a time: `cat ~/.c*/sc*/*` is caught here,
@@ -124,8 +136,8 @@ export function decide(
   }
   const item = itemAt(state, input.cwd ?? process.cwd());
   if (!item) return null;
-  if (input.tool_name === "Bash" && run) {
-    const slotted = slottedCall(input.tool_input?.command, run);
+  if (isShell(input) && run) {
+    const slotted = slottedCall(shellText(input), run);
     if (slotted) return slotted;
   }
   const r = role(item);
@@ -152,19 +164,22 @@ export function decide(
     item.kind !== "factory" &&
     r !== "contract" &&
     checks.files.test(
-      input.tool_name === "Bash"
-        ? text
-        : WRITE_TOOLS.has(input.tool_name)
-          ? path
-          : "",
+      isShell(input) ? text : WRITE_TOOLS.has(input.tool_name) ? path : "",
     ) &&
-    (input.tool_name !== "Bash" || BASH_WRITE.test(text))
+    (!isShell(input) || BASH_WRITE.test(text) || CODE_WRITE.test(text))
   )
     return `The screen checks (${checks.note}) change only in a factory item. If a finding is wrong, stop and say so: the item goes back to the owner.`;
   if (r === "ci-fixer" && WRITE_TOOLS.has(input.tool_name)) {
     if ((tests ?? TEST_FILE).test(path))
       return `The CI fixer may not change tests (${path}). If a test is wrong, stop and say so: the item goes back to the owner.`;
   }
+  if (
+    r === "ci-fixer" &&
+    input.tool_name === CODE_TOOL &&
+    (tests ?? TEST_FILE).test(text) &&
+    (CODE_WRITE.test(text) || BASH_WRITE.test(text))
+  )
+    return "The CI fixer may not change tests, from code either. If a test is wrong, stop and say so: the item goes back to the owner.";
   return null;
 }
 

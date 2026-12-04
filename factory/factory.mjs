@@ -128,6 +128,19 @@ import {
   takeProject,
 } from "./project.mjs";
 import { standIn } from "./session.mjs";
+import {
+  ancestors,
+  forget,
+  isLive,
+  writeLaunch,
+  lastContext,
+  readRecords,
+  recordedItems,
+  resumable,
+  sessionLine,
+  stopSession,
+  transcriptOf,
+} from "./sessions.mjs";
 import { readMainStages } from "./stages.mjs";
 import { workspaceCost } from "./tokens.mjs";
 import { poolStatus, takePoolSlot } from "./slots.mjs";
@@ -607,6 +620,9 @@ function cleanUp(item) {
       return item;
     }
   }
+  for (const rec of readRecords(shared(), item.id).filter((r) => isLive(r)))
+    stopSession(rec);
+  forget(shared(), item.id);
   rmSync(paths.scenarios(item.id), { recursive: true, force: true });
   rmSync(join(shared(), "gates", item.id), { recursive: true, force: true });
   rmSync(join(shared(), "gates", `${item.id}.html`), { force: true });
@@ -673,7 +689,7 @@ function launchRetro(s, item) {
   const record = { ...item, troubles: troubles(item) };
   const prompt = [
     `You are the retro for factory item ${item.id}: ${item.title}. Do the quick retro ("After an item") in your role below.`,
-    `Read ${readmes()} first. \`factory\` is a command on your PATH; run it as a plain command.`,
+    `${readFirst()} \`factory\` is a command on your PATH; run it as a plain command.`,
     `Its workspace was ${item.worktree ?? item.workspaceWas}; its sessions' transcripts are under $CLAUDE_CONFIG_DIR/projects/ (or ~/.claude/projects/), in the folder named from that path with every / and . turned into -.`,
     `When you finish, run \`factory retro ${item.id} --cause <class> [--issue <n>]\` and stop.`,
     "",
@@ -682,8 +698,16 @@ function launchRetro(s, item) {
     JSON.stringify(record, null, 2),
     "```",
     "",
+    digest("retro"),
+    "",
     existsSync(file) ? readFileSync(file, "utf8") : "",
   ].join("\n");
+  writeLaunch(shared(), "retro", {
+    role: "retro",
+    at: new Date().toISOString(),
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+  });
   sh("orca", [
     "agent",
     "launch",
@@ -693,6 +717,7 @@ function launchRetro(s, item) {
     `path:${worktree}`,
     "--model",
     modelFor("retro"),
+    ...effortArgs("retro"),
     "--prompt",
     prompt,
     "--json",
@@ -1038,10 +1063,27 @@ function print(item) {
   return `${item.id.padEnd(8)} ${item.station.padEnd(11)} ${item.title}${pr}${wait}`;
 }
 
-// What every session reads first: how the factory works (the engine's README), then the
-// project's own rules (its config's `docs.readme`).
-const readmes = () =>
-  [ENGINE_README, P.docs.readme].filter(Boolean).join(" and ");
+// How the factory works, for one role: the engine's digest (digests/common.md and the role's
+// own), in the prompt in place of the whole engine README (about 13k tokens, written for the
+// coordinator). The README is named for anything the digest doesn't cover.
+const DIGESTS = join(import.meta.dirname, "digests");
+function digest(r) {
+  const read = (f) =>
+    existsSync(join(DIGESTS, f))
+      ? readFileSync(join(DIGESTS, f), "utf8").trim()
+      : "";
+  return [read("common.md"), read(`${r}.md`)].filter(Boolean).join("\n\n");
+}
+
+// What a session reads before anything else: the project's own rules (its config's
+// `docs.readme`, short), and the engine's README only for what the digest leaves out.
+const readFirst = () =>
+  [
+    P.docs.readme
+      ? `Read this project's factory rules (${P.docs.readme}) and your role below before anything else; the digest below stands in for the engine's README they point to.`
+      : "Read your role below before anything else.",
+    `The engine's README (${ENGINE_README}) has the rest of how the factory works: read only the section you need, when the digest doesn't cover it.`,
+  ].join(" ");
 
 // The project's commands (its config's `commands`), for the sessions.
 const commandLines = () =>
@@ -1103,8 +1145,8 @@ function rolePrompt(item, r, mode = null) {
     : [];
   return [
     `You are the ${r} for factory item ${item.id}: ${item.title}. ${src}`,
-    `Read ${readmes()} and your role below before anything else. When you`,
-    `finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
+    readFirst(),
+    `When you finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
     `can't finish your station, don't just stop: run factory event ${item.id} blocked --class factory|spec|product --summary "<one plain sentence>" --prevent "<what would have prevented this>" --detail "<why, and what you need>" (factory: the factory's own tools broke, add --issue <n> for a fix already filed; spec: the spec contradicts the code or itself; product: a real choice for the owner).`,
     `\`factory\` is a command on your PATH; this workspace's branch may not have the factory's files. Run it as a plain command (no cd, pipe, redirect or $(...)): only a plain call runs outside the sandbox. It takes your commit from HEAD, and \`--sha main\` for ${P.mainBranch}.`,
     ...(commandLines().length
@@ -1125,6 +1167,17 @@ function rolePrompt(item, r, mode = null) {
           "Fix the scenarios and their manifest where the finding is right, keeping to the agreed examples, and don't change the build: they should pass on the PR's commit wherever the build meets the examples. Then send contract-ok, which sends the item straight back to verify. If the finding is wrong, or fixing it needs examples the owner never agreed, send contract-drift instead.",
         ]
       : []),
+    // A builder after another one (a bounce, CI comments) starts from its notes.
+    ...(r === "builder" &&
+    item.worktree &&
+    existsSync(join(item.worktree, NOTES))
+      ? [
+          "",
+          `A builder worked on this item before you: read its ${NOTES} in the workspace first (its plan, the files it touched, what was left and how to run the checks), then the reason you were called, and keep ${NOTES} current as you go.`,
+        ]
+      : []),
+    "",
+    digest(r),
     "",
     brief,
   ].join("\n");
@@ -1188,6 +1241,24 @@ function verifyBrief(item, mode) {
   ];
 }
 
+// The builder's working notes, in its workspace root, never committed (guardWorkspace).
+const NOTES = "notes.md";
+
+// The prompt for a builder session that resumes its last one: the conversation already holds
+// its role, the item and the rules, so it gets only why it was called again.
+function resumePrompt(item, r) {
+  const last = item.history.at(-1);
+  return [
+    `You are the ${r} for factory item ${item.id} again, in the same conversation: it came back to your station (${last?.event ?? "again"}).`,
+    ...(last?.summary ? [`In short: ${last.summary}`] : []),
+    ...(last?.detail
+      ? ["", `Why you were called: ${last.event}: ${last.detail}`]
+      : []),
+    "",
+    `The item's history is in \`factory status ${item.id}\`. Fix it, keep ${NOTES} current, and finish as your role says (factory event ${item.id} <type> ...).`,
+  ].join("\n");
+}
+
 const ROLE_EVENTS = {
   contract: ["contract-ok", "contract-drift", "blocked"],
   designer: ["mockup-ready", "blocked"],
@@ -1209,6 +1280,42 @@ const ROLE_MODEL = (item, r, mode = null) =>
         ? (P.models.roles.verifier ?? verifierModel(item))
         : P.models.roles[r];
 
+// A role's reasoning effort: the config's `models.effort`, else Orca's default.
+const effortArgs = (r) =>
+  P.models.effort?.[r] ? ["--effort", P.models.effort[r]] : [];
+
+// One session per item and station (issue #93): every live session of the item (any role) is
+// stopped before the next starts. One that is this process's own ancestor (it sent the event that
+// launches the next) is stopped a little later, so its command can finish.
+function stopItemSessions(id, { why = "a new session starts" } = {}) {
+  const live = readRecords(shared(), id).filter((r) => isLive(r));
+  const mine = live.length ? ancestors() : new Set();
+  const stopped = [];
+  for (const rec of live) {
+    const how = stopSession(rec, { later: mine.has(rec.pid) });
+    stopped.push({ ...rec, how });
+    console.log(
+      `stopped ${id}'s ${rec.role} session (pid ${rec.pid})${how === "later" ? " in 90s, once its command finishes" : ""}: ${why}`,
+    );
+  }
+  return stopped;
+}
+
+// The builder's last session, and whether it may be resumed (sessions.mjs, resumable).
+function lastBuilder(item) {
+  const prev = readRecords(shared(), item.id)
+    .filter((r) => r.role === "builder" && r.sessionId)
+    .at(-1);
+  if (!prev) return null;
+  let context = null;
+  try {
+    context = lastContext(transcriptOf(prev));
+  } catch {
+    // No transcript to read: start fresh.
+  }
+  return { record: prev, context, resume: resumable(context) };
+}
+
 // The station's session. At verify the engine runs the scenarios first (verify-run, in the
 // background), and that run launches the verifier in the mode its result calls for; `mode` is
 // that launch. A dry run shows the session's launch (the review, unless `mode` says otherwise).
@@ -1220,9 +1327,16 @@ function launch(item, { dryRun, mode = null } = {}) {
     throw new Error(`${item.id} has no workspace yet: run start`);
   if (mode && !["review", "judge", "reverify"].includes(mode))
     throw new Error(`--mode is review, judge or reverify, not ${mode}`);
-  if (r === "verifier" && !mode && !dryRun) return startVerifyRun(item);
+  // Its scenario run comes first; any session still live for the item stops now, not when the
+  // run's verifier starts.
+  if (r === "verifier" && !mode && !dryRun) {
+    stopItemSessions(item.id, { why: `${item.id} is at verify` });
+    return startVerifyRun(item);
+  }
   if (r === "verifier") mode ??= "review";
   const model = P.models.ids[ROLE_MODEL(item, r, mode)];
+  const prev = r === "builder" ? lastBuilder(item) : null;
+  const resume = prev?.resume ? prev.record.sessionId : null;
   const args = [
     "agent",
     "launch",
@@ -1232,14 +1346,65 @@ function launch(item, { dryRun, mode = null } = {}) {
     `path:${item.worktree}`,
     "--model",
     model,
+    ...effortArgs(mode && mode !== "review" ? mode : r),
     "--prompt",
-    rolePrompt(item, r, mode),
+    resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
     "--json",
   ];
-  if (dryRun) return { role: r, model, args, ...(mode ? { mode } : {}) };
+  if (dryRun)
+    return { role: r, model, args, resume, ...(mode ? { mode } : {}) };
   guardWorkspace(item.worktree, { role: r, id: item.id });
+  const stopped = stopItemSessions(item.id, {
+    why: `${item.id} launches its ${r}`,
+  });
+  // What the stand-in reads when the chat starts (session.mjs): which session to resume and the
+  // skills sessions may see, beside the item's session records (not in state.json: the
+  // command that launches holds its own copy of the state, and saves it after).
+  writeLaunch(shared(), item.id, {
+    role: r,
+    station: item.station,
+    at: new Date().toISOString(),
+    resume,
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+    previous: prev
+      ? {
+          id: prev.record.sessionId,
+          station: prev.record.station,
+          context: prev.context?.tokens ?? null,
+        }
+      : null,
+  });
   sh("orca", args);
-  return { role: r, model };
+  if (prev)
+    console.log(
+      resume
+        ? `${item.id}'s builder resumes its last session (${prev.record.sessionId}, ${Math.round(prev.context.tokens / 1000)}k context)`
+        : `${item.id}'s builder starts fresh from ${NOTES}${prev.context ? ` (its last session was ${Math.round(prev.context.tokens / 1000)}k, last spoke ${prev.context.at})` : ""}`,
+    );
+  return { role: r, model, resume, stopped: stopped.length };
+}
+
+// The heartbeat's sweep: a live session whose item has finished, or has left the station the
+// session was started for, is stopped; so is any but the newest live one of the item's current
+// role. The retro's sessions are left alone.
+function sweepSessions(s) {
+  for (const id of recordedItems(shared())) {
+    if (id === "retro") continue;
+    const item = s.items[id];
+    const live = readRecords(shared(), id).filter((r) => isLive(r));
+    if (!live.length) continue;
+    const current =
+      item && !FINISHED.includes(item.station) ? role(item) : null;
+    const keep = live.filter((r) => r.role === current).at(-1);
+    for (const rec of live) {
+      if (rec === keep) continue;
+      stopSession(rec);
+      console.log(
+        `stopped ${id}'s ${rec.role} session (pid ${rec.pid}): ${!item ? "no such item" : rec.role === current ? "a newer one runs" : `the item is at ${item.station}`}`,
+      );
+    }
+  }
 }
 
 // The engine's scenario run at verify (README.md, "Verify"). Every verifier launch starts it
@@ -1493,11 +1658,35 @@ const STANDING = (repo) => [
 
 // Every session in an item's workspace runs the guard (guard.mjs) before each tool call. It goes in the workspace's local Claude settings, which git ignores, so it needs nothing on
 // the branch and no change to the repo's shared settings.
+// The builder's notes.md is never committed: git ignores it in every workspace of the repository
+// (its info/exclude), whatever the project's own .gitignore says.
+function ignoreNotes(worktree) {
+  try {
+    const common = sh(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd: worktree },
+    ).trim();
+    const exclude = join(common, "info", "exclude");
+    const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+    if (!text.split("\n").includes(`/${NOTES}`)) {
+      mkdirSync(dirname(exclude), { recursive: true });
+      writeFileSync(
+        exclude,
+        `${text}${text && !text.endsWith("\n") ? "\n" : ""}# a factory builder's working notes\n/${NOTES}\n`,
+      );
+    }
+  } catch {
+    // Not a checkout (a test's folder): nothing to ignore.
+  }
+}
+
 function guardWorkspace(worktree, { role: r, id } = {}) {
   const guard = join(engineHome(), "bin", "guard.mjs");
   if (!existsSync(guard))
     throw new Error("the guard isn't installed: run factory install");
   const file = join(worktree, ".claude", "settings.local.json");
+  ignoreNotes(worktree);
   const current = existsSync(file)
     ? JSON.parse(readFileSync(file, "utf8"))
     : {};
@@ -2319,6 +2508,13 @@ const commands = {
 
   reconcile() {
     const s = load();
+    try {
+      sweepSessions(s);
+    } catch (err) {
+      console.error(
+        `(couldn't sweep the sessions: ${err.message.split("\n")[0]})`,
+      );
+    }
     const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
     for (const item of open(s).filter((i) => i.pr)) {
       const pr = JSON.parse(
@@ -2740,6 +2936,12 @@ returns ${m.returns.total}${Object.entries(m.returns.byStation)
       if (!item) throw new Error(`no item ${f._[0]}`);
       console.log(print(item));
       if (item.waiting) console.log(holdLines(s, item).join("\n"));
+      const live = readRecords(shared(), item.id).filter((r) => isLive(r));
+      console.log(
+        live.length
+          ? live.map((r) => `live session: ${sessionLine(r)}`).join("\n")
+          : "no live session",
+      );
       for (const h of item.history ?? []) {
         console.log(
           `\n${h.at}  ${h.event}${h.station ? ` (${h.station})` : ""}`,
@@ -2787,6 +2989,11 @@ returns ${m.returns.total}${Object.entries(m.returns.byStation)
     ))
       if (resolve(import.meta.dirname) !== resolve(bin))
         copyFileSync(join(import.meta.dirname, x), join(bin, x));
+    // The roles' digests (rolePrompt), beside the engine.
+    if (resolve(import.meta.dirname) !== resolve(bin))
+      cpSync(join(import.meta.dirname, "digests"), join(bin, "digests"), {
+        recursive: true,
+      });
     const command = resolve(
       process.env.FACTORY_COMMAND ?? join(homedir(), ".local/bin/factory"),
     );

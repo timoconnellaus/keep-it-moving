@@ -141,7 +141,7 @@ export default {
 | `paths.state`, `paths.home`                    | the state folder and the hidden home: absolute or `~/`, outside the repository, and no other project's                                                                                                                                                                                                                                                                                                                                       | see "Projects"                                                                                 |
 | `launchd.label`, `launchd.log`, `launchd.path` | the heartbeat's launchd agent, its log, and the PATH it runs with (else the PATH `install` ran with)                                                                                                                                                                                                                                                                                                                                         | `dev.factory.<name>`                                                                           |
 | `kim.factory`                                  | the project's factory in kim. A state naming another is refused.                                                                                                                                                                                                                                                                                                                                                                             | the state's                                                                                    |
-| `docs.readme`                                  | the project's own factory rules, which every session reads after this README                                                                                                                                                                                                                                                                                                                                                                 | none                                                                                           |
+| `docs.readme`                                  | the project's own factory rules, which every session reads first (the engine's own reach it as its role's digest, "Sessions")                                                                                                                                                                                                                                                                                                                | none                                                                                           |
 | `docs.roles`                                   | the folder of role briefs ("Roles")                                                                                                                                                                                                                                                                                                                                                                                                          | `.factory/roles`                                                                               |
 | `models.ids`, `models.roles`                   | the model ids by name, and each role's model (`contract`, `designer`, `builder`, `design`, `ci-fixer`, `retro`). The builder's is a default: an item can name its own (`--builder`). The verifier is the other of `opus` and `fable` from the builder, unless `models.roles.verifier` names one. `judge` is the verifier's short session on a failed scenario run, and `reverify` its session on a CI fix after a reviewed build ("Verify"). | opus, fable for design and the designer, sonnet for CI fixes and the re-verify; the judge opus |
 | `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the scenarios' commit).                                                                                                                                                                                                                | none                                                                                           |
@@ -157,6 +157,9 @@ export default {
 | `ci.workflow`                                  | the workflow whose runs on the main branch are its health                                                                                                                                                                                                                                                                                                                                                                                    | every workflow                                                                                 |
 | `deploy.run`                                   | the shell command that deploys the project, run from a clean checkout of the main branch when the owner presses Deploy ("Deploys"). Set, a merged item waits at Deployable until a deploy succeeds; with no `deploy`, merging is done.                                                                                                                                                                                                       | none                                                                                           |
 | `checks.built`                                 | `[{ run, fix }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built")                                                                                                                                                                                                                                                                                             | none                                                                                           |
+| `models.effort`                                | each role's reasoning effort (`low` to `max`), passed to `orca agent launch --effort`; `null` leaves a role at Orca's default                                                                                                                                                                                                                                                                                                                | `ci-fixer`, `retro` and `reverify` low, the rest Orca's default (medium)                       |
+| `sessions.skills`                              | the project's own skills (its `.claude/skills`) a factory session may see; no other skill is ever listed ("Sessions")                                                                                                                                                                                                                                                                                                                        | all of the project's                                                                           |
+| `sessions.codeMode`                            | Claude Code's experimental code mode for factory sessions (its REPL tool is held to the guard's Bash rules)                                                                                                                                                                                                                                                                                                                                  | false                                                                                          |
 | `budget.item`                                  | what one item's sessions may cost, in list dollars, before the item is held for the coordinator ("Budget")                                                                                                                                                                                                                                                                                                                                   | 30                                                                                             |
 
 ### Stages
@@ -202,7 +205,8 @@ Without stages, items come from GitHub issues and private briefs only.
 
 The project's role briefs are Markdown files in `docs.roles`, one per role, and go into each
 session's prompt after the engine's own lines (what the item is, where to read the rules, the
-project's commands, why it was called): `contract.md`, `designer.md`, `builder.md`,
+project's commands, why it was called, and the role's digest of this README, "Sessions"):
+`contract.md`, `designer.md`, `builder.md`,
 `verifier.md`, `design.md`, `ci-fixer.md`, `retro.md`, and `coordinator.md` for the bot. Each
 tells its role how to do its station in this project, and ends with the event the station sends
 (the table under "Stations"). A missing brief leaves only the engine's lines.
@@ -588,6 +592,47 @@ factory measures
 factory config           # the project's config, as the engine reads it
 ```
 
+## Sessions
+
+Every factory session (a station's chat in an item's workspace, or a retro in the standing retro
+workspace) goes through the stand-in `claude` ("Sessions in kim"), which shapes it before Claude
+starts (`session.mjs`, `leanArgs`; measured on 2026-12-04, a session started at 33k to 54k tokens,
+half of it the owner's own setup):
+
+- **Lean.** Only the project's settings sources (`--setting-sources project,local`); the owner's
+  user settings a session needs (permissions, hooks, env) go in by `--settings`, without plugins,
+  marketplaces or the status line. No MCP server or claude.ai connector (`--strict-mcp-config`,
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false`), no auto-memory, no bundled skills, no Artifact or Workflow
+  tool, none of the owner's CLAUDE.md files (`claudeMdExcludes`), no Orca chat visuals, and none of
+  the tools no role uses. The project's CLAUDE.md, AGENTS.md and skills stay (`sessions.skills`
+  narrows them). Orca's chat environment loses what only its own sessions want
+  (`CLAUDE_CODE_ARTIFACT`, the LSP tool, a parent session's messaging). In Composable OS's checkout
+  that is 13k tokens before the first word, from 33k.
+- **A digest, not the README.** A session's prompt carries its role's digest of this README
+  (`digests/common.md` and `digests/<role>.md`, about 1k to 1.5k tokens) and points here for
+  anything else, then the project's own rules (`docs.readme`) and its role brief. A change to a
+  rule a role needs changes its digest in the same PR.
+- **Compacted at about 150k tokens** (`--autocompact 185k`, less Claude Code's 33k buffer), not
+  the model's 1M window. The builder keeps `notes.md` in its workspace (the plan, the files
+  touched, what's left, how to run the checks), which git ignores in every workspace.
+- **Short stations cache for five minutes.** The verifier, the design check, the CI fixer and the
+  retro write the prompt cache with a 5-minute TTL (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`), not the
+  subscription's hour, which costs more to write.
+- **Effort per role** (`models.effort`): the CI fixer, the retro and the re-verify run low.
+- **One session per item and station** (issue #93). The relay records each session in the state
+  folder (`sessions/<item>/`, `sessions.mjs`: its role, station, pid, Claude's session id and
+  transcript). `launch` (from `factory launch`, `start`, an event that moves the item, and the
+  heartbeat) first stops every live session of the item; one that sent the very event that
+  launches the next is stopped 90 seconds later, so its command finishes. The heartbeat's
+  reconcile stops a live session whose item has finished or left the station it was started for,
+  and any but the newest of the current role. `factory status <id>` shows the live session.
+- **A bounced builder resumes when it can.** When a builder is launched again for the same item
+  (a verify or design return, CI comments, a send-back), its last session is resumed (`--resume`
+  with `--fork-session`, under Orca's new session id) if its context was under 120k tokens and it
+  spoke within 55 minutes (the prompt cache's life; past it a resume rewrites the whole context at
+  the hour's price). Its prompt is then only why it was called. Otherwise it starts fresh, told to
+  read `notes.md` first.
+
 ## Sessions in kim
 
 The owner can open any factory session in kim, watch it live, approve what it asks to do and
@@ -657,6 +702,8 @@ Hidden scenarios and private briefs never go to kim.
 | `gates.mjs`, `kim.mjs`       | the owner's gates, and the snapshot kim shows                                                                |
 | `guard.mjs`                  | the guard hook                                                                                               |
 | `browser.mjs`, `slots.mjs`   | `factory run`'s commands and sandbox, and the machine's slot pools                                           |
-| `session.mjs`, `relay.mjs`   | the stand-in `claude`                                                                                        |
+| `session.mjs`, `relay.mjs`   | the stand-in `claude`, and the lean launch                                                                   |
+| `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                      |
+| `digests/`                   | each role's digest of this README, in its prompt                                                             |
 | `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
 | `args.mjs`                   | the command line's flags                                                                                     |
