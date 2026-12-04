@@ -5,7 +5,10 @@ import { test } from "@playwright/test";
 import { machineryText } from "./machinery-text.js";
 
 // The factory's screen checks (.factory/roles/design.md), run after every scene of a walkthrough
-// (factory-scene.ts) and on `factory browser e2e … --checks` (FACTORY_CHECKS=1). Each scene leaves
+// (factory-scene.ts) and on `factory browser e2e … --checks` (FACTORY_CHECKS=1): machine text,
+// accessibility, layout (sideways scroll, cut-off text, text over other text or spilling out of
+// its box, small targets; docks, dialogs and menus drawn over content on purpose are left out)
+// and console errors. Each scene leaves
 // a screenshot, its visible text and the findings in the test's output folder
 // (test-results/<test>-<project>/scene-<n>-<width>.png, .txt and .json), which the walkthrough
 // copies for the design check. A finding fails the scene, naming it, so the builder sees exactly
