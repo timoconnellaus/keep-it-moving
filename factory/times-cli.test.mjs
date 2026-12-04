@@ -1,0 +1,257 @@
+// Issue #134 through the CLI: a scenario run that waits for a full browser pool records a `slot`
+// span and a `working` span at the item's station, and `factory measures` shows each station's
+// time split (working, waiting for the owner, waiting for a slot, idle), as JSON and as text.
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { newItem } from "./machine.mjs";
+import { recordTime, readTimes } from "./times.mjs";
+import { writeRecord } from "./sessions.mjs";
+
+const FACTORY = join(import.meta.dirname, "factory.mjs");
+const ID = "i7";
+const MIN = 60_000;
+
+const gitIn =
+  (cwd) =>
+  (...a) =>
+    execFileSync("git", a, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+
+// A project with one item, its workspace a git repository with a bare origin, `gh` a stand-in
+// that answers every list with nothing.
+function project(item = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-i134-")));
+  const root = join(dir, "repo");
+  const work = join(dir, "work");
+  const origin = join(dir, "origin.git");
+  const state = join(dir, "state");
+  const hidden = join(dir, "hidden");
+  const engine = join(dir, "engine");
+  mkdirSync(join(root, ".factory"), { recursive: true });
+  writeFileSync(
+    join(root, ".factory", "config.mjs"),
+    `export default {
+  name: "times",
+  repo: "me/times",
+  paths: { state: ${JSON.stringify(state)}, home: ${JSON.stringify(hidden)} },
+};
+`,
+  );
+  const rootGit = gitIn(root);
+  rootGit("init", "-q", "-b", "main");
+  rootGit("add", ".");
+  rootGit(
+    "-c",
+    "user.email=f@x",
+    "-c",
+    "user.name=f",
+    "commit",
+    "-q",
+    "-m",
+    "start",
+  );
+
+  execFileSync("git", ["init", "-q", "--bare", origin]);
+  mkdirSync(work);
+  const git = gitIn(work);
+  git("init", "-q", "-b", `factory/${ID}`);
+  git("config", "user.email", "f@x");
+  git("config", "user.name", "f");
+  git("remote", "add", "origin", origin);
+  writeFileSync(join(work, "app.js"), "built\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "the build");
+  git("push", "-q", "origin", "HEAD");
+  const head = git("rev-parse", "HEAD");
+  rootGit("remote", "add", "origin", work);
+
+  const scen = join(hidden, "scenarios", ID);
+  mkdirSync(scen, { recursive: true });
+  writeFileSync(join(scen, "s0.mjs"), "console.log('scenario');\n");
+  writeFileSync(
+    join(scen, "manifest.json"),
+    JSON.stringify({
+      files: [{ from: "s0.mjs", to: "checks/factory-i7.mjs" }],
+      commands: ["node checks/factory-i7.mjs"],
+    }),
+  );
+
+  const it = {
+    ...newItem({
+      id: ID,
+      kind: "factory",
+      title: "Times",
+      source: { issue: 7 },
+    }),
+    station: "verify",
+    worktree: work,
+    branch: `factory/${ID}`,
+    pr: 8,
+    ...item,
+  };
+  mkdirSync(state, { recursive: true });
+  writeFileSync(
+    join(state, "state.json"),
+    JSON.stringify({ items: { [ID]: it } }),
+  );
+
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "gh"),
+    `#!${process.execPath}\nprocess.stdout.write("[]\\n");\n`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("FACTORY_")) delete env[k];
+  Object.assign(env, {
+    PATH: `${bin}:${process.env.PATH}`,
+    FACTORY_PROJECT: root,
+    FACTORY_ENGINE_HOME: engine,
+    FACTORY_NO_RETRO: "1",
+  });
+  const factory = (cwd, ...args) => {
+    const r = spawnSync(process.execPath, [FACTORY, ...args], {
+      cwd,
+      env,
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+    });
+    return {
+      status: r.status,
+      output: `${r.stdout ?? ""}${r.stderr ?? ""}`,
+      stdout: r.stdout,
+    };
+  };
+  return { dir, root, state, engine, head, env, factory };
+}
+
+test("a scenario run that waits for a full browser pool records a slot span, then a working span, at the item's station", async () => {
+  const p = project();
+  // Both browser slots held by this test's own process, freed a moment after the run says it
+  // waits.
+  const pool = join(p.engine, "browser-slots");
+  mkdirSync(pool, { recursive: true });
+  const held = [0, 1].map((n) => join(pool, `slot-${n}`));
+  for (const f of held)
+    writeFileSync(f, JSON.stringify({ pid: process.pid, label: "other" }));
+
+  const child = spawn(
+    process.execPath,
+    [FACTORY, "scenarios", ID, "--sha", p.head],
+    { cwd: p.root, env: p.env },
+  );
+  let output = "";
+  let freed = false;
+  const onData = (d) => {
+    output += d;
+    if (!freed && /waiting for a browser slot/.test(output)) {
+      freed = true;
+      setTimeout(() => {
+        for (const f of held) rmSync(f, { force: true });
+      }, 1200);
+    }
+  };
+  child.stdout.on("data", onData);
+  child.stderr.on("data", onData);
+  const status = await new Promise((done) => child.on("close", done));
+  assert.equal(status, 0, output);
+  assert.match(output, /waiting for a browser slot/);
+  const spans = readTimes(p.state, ID);
+  const slot = spans.find((s) => s.kind === "slot");
+  const working = spans.find((s) => s.kind === "working");
+  assert.ok(slot, JSON.stringify(spans));
+  assert.ok(working, JSON.stringify(spans));
+  assert.equal(slot.station, "verify");
+  assert.equal(working.station, "verify");
+  assert.ok(
+    Date.parse(slot.to) - Date.parse(slot.from) >= 1000,
+    JSON.stringify(slot),
+  );
+  assert.ok(
+    Date.parse(working.from) >= Date.parse(slot.to),
+    JSON.stringify(spans),
+  );
+  assert.ok(
+    Date.parse(working.to) > Date.parse(working.from),
+    JSON.stringify(working),
+  );
+});
+
+test("factory measures shows each station's time split, from the history, the spans and the sessions", () => {
+  const now = Date.now();
+  const t = (m) => new Date(now - m * MIN).toISOString();
+  const p = project({
+    station: "build",
+    history: [
+      { at: t(60), event: "start", station: "contract" },
+      { at: t(50), event: "contract-ok", station: "build" },
+      {
+        at: t(40),
+        event: "blocked",
+        station: "build",
+        hold: true,
+        class: "product",
+      },
+      { at: t(30), event: "resolve", station: "build", answerMs: 10 * MIN },
+    ],
+  });
+  recordTime(p.state, ID, {
+    kind: "slot",
+    station: "contract",
+    from: t(60),
+    to: t(55),
+  });
+  recordTime(p.state, ID, {
+    kind: "working",
+    station: "contract",
+    from: t(55),
+    to: t(52),
+  });
+  writeRecord(p.state, {
+    item: ID,
+    station: "build",
+    pid: 1,
+    startedAt: t(30),
+    endedAt: t(10),
+  });
+
+  const j = p.factory(p.root, "measures", "--json");
+  assert.equal(j.status, 0, j.output);
+  const m = JSON.parse(j.stdout);
+  const contract = m.time.byItem[ID].contract;
+  assert.equal(contract.slot, 5 * MIN);
+  assert.equal(contract.working, 3 * MIN);
+  assert.equal(contract.idle, 2 * MIN);
+  const build = m.time.byItem[ID].build;
+  assert.equal(build.owner, 10 * MIN);
+  assert.equal(build.working, 20 * MIN);
+  assert.ok(Math.abs(build.idle - 20 * MIN) < MIN, JSON.stringify(build));
+  assert.deepEqual(m.time.byStation.contract, contract);
+
+  const text = p.factory(p.root, "measures");
+  assert.equal(text.status, 0, text.output);
+  const line = text.output
+    .split("\n")
+    .find((l) => /^\s+build\s/.test(l) && /working/.test(l));
+  assert.ok(line, text.output);
+  assert.match(
+    line,
+    /working 20m · waiting for the owner 10m · waiting for a slot 0m · idle 20m/,
+  );
+  assert.match(
+    text.output,
+    /contract\s+working 3m · waiting for the owner 0m · waiting for a slot 5m · idle 2m/,
+  );
+});

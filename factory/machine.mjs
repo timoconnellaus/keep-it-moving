@@ -78,8 +78,9 @@ function classOf(e) {
 }
 
 // The item's holds, oldest first, from its history: where each was raised, its class (as the
-// coordinator last reclassed it), the commit the item was at, and whether anything new arrived
-// after it (an answer, a merged fix, the owner's words).
+// coordinator last reclassed it), the commit the item was at, whether anything new arrived
+// after it (an answer, a merged fix, the owner's words), and for an answered product hold,
+// `answerMs`: how long the owner took.
 export function holdsOf(item) {
   const out = [];
   for (const h of item.history ?? []) {
@@ -95,7 +96,12 @@ export function holdsOf(item) {
       });
     else if (!out.length) continue;
     else if (h.event === "reclass" && h.class) out.at(-1).class = h.class;
-    else if (h.news) out.at(-1).news = true;
+    else {
+      if (h.news) out.at(-1).news = true;
+      // The entry that answered a product hold says how long the owner took (apply, answered).
+      if (typeof h.answerMs === "number" && out.at(-1).answerMs === undefined)
+        out.at(-1).answerMs = h.answerMs;
+    }
   }
   return out;
 }
@@ -235,10 +241,28 @@ export function apply(item, e) {
     isSha(e.sha) && e.type !== "merged" && item.head !== e.sha
       ? { ...item, head: e.sha }
       : item;
-  const next = transition(head, e);
+  const next = answered(item, e, transition(head, e));
   return item.verdict?.sha && !next.verdict
     ? { ...next, verified: item.verdict.sha }
     : next;
+}
+
+// An event that ends a product hold (anything but `reclass`: resolve, the owner's choices, a
+// gate's answer, drop) carries `answerMs` on its history entry: how long the owner took, from the
+// hold's entry to it.
+function answered(item, e, next) {
+  const w = item.waiting;
+  if (!w || e.type === "reclass" || next.waiting === w) return next;
+  if ((w.class ?? "product") !== "product") return next;
+  const n = item.history?.length ?? 0;
+  const entry = next.history?.[n];
+  const held = [...(item.history ?? [])].reverse().find((h) => h.hold);
+  const from = Date.parse(held?.at ?? w.since ?? "");
+  const to = Date.parse(entry?.at ?? "");
+  if (!entry || !Number.isFinite(from) || !Number.isFinite(to)) return next;
+  const history = [...next.history];
+  history[n] = { ...entry, answerMs: Math.max(0, to - from) };
+  return { ...next, history };
 }
 
 // The event that last brought the item to verify (built, fixed, contract-ok, head-moved,

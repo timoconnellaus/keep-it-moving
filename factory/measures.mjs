@@ -6,6 +6,7 @@
 // `Reworks: #N` line, which `found` reads, so rework is counted even if nobody records it.
 
 import { holdsOf } from "./machine.mjs";
+import { addTimes, stationTimes } from "./times.mjs";
 
 export const WINDOW = 20;
 export const ESCAPE_DAYS = 30;
@@ -51,6 +52,9 @@ export function measures({
   actions = [],
   reworkPrs = [],
   mainRuns = [],
+  times = {},
+  sessions = {},
+  now = Date.now(),
 }) {
   // An item counts as merged when it merges, whether or not it has been deployed since: the
   // owner's Deploy is no part of how long it took.
@@ -113,7 +117,27 @@ export function measures({
     ).length,
     mainGreen: pct(green.length, finished.length),
     ...holdCounts(items),
+    time: timeSplit(items, { times, sessions, now }),
   };
+}
+
+// Where each item's time went at each station (times.mjs), and the stations' sums, over every
+// item given, like the holds. `times` and `sessions` map item ids to their spans and session
+// records.
+export function timeSplit(
+  items,
+  { times = {}, sessions = {}, now = Date.now() } = {},
+) {
+  const byItem = {};
+  const byStation = {};
+  for (const i of items) {
+    byItem[i.id] = stationTimes(i, times[i.id] ?? [], {
+      now,
+      sessions: sessions[i.id] ?? [],
+    });
+    addTimes(byStation, byItem[i.id]);
+  }
+  return { byItem, byStation };
 }
 
 // `Reworks: #N` lines in PR bodies.

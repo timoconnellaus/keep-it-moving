@@ -105,10 +105,8 @@ function run({ command, args, env }, fallback) {
   });
   if (recordFile && child.pid)
     try {
-      writeFileSync(
-        recordFile,
-        JSON.stringify({ ...record, child: child.pid }, null, 2),
-      );
+      record = { ...record, child: child.pid };
+      writeFileSync(recordFile, JSON.stringify(record, null, 2));
     } catch {
       // The relay's pid is enough to stop it.
     }
@@ -120,6 +118,20 @@ function run({ command, args, env }, fallback) {
     process.exit(1);
   });
   child.on("exit", (code, signal) => {
+    // When its Claude ended, so the session's working time stops there (times.mjs).
+    if (recordFile)
+      try {
+        writeFileSync(
+          recordFile,
+          JSON.stringify(
+            { ...record, endedAt: new Date().toISOString() },
+            null,
+            2,
+          ),
+        );
+      } catch {
+        // Best effort: without it, the time runs to when the item left the station.
+      }
     if (signal) {
       process.removeAllListeners(signal);
       process.kill(process.pid, signal);

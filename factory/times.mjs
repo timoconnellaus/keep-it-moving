@@ -1,0 +1,163 @@
+// Where an item's time goes at each station (issue #134, from #59): working, waiting for the
+// owner, waiting for a slot, or idle. The runs record their own spans, one file per item in the
+// project's state folder:
+//
+//   times/<item>.jsonl   one span a line: { kind, station, from, to, ... }
+//
+// `kind` is "working" (a scenario run, `factory run`) or "slot" (waiting in a slot pool), and
+// `station` the item's station when the span was taken. Sessions are working time too, from
+// their records (sessions.mjs, `endedAt` set by the relay). The owner's time comes from the
+// item's history: its open `product` holds. `stationTimes` is pure.
+
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { FINISHED } from "./machine.mjs";
+
+export const timesFile = (stateDir, id) =>
+  join(stateDir, "times", `${id}.jsonl`);
+
+const ms = (iso) => {
+  const t = typeof iso === "number" ? iso : Date.parse(iso ?? "");
+  return Number.isFinite(t) ? t : null;
+};
+const iso = (t) => (typeof t === "number" ? new Date(t).toISOString() : t);
+
+// One span for item `id`. One short line appended at a time, so several processes can write at
+// once.
+export function recordTime(
+  stateDir,
+  id,
+  { kind, station, from, to, ...extra },
+) {
+  if (!["working", "slot"].includes(kind))
+    throw new Error(`a time span is working or slot, not ${kind}`);
+  mkdirSync(join(stateDir, "times"), { recursive: true });
+  const span = { kind, station, from: iso(from), to: iso(to), ...extra };
+  appendFileSync(timesFile(stateDir, id), `${JSON.stringify(span)}\n`);
+  return span;
+}
+
+// The item's spans, oldest `from` first; a line that can't be read is skipped.
+export function readTimes(stateDir, id) {
+  const file = timesFile(stateDir, id);
+  if (!existsSync(file)) return [];
+  const out = [];
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const s = JSON.parse(line);
+      if (s && typeof s === "object") out.push(s);
+    } catch {
+      // Half written.
+    }
+  }
+  return out.sort((a, b) => (ms(a.from) ?? 0) - (ms(b.from) ?? 0));
+}
+
+// The item's station now, read from the state file as it is (not store.load(), which would move
+// the calling process's baseline for its own save), or null.
+export function stationNow(stateDir, id) {
+  try {
+    const s = JSON.parse(readFileSync(join(stateDir, "state.json"), "utf8"));
+    return s.items?.[id]?.station ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Records a span at the item's station now, best effort: a time that can't be written never
+// stops a run. Nothing for an empty span or an unknown item.
+export function recordAtStation(stateDir, id, kind, from, to, extra = {}) {
+  try {
+    const a = ms(from);
+    const b = ms(to);
+    if (!stateDir || !id || a === null || b === null || b <= a) return null;
+    const station = stationNow(stateDir, id);
+    if (!station) return null;
+    return recordTime(stateDir, id, { kind, station, from, to, ...extra });
+  } catch {
+    return null;
+  }
+}
+
+const zero = () => ({ working: 0, owner: 0, slot: 0, idle: 0 });
+const span = (from, to) => Math.max(0, to - from);
+
+// The item's time at each station it has been at: { [station]: { working, owner, slot, idle } },
+// whole milliseconds. Time at a finished station isn't counted.
+export function stationTimes(
+  item,
+  spans = [],
+  { now = Date.now(), sessions = [] } = {},
+) {
+  const end = ms(now) ?? Date.now();
+  const history = (item?.history ?? []).filter((h) => ms(h.at) !== null);
+  const out = {};
+  const at = (station) => (out[station] ??= zero());
+  const counted = (station) => station && !FINISHED.includes(station);
+
+  // The whole time at each station, from the entry that brought it there to the next entry.
+  const total = {};
+  history.forEach((h, i) => {
+    if (!counted(h.station)) return;
+    const to = i + 1 < history.length ? ms(history[i + 1].at) : end;
+    total[h.station] = (total[h.station] ?? 0) + span(ms(h.at), to);
+    at(h.station);
+  });
+
+  // The owner's: each hold of class product (as last reclassed), to the next entry that isn't a
+  // reclass, or now.
+  history.forEach((h, i) => {
+    if (!h.hold || !counted(h.station)) return;
+    let cls = h.class ?? "product";
+    let to = end;
+    for (const n of history.slice(i + 1)) {
+      if (n.event === "reclass") {
+        if (n.class) cls = n.class;
+        continue;
+      }
+      to = ms(n.at);
+      break;
+    }
+    if (cls === "product") at(h.station).owner += span(ms(h.at), to);
+  });
+
+  for (const s of spans ?? []) {
+    if (!counted(s?.station) || !["working", "slot"].includes(s.kind)) continue;
+    const from = ms(s.from);
+    const to = ms(s.to);
+    if (from === null || to === null) continue;
+    at(s.station)[s.kind] += span(from, to);
+  }
+
+  // A session works from its start to the earliest of its end, the item leaving its station
+  // (the first later entry at another station), and now.
+  for (const r of sessions ?? []) {
+    if (!counted(r?.station)) continue;
+    const from = ms(r.startedAt);
+    if (from === null) continue;
+    let to = end;
+    const ended = ms(r.endedAt);
+    if (ended !== null) to = Math.min(to, ended);
+    const left = history.find(
+      (h) => ms(h.at) > from && h.station !== r.station,
+    );
+    if (left) to = Math.min(to, ms(left.at));
+    at(r.station).working += span(from, to);
+  }
+
+  for (const [station, t] of Object.entries(out)) {
+    t.idle = Math.max(0, (total[station] ?? 0) - t.working - t.owner - t.slot);
+    for (const k of Object.keys(t)) t[k] = Math.round(t[k]);
+  }
+  return out;
+}
+
+// Sums stations' times (measures' byStation).
+export function addTimes(into, times) {
+  for (const [station, t] of Object.entries(times)) {
+    const s = (into[station] ??= zero());
+    for (const k of Object.keys(s)) s[k] += t[k] ?? 0;
+  }
+  return into;
+}

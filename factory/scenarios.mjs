@@ -40,7 +40,8 @@ import { dirname, join } from "node:path";
 import { WIDTHS } from "./gates.mjs";
 import { slotOf, slottedIn } from "./browser.mjs";
 import { takePoolSlot } from "./slots.mjs";
-import { home, paths } from "./store.mjs";
+import { home, paths, shared } from "./store.mjs";
+import { recordAtStation } from "./times.mjs";
 
 export function readManifest(id) {
   const file = join(paths.scenarios(id), "manifest.json");
@@ -238,8 +239,32 @@ export function runScenarios({
   // however many there are (s89-5's verifier saw only the last 40 lines of the log).
   let failure = null;
   const whole = !slotsNamed(commands);
+  // The item's time (times.mjs): each wait for a slot is a `slot` span; the run around them is
+  // working time, from its first slot (or its start) to its end.
+  let workFrom = new Date().toISOString();
+  let worked = false;
+  const stateDir = (() => {
+    try {
+      return shared();
+    } catch {
+      return null;
+    }
+  })();
+  const takeTimed = (pool) => {
+    const asked = new Date().toISOString();
+    if (worked) recordAtStation(stateDir, id, "working", workFrom, asked);
+    const slot = takePoolSlot(pool, { label: `${id} scenarios` });
+    if (slot.waited)
+      recordAtStation(stateDir, id, "slot", slot.waitedFrom ?? asked, slot.at, {
+        pool,
+        run: "scenarios",
+      });
+    if (worked || slot.waited) workFrom = slot.at ?? new Date().toISOString();
+    return slot;
+  };
   const step = (cmd, pool = whole ? null : stepPool(cmd, commands)) => {
-    const slot = pool ? takePoolSlot(pool, { label: `${id} scenarios` }) : null;
+    const slot = pool ? takeTimed(pool) : null;
+    worked = true;
     try {
       const r = run(cmd, dir, log, ports);
       if (!r.ok)
@@ -250,9 +275,7 @@ export function runScenarios({
     }
   };
   // A project that names no slotted command: the whole run holds a browser slot, as before.
-  const slot = whole
-    ? takePoolSlot("browser", { label: `${id} scenarios` })
-    : null;
+  const slot = whole ? takeTimed("browser") : null;
   try {
     // A clean checkout: set it up the way a contributor would.
     passed = setup ? step(setup) : true;
@@ -274,6 +297,16 @@ export function runScenarios({
     }
   } finally {
     slot?.release();
+    recordAtStation(
+      stateDir,
+      id,
+      "working",
+      workFrom,
+      new Date().toISOString(),
+      {
+        run: "scenarios",
+      },
+    );
     if (!keep)
       execFileSync("git", ["worktree", "remove", "--force", dir], {
         cwd: repoRoot,

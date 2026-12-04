@@ -33,7 +33,9 @@ import { apply, decisionOptions, TransitionError } from "./machine.mjs";
 import { measures, reworkLinks } from "./measures.mjs";
 import { MAIN_CHECKOUT, stagePlan } from "./queue.mjs";
 import { poolStatus } from "./slots.mjs";
+import { readRecords } from "./sessions.mjs";
 import { save, sessionsCap, shared } from "./store.mjs";
+import { readTimes } from "./times.mjs";
 
 // The measures for kim's floor, read from GitHub at most every 15 minutes (a push follows every
 // change). Best effort: without gh, the last measures read, or none.
@@ -338,12 +340,23 @@ export function gatherMeasures(s) {
       "conclusion",
     ]),
   );
+  const items = Object.values(s.items);
+  // Each item's time spans and session records, from the state folder (times.mjs).
+  const times = {};
+  const sessions = {};
+  for (const i of items) {
+    times[i.id] = readTimes(shared(), i.id);
+    sessions[i.id] = readRecords(shared(), i.id);
+  }
   return measures({
-    items: Object.values(s.items),
+    items,
     rework: s.rework,
     actions: s.actions,
     reworkPrs: reworkLinks(prs),
     mainRuns,
+    times,
+    sessions,
+    now: Date.now(),
   });
 }
 

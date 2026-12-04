@@ -634,6 +634,22 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **Holds and returns:** every item's holds, per station and class, and its returns, per station
   (over every item in the state, since a held item isn't merged), so changes to the factory can be
   judged by them.
+- **Time at each station:** every item's time at each station (from the entry that brought it
+  there to the next, or to now), split four ways, per item and summed per station (`time` in
+  `factory measures --json`; one line per station in the text, in minutes):
+  - **waiting for the owner:** while a `product` hold (a gate included) is open there, as last
+    reclassed, to the next entry that isn't a `reclass`;
+  - **waiting for a slot:** the item's `slot` spans there: a scenario run or `factory run` waiting
+    in a slot pool;
+  - **working:** its `working` spans there (a scenario run, `factory run`, from when it had its
+    slot) and its sessions of that station, from `startedAt` to the earliest of `endedAt` (set by
+    the relay when its Claude exits), the item leaving the station, and now;
+  - **idle:** the rest, never below 0 (a `factory` or `spec` hold's time is idle).
+
+  Time at a finished station isn't counted. The spans are in the state folder,
+  `times/<item>.jsonl` (`times.mjs`), one line each, appended. The entry of the event that answers
+  a `product` hold (anything but `reclass`) carries `answerMs`, how long the owner took, and
+  `holdsOf` gives it on each answered hold.
 
 ## Commands
 
@@ -783,6 +799,7 @@ Hidden scenarios and private briefs never go to kim.
 | `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                      |
 | `digests/`                   | each role's digest of this README, in its prompt                                                             |
 | `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
+| `times.mjs`                  | an item's time spans (working, waiting for a slot) and each station's time split                             |
 | `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                           |
 | `args.mjs`                   | the command line's flags                                                                                     |
 

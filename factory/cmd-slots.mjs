@@ -19,7 +19,9 @@ import {
   saveSettings,
   sessionsCap,
   setPoolSize,
+  shared,
 } from "./store.mjs";
+import { recordAtStation } from "./times.mjs";
 
 export const slotCommands = {
   // A command the project's config names (`run`, browser.mjs), for a session: the factory runs it
@@ -41,10 +43,18 @@ export const slotCommands = {
         // pushKim logs its own failures.
       }
     };
+    const started = new Date().toISOString();
     const slot = run.slot
       ? takePoolSlot(run.slot, { label, state: load(), waiting: show })
       : null;
     if (slot?.waited) show();
+    // The item's time (times.mjs): the wait for the slot, then the run as working time.
+    if (slot?.waited)
+      recordAtStation(shared(), item.id, "slot", slot.waitedFrom, slot.at, {
+        pool: run.slot,
+        run: run.name,
+      });
+    const working = slot?.at ?? started;
     console.log(
       `running ${run.show}${slot ? ` in ${run.slot} slot ${slot.index + 1}` : ""} (the factory's home stays hidden)`,
     );
@@ -66,6 +76,14 @@ export const slotCommands = {
       process.exitCode = r.status ?? 1;
     } finally {
       slot?.release();
+      recordAtStation(
+        shared(),
+        item.id,
+        "working",
+        working,
+        new Date().toISOString(),
+        { run: run.name },
+      );
     }
   },
 
