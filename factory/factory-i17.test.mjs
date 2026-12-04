@@ -33,7 +33,6 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -165,6 +164,9 @@ function project(items, { stages = null } = {}) {
   );
   git(root, "init", "-q", "-b", "main");
   commit(root, "start");
+  // The engine reads the stages from origin's main, fetched (README, "Stages"): the repository is
+  // its own origin, so the fetch finds the start commit.
+  git(root, "remote", "add", "origin", root);
 
   const engine = join(base, "engine");
   mkdirSync(join(engine, "bin"), { recursive: true });
