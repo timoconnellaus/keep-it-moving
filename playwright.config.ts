@@ -6,12 +6,17 @@ import { defineConfig, devices } from "@playwright/test";
 // - `desktop` (1280 px) runs every spec.
 // - `phone` (390 px) runs only the tests tagged `@phone`: `test("…", { tag: "@phone" }, …)`. Tag a
 //   test when its layout really differs at phone width (a sheet from the bottom, a reflowing list,
-//   touch in place of hover), not by default.
+//   touch in place of hover), not by default. A walkthrough or screen-check run runs every test at
+//   phone width too.
 const PORT = Number(process.env.E2E_PORT ?? 5199);
 const baseURL = `http://localhost:${PORT}`;
 // The factory's recorded walkthrough: a video of every test, at both widths, slowed so a person
 // can follow it, recorded at the viewport's own size so its words are readable.
 const walkthrough = process.env.FACTORY_VIDEO === "1";
+// The screen checks (FACTORY_CHECKS=1, `factory browser e2e … --checks`; e2e/factory-checks.ts)
+// look at every scene at both widths, as a walkthrough records them: the phone project then runs
+// every test too.
+const everyWidth = walkthrough || process.env.FACTORY_CHECKS === "1";
 const video = (width: number, height: number) =>
   walkthrough
     ? { video: { mode: "on" as const, size: { width, height } } }
@@ -47,8 +52,8 @@ export default defineConfig({
     },
     {
       name: "phone",
-      // A walkthrough records every test at both widths.
-      ...(walkthrough ? {} : { grep: /@phone/ }),
+      // A walkthrough records, and the screen checks check, every test at both widths.
+      ...(everyWidth ? {} : { grep: /@phone/ }),
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 390, height: 844 },

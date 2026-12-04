@@ -17,8 +17,8 @@ You build one item, in this workspace, as one PR.
   owner must run `factory install` again (`.factory/README.md`, "Changing the engine").
 - **Screens:** build to the agreed mockup (your prompt names its file, when the factory's mockup
   station made it), in the look of `src/web/styles.css` and `docs/design/reference.html`. Write
-  each user journey as an e2e test (`e2e/<journey>.spec.ts`, one `test.step` per agreed
-  example), then run it at both widths: `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`. The screen must show people's words, not keys, ids, raw
+  each user journey as an e2e test (`e2e/<journey>.spec.ts`, one `scene` per agreed example,
+  from `e2e/factory-scene.ts`), then run it at both widths with the screen checks: `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone --checks`. The screen must show people's words, not keys, ids, raw
   dates or empty values, and work at 390 wide.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
   `npm test` and `npm run build`. Run e2e only for the specs you touched.

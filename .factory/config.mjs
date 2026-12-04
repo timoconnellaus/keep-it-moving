@@ -58,9 +58,15 @@ export default {
     // playwright.config.ts: its desktop (1280x900) and phone (390x844) projects. With
     // FACTORY_VIDEO=1 both run every test and record it.
     widths: { desktop: 1280, phone: 390 },
-    // No screen checks yet: kim's e2e has no scene helper or machinery-text, accessibility and
-    // layout checks (Composable OS's factory-checks.ts). A walkthrough is the videos only.
-    checks: null,
+    // The screen checks: a journey's agreed examples are scenes (e2e/factory-scene.ts), and in a
+    // walkthrough or a `--checks` run (FACTORY_CHECKS=1) each is pictured and checked for machine
+    // text (e2e/machinery-text.ts), accessibility and layout (e2e/factory-checks.ts), less the
+    // problems already known on main (e2e/factory-known.json). Only a factory item changes them.
+    checks: {
+      files:
+        /e2e\/(factory-checks\.ts|factory-scene\.ts|factory-known\.json|machinery-text\.ts)/,
+      note: "e2e/factory-checks.ts, factory-scene.ts, machinery-text.ts, factory-known.json",
+    },
   },
 
   // Which files are tests, which the CI fixer may not edit: the vitest suite (tests/), the
