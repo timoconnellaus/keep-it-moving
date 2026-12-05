@@ -173,7 +173,9 @@ function needsIn(text) {
 // An engine item's title set against the unfinished items' (issue #130): work another item is
 // already doing shows in a shared word, and the filer says they checked by naming its issue.
 const STOP_WORDS = new Set(
-  "factory item session issue when only with that from into".split(" "),
+  "factory item session issue main station when only with that from into".split(
+    " ",
+  ),
 );
 
 // The singulars a word may be the plural of, itself included.

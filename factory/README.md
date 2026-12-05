@@ -287,7 +287,8 @@ sessions 20`): see "Slots and sessions". Two rules shape the ranking (`plan.mjs`
 `parallel` and the machine's `sessions`), the factory starts
 the next queued item, or else adds and starts the next of the open `factory` issues and the ready
 steps of ranked stages (and the steps pulled for them). Screen steps wait until screens are
-proved on small fixes: `factory screens proved` lets them in.
+proved on small fixes: `factory screens proved` lets them in. An engine issue whose title overlaps
+an unfinished item's is held, with a line saying so (below, beside `factory add issue`'s check).
 
 **An issue can wait on a stage step** (`plan.mjs`, `parseNeeds`). A `factory` issue split from a
 step, or built on one, says what it needs with a line in its body in the specs' grammar:
@@ -354,10 +355,19 @@ with no `--kind`) whose title shares a word with the title of an unfinished item
 issue (`queued` through `merge`; not `deployable`, `done` or `dropped`), unless its body names that
 item's issue as `#N`: work another item is already doing. Words of four letters or more count,
 lower-cased and split on anything not a letter, a plural matching its singular, leaving out
-factory, item, session, issue, when, only, with, that, from and into. It says, on one line:
-`overlaps i49 (#49, at verify): shares "slot". Check each example against that item and
+factory, item, session, issue, main, station, when, only, with, that, from and into. It says, on
+one line: `overlaps i49 (#49, at verify): shares "slot". Check each example against that item and
 origin/main, drop what it covers, then name #49 in the body.` It catches only overlaps that show
 in titles.
+
+`feed` applies the same rule before it adds an engine issue (the `factory-fix` label, without
+`bug`) that isn't an item yet (issue #187): an overlapping one isn't added, dropped or closed,
+`feed` (and `--dry-run`) says one line for it, `i71 overlaps i70 (#70, at build): shares "need".
+Name #70 in the body, or close #71`, and goes on to the next candidate. It is fed once its body
+names that issue or the other item is finished (a dropped item counts as finished, so close an
+issue that is being built by hand). `factory queue` gives such an issue's line the same reason,
+`(i71 overlaps i70 (#70, at build): shares "need")`. Items already queued (through `add`) are
+started unchecked.
 
 **A screens issue says where its data is** (`plan.mjs`, `parseData` and `dataProblem`; issue
 #136). An issue labelled `screens` has a `## Data` section (to the next `## ` heading): one list

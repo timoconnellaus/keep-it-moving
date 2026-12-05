@@ -33,17 +33,37 @@ import {
 } from "./queue.mjs";
 import { load, paths, save, sessionsCap } from "./store.mjs";
 
+// The unfinished item from an issue whose work an engine issue may repeat, unnamed in its body:
+// { issue (the other's), text }, or null.
+function overlapOf(items, id, title, body) {
+  const unfinished = items.filter(
+    (i) => i.id !== id && i.source?.issue && !FINISHED.includes(i.station),
+  );
+  const found = unnamedOverlap(title, body, unfinished);
+  if (!found) return null;
+  const { id: other, station, source } = found.item;
+  return {
+    issue: source.issue,
+    text: `overlaps ${other} (#${source.issue}, at ${station}): shares "${found.word}"`,
+  };
+}
+
 // An engine issue that may repeat an unfinished item's work isn't added until its body names it.
 function refuseOverlap(s, item, body) {
-  const unfinished = Object.values(s.items).filter(
-    (i) => i.id !== item.id && i.source?.issue && !FINISHED.includes(i.station),
-  );
-  const found = unnamedOverlap(item.title, body, unfinished);
+  const found = overlapOf(Object.values(s.items), item.id, item.title, body);
   if (!found) return;
-  const { id, station, source } = found.item;
   throw new Error(
-    `overlaps ${id} (#${source.issue}, at ${station}): shares "${found.word}". Check each example against that item and origin/${P.mainBranch}, drop what it covers, then name #${source.issue} in the body.`,
+    `${found.text}. Check each example against that item and origin/${P.mainBranch}, drop what it covers, then name #${found.issue} in the body.`,
   );
+}
+
+// Why feed holds an engine issue that isn't an item yet, for such an overlap (issue #187):
+// { issue (the other's), reason }, or null.
+function heldOverlap(items, x) {
+  if (x.kind !== "factory") return null;
+  const id = `i${x.issue}`;
+  const found = overlapOf(items, id, x.title, x.body);
+  return found && { issue: found.issue, reason: `${id} ${found.text}` };
 }
 
 export const queueCommands = {
@@ -73,6 +93,7 @@ export const queueCommands = {
       .map((x) => ({
         ...issueItem(x),
         waits: plan.waits[`i${x.issue}`] ?? null,
+        held: heldOverlap(Object.values(s.items), x)?.reason,
       }));
     const all = order(
       [...issues, ...steps],
@@ -85,7 +106,7 @@ export const queueCommands = {
       const pulled =
         i.source?.stage && plan.pulls[`${i.source.stage}.${i.source.step}`];
       const frees = plan.unblocks?.[i.source?.issue];
-      return `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${frees && !i.waits ? `  (frees ${frees} waiting)` : ""}${i.waits ? `  (${i.waits})` : ""}${note}`;
+      return `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${i.held ? `  (${i.held})` : ""}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${frees && !i.waits ? `  (frees ${frees} waiting)` : ""}${i.waits ? `  (${i.waits})` : ""}${note}`;
     };
     for (const i of all.filter((x) => !x.waits)) console.log(line(i));
     // What waits, in its own section (issue #70): the issues not yet items, and the queued items
@@ -324,6 +345,8 @@ export const queueCommands = {
     // The first queued item in order whose issue is still open (issue #115): one whose issue was
     // closed is dropped and the next is tried; one whose issue can't be read waits, with a line.
     let item;
+    // The items a dry run would drop: they hold no issue back, as once dropped they wouldn't.
+    const wouldDrop = new Set();
     for (const next of order(
       open(s).filter(
         (i) =>
@@ -351,6 +374,7 @@ export const queueCommands = {
       const why = checked.history.at(-1).detail;
       if (f["dry-run"]) {
         console.log(`would drop ${next.id}: ${why}`);
+        wouldDrop.add(next.id);
         continue;
       }
       s.items[next.id] = checked;
@@ -402,6 +426,18 @@ export const queueCommands = {
       const issues = (linkError ? [] : (openIssues ?? []))
         .filter((x) => !s.items[`i${x.issue}`])
         .filter((x) => !plan.waits[`i${x.issue}`])
+        // An engine issue that overlaps an unfinished item isn't added (issue #187), and is said.
+        .filter((x) => {
+          const held = heldOverlap(
+            Object.values(s.items).filter((i) => !wouldDrop.has(i.id)),
+            x,
+          );
+          if (!held) return true;
+          console.log(
+            `${held.reason}. Name #${held.issue} in the body, or close #${x.issue}`,
+          );
+          return false;
+        })
         .map(issueItem);
       [item] = order(
         [...issues, ...candidates],
