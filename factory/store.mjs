@@ -243,6 +243,27 @@ export function update(fn) {
   });
 }
 
+// One entry added to an item's history in the state file now, under the lock, for a step that
+// runs after its caller saved (a launch). It is added to what this process last read too, so the
+// caller's own later save (which carries the entry on its copy of the item, or leaves the item
+// as the file has it) doesn't drop it.
+export function appendHistory(id, entry) {
+  mkdirSync(shared(), { recursive: true });
+  const file = paths.state();
+  withLock(file, () => {
+    if (!existsSync(file)) return;
+    const disk = JSON.parse(readFileSync(file, "utf8"));
+    const item = disk.items?.[id];
+    if (!item) return;
+    item.history = [...(item.history ?? []), entry];
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(disk, null, 2)}\n`);
+    renameSync(tmp, file);
+    const base = loaded?.items?.[id];
+    if (base) base.history = [...(base.history ?? []), clone(entry)];
+  });
+}
+
 // Machine-wide settings (the engine's home), for every project: how many slots each pool has
 // (`factory slots <pool> <n>`), and how many items all projects work at once (`factory sessions`).
 //   { "slots": { "browser": 2, "heavy": 3 }, "sessions": 20 }

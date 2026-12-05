@@ -19,12 +19,13 @@ import {
   lastContext,
   readRecords,
   recordedItems,
-  resumable,
+  REBUILD_EVENT,
+  rebuildPath,
   stopSession,
   transcriptOf,
   writeLaunch,
 } from "./sessions.mjs";
-import { shared } from "./store.mjs";
+import { appendHistory, shared } from "./store.mjs";
 import { startVerifyRun } from "./verify.mjs";
 import { guardWorkspace, retroWorkspace } from "./workspace.mjs";
 
@@ -79,7 +80,7 @@ export function launchRetro(s, item) {
 }
 
 export const ROLE_EVENTS = {
-  contract: ["contract-ok", "contract-drift", "blocked"],
+  contract: ["contract-ok", "contract-drift", "needs-issue", "blocked"],
   designer: ["mockup-ready", "blocked"],
   builder: ["built", "blocked"],
   verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
@@ -145,7 +146,10 @@ function lastBuilder(item) {
   } catch {
     // No transcript to read: start fresh.
   }
-  return { record: prev, context, resume: resumable(context) };
+  const path = rebuildPath(item, context, {
+    trial: P.sessions?.resumeTrial !== false,
+  });
+  return { record: prev, context, resume: path.resume, path };
 }
 
 // The station's session. At verify the engine runs the scenarios first (verify-run, in the
@@ -217,6 +221,23 @@ export function launch(item, { dryRun, mode = null } = {}) {
       : null,
   });
   sh("orca", args);
+  if (prev) {
+    // The rebuild's path, in the item's history (the resume trial's facts, for the measures).
+    const k = prev.context ? Math.round(prev.context.tokens / 1000) : null;
+    const entry = {
+      at: new Date().toISOString(),
+      event: REBUILD_EVENT,
+      station: item.station,
+      summary: resume
+        ? `builder resumes its last session (${resume}${k === null ? "" : `, ${k}k context`})`
+        : `rebuild starts fresh: ${prev.path.why}`,
+      resumed: !!resume,
+      resume,
+      trial: prev.path.trial,
+    };
+    item.history = [...(item.history ?? []), entry];
+    appendHistory(item.id, entry);
+  }
   if (prev)
     console.log(
       resume

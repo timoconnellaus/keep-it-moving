@@ -128,6 +128,18 @@ export const recordCommands = {
         )
         .join("")}`;
     };
+    // Resumed against fresh rebuilds (measures.mjs, rebuildTotals).
+    const rebuildLines = (r) => {
+      if (!r.resumed.count && !r.fresh.count)
+        return "rebuilds (resumed vs fresh): no rebuilds yet";
+      const usd = (c) => (c === null ? "-" : `$${c.toFixed(2)}`);
+      return `rebuilds (resumed vs fresh, at plan rates)${["resumed", "fresh"]
+        .map(
+          (k) =>
+            `\n  ${k.padEnd(7)}  ${r[k].count} · mean ${usd(r[k].meanCost)} a rebuild · mean ${usd(r[k].meanToMerge)} to merge · bounced again ${r[k].bouncedAgain}`,
+        )
+        .join("")}`;
+    };
     const m = gatherMeasures(load());
     if (f.json) return console.log(JSON.stringify(m, null, 2));
     console.log(`Last ${m.window} merged items
@@ -155,7 +167,9 @@ time at each station${Object.entries(m.time.byStation)
         ([st, t]) =>
           `\n  ${st.padEnd(12)} working ${minutes(t.working)} · waiting for the owner ${minutes(t.owner)} · waiting for a slot ${minutes(t.slot)} · idle ${minutes(t.idle)}`,
       )
-      .join("")}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}`);
+      .join(
+        "",
+      )}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}${m.rebuilds ? `\n${rebuildLines(m.rebuilds)}` : ""}`);
   },
 
   status(f) {
@@ -194,11 +208,17 @@ time at each station${Object.entries(m.time.byStation)
     );
     refreshNeeds(s);
     const plan = stagePlan(s);
-    const items = order(open(s), plan.ranking, plan.pulls);
-    // The open issues feed doesn't add yet, as feed or queue last read them.
-    const held = (s.issueNeeds ?? []).filter(
-      (x) => !s.items[`i${x.issue}`] && plan.waits[`i${x.issue}`],
-    );
+    const items = order(open(s), plan.ranking, plan.pulls, plan.unblocks);
+    // The open issues feed doesn't add yet, as feed or queue last read them: those waiting on a
+    // step (`issueNeeds`) or on another issue (`issueBlocks`, issue #70).
+    const held = [
+      ...(s.issueNeeds ?? []),
+      ...Object.entries(s.issueBlocks?.issues ?? {})
+        .filter(
+          ([n]) => !(s.issueNeeds ?? []).some((x) => x.issue === Number(n)),
+        )
+        .map(([n, x]) => ({ issue: Number(n), title: x.title })),
+    ].filter((x) => !s.items[`i${x.issue}`] && plan.waits[`i${x.issue}`]);
     if (!items.length && !held.length) console.log("No open items.");
     for (const i of items) {
       console.log(print(i, plan.waits[i.id]));
