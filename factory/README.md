@@ -46,7 +46,8 @@ from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it t
    it; it never loads one itself. To stop it, `launchctl bootout gui/$(id -u)/<label>`. To stop
    the line but keep the heartbeat, `factory line stop` (or stop it in kim).
 
-A queued item whose issue was closed on GitHub has nothing left to build: `reconcile`, `feed` and
+A stage step whose spec now needs a step not yet built goes back to queued, with no hold, before
+anything is built for it ("Items", issue #43). A queued item whose issue was closed on GitHub has nothing left to build: `reconcile`, `feed` and
 `start` drop it before it starts (history: `#<n> is already closed`), with no workspace, and feed
 starts the next queued item instead. When GitHub can't be read the item stays queued, with a line
 saying why.
@@ -301,6 +302,23 @@ again. The needs are read from the issue's body when it is added, and again at e
 and start, so an edited line counts. Feed and queue keep the open issues' needs in the state
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
 --no-gh` asks GitHub nothing.
+
+**A stage step waits on what its spec needs now** (issue #43). A step's spec can gain a need
+after it became an item (the stage's page is edited on main). A queued stage-step item whose
+step needs a step not yet `built` waits as an issue with a `Needs:` line does: status, next and
+`factory queue` show "waits on 39.4", feed and start skip it, saying so, and once the step is
+built the next feed starts it. `reconcile` sends one at the contract with no PR (held or not)
+back to queued, with no hold (event `spec-waits`, its history saying "waits on 39.4"), so it
+asks the owner nothing and takes no place on the line, and closes its decision gate if one is
+open. A step past the contract, or with a PR, is left where it is, and when the stages weren't
+read reconcile moves none.
+
+An item added from a stage step (by `add` or `feed`) keeps the step's spec as it was then
+(`spec`: its words and needs). A dropped step comes back: `factory add 39.6` adds it afresh when
+it is ready (refused, as any step, when it isn't), and `feed` takes it as a candidate again once
+its spec has changed since it was added and it is ready in a ranked stage; one whose spec is the
+same (or was never recorded) stays dropped. Either way the new item keeps the old one's whole
+record under `previous`. Any other item already there is refused (`s39-6 is already an item`).
 
 `factory add issue` also refuses an engine item (`--kind factory`, or the `factory-fix` label
 with no `--kind`) whose title shares a word with the title of an unfinished item that came from an

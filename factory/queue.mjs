@@ -5,7 +5,15 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { gh, P, ROOT } from "./context.mjs";
 import { apply, newItem } from "./machine.mjs";
-import { dataProblem, effectiveRanking, parseNeeds, planOf } from "./plan.mjs";
+import {
+  dataProblem,
+  effectiveRanking,
+  parseNeeds,
+  planOf,
+  stepNeeds,
+  stepOf,
+  waitsOn,
+} from "./plan.mjs";
 import { readMainStages } from "./stages.mjs";
 import { save, shared } from "./store.mjs";
 
@@ -233,6 +241,30 @@ export function dropIfClosed(item) {
     item: apply(item, { type: "drop", detail: `#${n} is already closed` }),
   };
 }
+
+// What a stage-step item waits on by its spec as the stages say now (issue #43), in the owner's
+// words ("waits on 39.4"), or null: when it isn't a stage step, its spec needs nothing unbuilt, or
+// the stages weren't read (nothing is moved on a failed fetch).
+export function specWaits(item, stages = needsStages()) {
+  if (item.source?.stage === undefined || stages === null) return null;
+  return waitsOn(
+    stepNeeds(stages, item.source.stage, item.source.step),
+    stages,
+  );
+}
+
+// A stage step's spec as an item keeps it (issue #43): its words and needs when it was added, so
+// feed can tell when a dropped step's spec has changed since.
+export function stepSpec(stages, stage, step) {
+  const st = stepOf(stages, stage, step);
+  return {
+    text: st?.text ?? null,
+    needs: stepNeeds(stages, stage, step).map((n) => n.raw),
+  };
+}
+
+export const sameSpec = (a, b) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 export function factoryIssues() {
   try {
