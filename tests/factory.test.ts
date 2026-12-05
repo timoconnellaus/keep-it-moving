@@ -301,6 +301,48 @@ describe("the owner's inputs", () => {
     });
   });
 
+  it("sends the owner's number at a time to the engine, and refuses one outside 1 to 10", async () => {
+    const { call, create, pushExample } = setup();
+    const id = await create();
+    await pushExample(id);
+    const before = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(before.ownerParallel).toBeNull();
+    expect(before.line.parallelSince).toBeNull();
+    for (const to of [0, 11, "5", 2.5, undefined]) {
+      const refused = await call(
+        "POST",
+        `/api/browser/factories/${id}/parallel`,
+        to === undefined ? {} : { to },
+      );
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toEqual({ error: "1 to 10" });
+    }
+    expect(
+      (await call("GET", `/api/sessions/factories/${id}/events`)).json().events,
+    ).toEqual([]);
+    const first = await call("POST", `/api/browser/factories/${id}/parallel`, {
+      to: 4,
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ to: 4 });
+    expect(Date.parse(first.json().at)).not.toBeNaN();
+    await call("POST", `/api/browser/factories/${id}/parallel`, { to: 6 });
+    const { events } = (
+      await call("GET", `/api/sessions/factories/${id}/events`)
+    ).json();
+    expect(
+      events.map((event: { type: string; payload: unknown }) => [
+        event.type,
+        event.payload,
+      ]),
+    ).toEqual([
+      ["parallel.changed", { to: 4 }],
+      ["parallel.changed", { to: 6 }],
+    ]);
+    const view = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(view.ownerParallel).toMatchObject({ to: 6 });
+  });
+
   it("collects walkthrough comments into one decision the owner can undo", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const { call, create, pushExample } = setup();

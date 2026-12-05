@@ -473,6 +473,12 @@ export function factoryRoutes(deps: Deps) {
     queued(id);
     return c.json(line);
   });
+  app.post("/api/browser/factories/:id/parallel", async (c) => {
+    const id = factory(c);
+    const parallel = factories.setParallel(id, await body(c));
+    queued(id);
+    return c.json(parallel);
+  });
   app.post("/api/browser/factories/:id/deploy", async (c) => {
     const id = factory(c);
     await body(c); // nothing in it; read so the request ends cleanly

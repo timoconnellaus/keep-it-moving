@@ -249,7 +249,10 @@ items the owner marks urgent, then stages in the owner's ranking (dragged into o
 `factory rank 91 29 …`), then step number. Items that tie on all that and came from issues go
 oldest issue (lowest number) first, whatever order GitHub lists them in, so a filed factory fix
 is never passed over by newer ones; a tied private brief keeps its place among them. The factory works `parallel` items at once
-(`factory parallel 10`), and every project on the machine together at most `sessions` (`factory
+(`factory parallel 10`, or the owner's "At a time" on kim's floor, which reaches the engine as
+`parallel.changed` and is applied the same way: the latest in a batch, then the same wake's feed
+fills the line up to it; lowered, nothing running is stopped and nothing new starts until fewer
+run than the number), and every project on the machine together at most `sessions` (`factory
 sessions 20`): see "Slots and sessions". Two rules shape the ranking (`plan.mjs`, agreed
 2026-12-03):
 
@@ -585,7 +588,9 @@ Each change to how the factory runs is logged, numbered, with when it took effec
 can see what changed before a measure moved (`changes.mjs`; the machine's one log,
 `changes.json` in the engine's home, beside `settings.json`). Exactly one change is logged for:
 
-- `factory parallel <n>` that changes the project's `parallel` (`parallel 3 → 5`);
+- `factory parallel <n>` that changes the project's `parallel` (`parallel 3 → 5`), or the
+  owner's number from kim's floor (`parallel.changed`, logged with `by: "owner"`, which
+  `factory changes --json` shows); either sets `parallelSince`, which the snapshot's line carries;
 - `factory slots <pool> <n>` or `factory browsers <n>` that changes a pool's size
   (`slots browser 2 → 3`; from the pool's default when never set), and `factory sessions <n>`
   that changes the cap (`sessions 20 → 24`);

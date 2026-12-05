@@ -2,7 +2,7 @@
 
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { logSetting } from "./changes.mjs";
+import { setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
 import { noRoom, open, print } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
@@ -282,16 +282,8 @@ export const queueCommands = {
     if (!Number.isInteger(n) || n < 1)
       throw new Error("factory parallel <n>, n at least 1");
     const s = load();
-    const from = s.parallel;
-    s.parallel = n;
+    setParallel(s, n, { project: P.name });
     save(s);
-    logSetting({
-      kind: "parallel",
-      setting: "parallel",
-      from,
-      to: n,
-      project: P.name,
-    });
     console.log(
       `${n} items at a time; every project on this machine ${sessionsCap()} at a time`,
     );

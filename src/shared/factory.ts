@@ -402,6 +402,8 @@ function schemas(text: Text) {
       reason: text(2_000).nullable().default(null),
       since: IsoSchema.nullable().default(null),
       parallel: z.number().int().min(0).max(100).default(1),
+      /** When the engine's number was last set, or null. */
+      parallelSince: IsoSchema.nullable().default(null),
       /** Agent sessions working now. */
       working: z.number().int().min(0).max(1_000).nullable().default(null),
     }),
@@ -641,6 +643,8 @@ export interface FactorySummary {
     reason: string | null;
     at: string;
   } | null;
+  /** The owner's last number at a time, which the engine may not have taken yet. */
+  ownerParallel: { to: number; at: string } | null;
   /** The first stage in progress, in the owner's order. */
   current: { id: string; title: string; built: number; total: number } | null;
   /** `byStation` has every station, in floor order. */

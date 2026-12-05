@@ -617,6 +617,7 @@ function toLine(state) {
       : cut(String(state.line).replace(/^stopped:?\s*/, "") || "Stopped", 2000),
     since: state.lineSince ?? null,
     parallel: state.parallel ?? 1,
+    parallelSince: state.parallelSince ?? null,
     working,
   };
 }
@@ -792,7 +793,10 @@ export function gateFiles(gate) {
   return files;
 }
 
-// The owner's changes in kim, as changes to the state: the ranking and the line. Gate decisions
+// The owner's number at a time from kim, or null when it isn't a whole number, 1 or more.
+export const parallelTo = (to) => (Number.isInteger(to) && to >= 1 ? to : null);
+
+// The owner's changes in kim, as changes to the state: the ranking, the line and the number at a time. Gate decisions
 // need the machine and a session launched, so factory.mjs applies those (gates.mjs, gateEvent).
 export function ownerEvent(state, event, now = new Date().toISOString()) {
   const p = event.payload ?? {};
@@ -810,5 +814,8 @@ export function ownerEvent(state, event, now = new Date().toISOString()) {
     };
   if (event.type === "line.running")
     return { ...state, line: "running", lineSince: event.at ?? now };
+  // The owner's number at a time: set when it is a whole number, 1 or more.
+  if (event.type === "parallel.changed" && parallelTo(p.to) !== null)
+    return { ...state, parallel: p.to, parallelSince: now };
   return state;
 }
