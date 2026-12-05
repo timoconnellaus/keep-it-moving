@@ -267,7 +267,8 @@ workspace, and each role runs as a session tab in it, taking turns.
 items the owner marks urgent, then stages in the owner's ranking (dragged into order in kim, or
 `factory rank 91 29 …`), then step number. Items that tie on all that and came from issues go
 oldest issue (lowest number) first, whatever order GitHub lists them in, so a filed factory fix
-is never passed over by newer ones; a tied private brief keeps its place among them. The factory works `parallel` items at once
+is never passed over by newer ones, unless one frees more issues waiting on it (below, "An issue
+waits on the issues blocking it"); a tied private brief keeps its place among them. The factory works `parallel` items at once
 (`factory parallel 10`, or the owner's "At a time" on kim's floor, which reaches the engine as
 `parallel.changed` and is applied the same way: the latest in a batch, then the same wake's feed
 fills the line up to it; lowered, nothing running is stopped and nothing new starts until fewer
@@ -369,9 +370,48 @@ missing or has no list items, a line ends in neither, an `on main:` path isn't a
 tree), or a `Needs: #<n>` names no issue or the issue itself; it names every bad line and says to
 file the work that records the data as its own item first. `start` reads the issue again and
 refuses a queued screens item the same way, so it stays queued. A Data line's `Needs: #<n>` is
-only checked, not waited on, and is never read as a stage `Needs:` line (those start the line).
+only checked, not waited on, and is never read as a stage `Needs:` line (those start the line):
+what makes an issue wait on another is GitHub's blocked-by link (below).
 The check proves every piece of data was accounted for and the named file exists, not that the
 file records that value: the contract still catches a wrong claim.
+
+**An issue waits on the issues blocking it** (`blockers.mjs`; issue #70). Which issue is built
+before which is GitHub's own issue dependencies ("blocked by", set on the issue's page or by the
+contract), never words in a body. An open `factory` issue with an open blocker waits:
+
+- `feed` reads every open `factory` issue's blockers in one query each beat and feeds none that
+  waits, queued or not; once its blockers close, the next feed takes it, with nobody re-adding it.
+  A blocker counts as closed once an item built from it is merged (`deployable` or `done`), so the
+  line never waits on an issue that closes late.
+- `factory add issue` reads its blockers and refuses it while one is open, naming them ("issue 23
+  waits on #16, #22 (blocked by on GitHub): feed adds it once they close"); `--force` adds it to
+  wait queued. `start` refuses a queued issue item that waits the same way; `--force` starts it.
+- `factory queue` lists the issues that can go first, then a `waiting:` section ("#23 … (waits on
+  #16, #22)"); `status` and kim show the same ("waits on #16"), and the kim snapshot carries
+  `waiting`: each waiting issue, its item if it has one, and its blockers.
+- **Order among the issues that can go:** after the order's own keys (bugs, factory fixes,
+  urgent, the owner's stage ranking), the issue that frees the most waiting issues goes first,
+  counted through chains (#10 blocking #11, which blocks #12, frees 2); queue says "(frees 2
+  waiting)". Then oldest issue first, as before. Stage steps are ordered as they were.
+- **A cycle** (#5 blocked by #6, #6 by #5) is reported by `queue` and `feed`, and neither side is
+  fed until a link is removed.
+- When the links can't be read, feed feeds no issue that beat, saying why (stage steps and
+  briefs still go), and `add issue` refuses, saying the links couldn't be read (`--force` adds it
+  unchecked). Feed keeps the last read in the state (`issueBlocks`), so next, start, status and
+  kim plan from it without asking GitHub.
+
+**The contract can send an item back to wait on an issue** (`needs-issue`). When the contract
+finds the item can't be specified until other work is built, it files that work if it isn't an
+issue yet (`gh issue create`) and sends `factory event <id> needs-issue <n> [--detail <why>]`.
+The engine links the item's issue as blocked by #n on GitHub (refusing the event, changing
+nothing, when the link can't be made or #n is closed) and moves the item back to `queued`, with
+no hold and no retro: its workspace is cleaned up as a drop's is, it keeps its label and isn't
+dropped, and feed starts it afresh once #n closes. Only at the contract with no PR, and only for
+an item from an issue.
+
+**A dropped issue comes back by hand.** Feed never re-adds a dropped issue. `factory add issue
+<n>` on an issue whose only item is dropped makes a fresh item, the old one's record kept under
+`previous`, as for a dropped step.
 
 ## Stations
 

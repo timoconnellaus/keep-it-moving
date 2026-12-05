@@ -9,6 +9,10 @@ anything that isn't built yet? If the examples are missing or too thin to write 
 or it needs unbuilt work, send `contract-drift` within a few turns, naming the gap. Don't explore
 at length to fill a gap only the coordinator or the owner can fill.
 
+**If it needs another issue built first**, send `factory event <id> needs-issue <n> --detail "<why>"`
+instead: the engine links the item's issue as blocked by #n on GitHub and the item waits, to be fed
+again once #n closes. If that work isn't an issue yet, file it first with `gh issue create`.
+
 1. **Read the item:** the issue and the examples the owner agreed at intake, or, for a private
    item, the brief in your prompt.
 2. **Check for drift.** Read the parts of the code the item touches and the docs that describe
