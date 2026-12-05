@@ -22,7 +22,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { FINISHED, LIMITS } from "./machine.mjs";
 import { validateWork } from "./models.mjs";
-import { engineHome, POOL_NAME } from "./store.mjs";
+import { DEFAULT_POOLS, engineHome, POOL_NAME, poolNames } from "./store.mjs";
 
 export const CONFIG = ".factory/config.mjs";
 
@@ -120,7 +120,7 @@ const KNOWN = {
   checks: ["built"],
   budget: ["item"],
   plan: ["factor"],
-  sessions: ["skills", "codeMode"],
+  sessions: ["skills", "codeMode", "resumeTrial"],
 };
 
 const isObj = (v) =>
@@ -426,29 +426,72 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   }
 
   // The project's checks: shell commands the engine runs in the item's workspace, in order, before
-  // it accepts `built` or `fixed` (checks.mjs). Each may name its `fix`, what to run to mend it.
+  // it accepts `built` or `fixed` (checks.mjs). Each may name its `fix`, what to run to mend it;
+  // its `slot`, the machine pool it takes a slot in while it runs (issue #215); and its `paths`,
+  // a regular expression of the files it covers, so it runs only when the branch changes one
+  // (issue #218). With neither, it runs every time, at once.
   const checksSection = section("checks", raw.checks);
   const built = [];
+  const SHAPE =
+    '{ run: "<shell command>", fix: "<shell command>", slot: "<pool>", paths: /<files>/ }';
+  // The pools a check may name: the machine's (its defaults and those the owner set) and those
+  // this config's `run` names, which have one slot until set.
+  const pools = () => {
+    let names = [];
+    try {
+      names = poolNames();
+    } catch {
+      names = Object.keys(DEFAULT_POOLS);
+    }
+    return [
+      ...new Set([
+        ...names,
+        ...Object.values(run)
+          .map((r) => r.slot)
+          .filter(Boolean),
+      ]),
+    ];
+  };
   if (checksSection.built !== undefined && checksSection.built !== null) {
     if (!Array.isArray(checksSection.built))
-      bad(
-        "checks.built",
-        'must be a list of { run: "<shell command>", fix: "<shell command>" }',
-      );
+      bad("checks.built", `must be a list of ${SHAPE}`);
     else
       checksSection.built.forEach((c, n) => {
         const at = `checks.built[${n}]`;
         if (!isObj(c)) {
-          bad(at, 'must be { run: "<shell command>", fix: "<shell command>" }');
+          bad(at, `must be ${SHAPE} (only run is needed)`);
           return;
         }
         for (const x of Object.keys(c))
-          if (!["run", "fix"].includes(x))
-            bad(`${at}.${x}`, "is not a setting (known: run, fix)");
+          if (!["run", "fix", "slot", "paths"].includes(x))
+            bad(
+              `${at}.${x}`,
+              "is not a setting (known: run, fix, slot, paths)",
+            );
         if (!isStr(c.run)) bad(`${at}.run`, "must be a shell command");
         if (c.fix !== undefined && c.fix !== null && !isStr(c.fix))
           bad(`${at}.fix`, "must be a shell command");
-        built.push({ run: c.run, fix: isStr(c.fix) ? c.fix : null });
+        let slot = null;
+        if (c.slot !== undefined && c.slot !== null) {
+          const known = pools();
+          if (typeof c.slot !== "string" || !known.includes(c.slot))
+            bad(
+              `${at}.slot`,
+              `must name a pool (pools: ${known.join(", ")}; got ${JSON.stringify(c.slot)})`,
+            );
+          else slot = c.slot;
+        }
+        // A global or sticky flag would make `test` remember where it stopped: dropped.
+        const paths = regex(`${at}.paths`, c.paths, null);
+        built.push({
+          run: c.run,
+          fix: isStr(c.fix) ? c.fix : null,
+          slot,
+          paths:
+            paths instanceof RegExp
+              ? new RegExp(paths.source, paths.flags.replace(/[gy]/g, ""))
+              : null,
+        });
       });
   }
 
@@ -556,7 +599,17 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   }
   if (sessions.codeMode !== undefined && typeof sessions.codeMode !== "boolean")
     bad("sessions.codeMode", "must be true or false");
-  config.sessions = { skills, codeMode: sessions.codeMode === true };
+  // A rebuild's resume trial (sessions.mjs, rebuildPath): on by default.
+  if (
+    sessions.resumeTrial !== undefined &&
+    typeof sessions.resumeTrial !== "boolean"
+  )
+    bad("sessions.resumeTrial", "must be true or false");
+  config.sessions = {
+    skills,
+    codeMode: sessions.codeMode === true,
+    resumeTrial: sessions.resumeTrial !== false,
+  };
   if (problems.length)
     throw new ConfigError(
       `${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`,

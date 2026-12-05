@@ -10,7 +10,9 @@ and send `fixed`. Otherwise:
 1. **Find the failure:** `gh pr checks <N>`, then `gh run view <run> --log-failed`. CI has two
    jobs (`.github/workflows/ci.yml`): `check` (typecheck, lint, format, tests, build) and `e2e`,
    both on the Node major in `.nvmrc`. Run tests locally on that Node: your prompt names its
-   install and how to put it first on the PATH.
+   install and how to put it first on the PATH. Run only the failing test files, in the
+   foreground with a timeout; never poll a background run, and don't run the whole suite:
+   `fixed` runs the checks.
 2. **Decide what it is:**
    - **A real failure:** fix the code. A formatting failure is fixed with `npx prettier --write <files>`. Re-run a failing e2e journey with `factory browser e2e <spec>` (Chromium can't
      start in your sandbox). The guard stops you editing tests (`tests/`, `e2e/`, any `*.test.*`
