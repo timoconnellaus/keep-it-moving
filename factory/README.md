@@ -706,8 +706,9 @@ without one, and the item then runs on the defaults.
 Each item has a budget: what its sessions may cost, in list dollars (`budget.item`, default $30,
 about three times the median merged item on 2026-12-04: $7.56 for kim, $9.64 for Composable OS).
 The cost is read from the transcripts of every session in the item's workspace, subagents included
-(`tokens.mjs`, `workspaceCost`), priced at the published API rates in `PRICES`, cache reads
-included; it is what the work would cost at list price, not what the account pays. The
+(`tokens.mjs`, `workspaceCost`), each message (by its id) once across them, so a resumed session's
+copy of the earlier messages costs nothing again; priced at the published API rates in `PRICES`,
+cache reads included; it is what the work would cost at list price, not what the account pays. The
 measures ("Measures") price the same tokens at plan rates instead: list dollars × `plan.factor`.
 
 - **Checked on every station change** to a station with a session (`budget.mjs`; `event`, and
@@ -899,7 +900,12 @@ The run's full log, every step, stays in the home (`runs/`), closed to the verif
 - **No session changes its own Claude settings.**
 - **`factory` and `gh` run as plain commands**, which run outside the sandbox: a compound call
   would run inside it and fail, so the guard refuses it with the reason, adding that nothing in the
-  command ran, not even a file it would have written.
+  command ran, not even a file it would have written. A backtick anywhere in the call, even
+  quoted or escaped, makes it compound too, so the guard refuses it, saying nothing was sent:
+  `factory event <id> <type> --detail-file <path>` takes the detail from a file, exactly as
+  written, for Markdown with backticks (which the guard refuses in a command line), and gh's
+  `--body-file <path>` does the same for a PR or comment body. A path in the hidden home is
+  refused, and so are `--detail` and `--detail-file` together.
 - **A red main stops the line** (`factory line stop`).
 - **Browser and heavy work runs through the factory.** Chromium can't start in a session's
   sandbox (it registers a macOS service at launch), and many sessions running heavy tests at
@@ -1087,7 +1093,9 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 
 - **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, and a finished item's records
   kept at its clean-up in `times/<item>.sessions.json`, over every item in the
-  state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
+  state, merged or not; each transcript found as `transcriptOf` finds it, and counted once; each
+  message, by its id, once per item, the sessions taken in start order, so what a resumed session
+  copied counts under the first session, its model, role and rework), by
   kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
   `haiku`; an advisor's turns on its own model), role, and rework or first-time work
   (`measures.mjs`, `isRework`: a builder after a verify or design failure, a walkthrough comment
@@ -1097,11 +1105,12 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   In `factory measures --json` as `tokens` (`total`, `byItem`, `byModel`, `byRole`, `byRework`,
   each `{ input, cacheWrite, cacheRead, output, cost }`, and `sessions`: one
   `{ item, role, station, sessionId, startedAt, resumed, cost }` per session found, `resumed` the
-  session it resumed or null); the plain print has a tokens line.
+  session it resumed or null; a resumed session's `cost` is of its own new messages only); the
+  plain print has a tokens line.
 - **Rebuilds, resumed against fresh** (`measures.mjs`, `rebuildTotals`, for the resume trial in
   "Sessions"): over every item, a rebuild session is a builder session that started after an
   earlier one of its item, `resumed` when its record names the session it resumed, else `fresh`.
-  Each row: `count`, `meanCost` (plan-rate dollars), `meanToMerge` (for rebuilds whose item
+  Each row: `count`, `meanCost` (plan-rate dollars, a resumed session's without the copied messages), `meanToMerge` (for rebuilds whose item
   merged: every session of it from the rebuild on), and `bouncedAgain` (the share whose item went
   back to its builder after the rebuild started). In `--json` as
   `rebuilds: { resumed, fresh }`; the plain print:
@@ -1145,6 +1154,7 @@ factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
+factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markdown with backticks, from a file
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it
@@ -1255,8 +1265,8 @@ truth:
   and the gates. A push that fails never stops the line; it is logged.
 - **Each item's time and tokens** go with it: when it started (its first event), when it reached
   done or dropped, and the tokens its sessions used (`tokens.mjs`: the transcripts of every
-  session run in its workspace, each counted once; input, cache writes and output, not cache
-  reads, which re-read the same context every turn).
+  session run in its workspace, each message once across them; input, cache writes, cache reads
+  and output).
 - **Gates** are the factory's own: a walkthrough gate (the recording in parts, at each width,
   with its scenes and their checks) and a mockup gate (the designer's options in rounds, with
   the critic's scores and pick), and a decision gate for any other item held for the owner (why

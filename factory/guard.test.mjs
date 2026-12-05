@@ -201,11 +201,11 @@ test("factory and gh must be called plainly, so they run outside the sandbox", (
   // #242: a backtick or $( even inside quotes runs the call sandboxed.
   assert.match(
     compoundCall('factory event x verify-fail --detail "the \\`kind\\` enum"'),
-    /without backticks/,
+    /nothing was sent/i,
   );
   assert.match(
     compoundCall('factory event x blocked --detail "see $(date)"'),
-    /without backticks/,
+    /without \$\(/,
   );
   assert.equal(
     compoundCall(
@@ -214,6 +214,36 @@ test("factory and gh must be called plainly, so they run outside the sandbox", (
     null,
   );
   assert.match(compoundCall("factory status > out.txt"), /plain command/);
+});
+
+test("a factory or gh call with a backtick is refused, naming --detail-file and --body-file (#189)", () => {
+  const calls = [
+    "factory event x verify-fail --summary s --detail `kind`",
+    "factory event x verify-fail --summary s --detail 'the `kind` enum'",
+    'factory event x verify-fail --summary s --detail "the \\`kind\\` enum"',
+    "gh pr comment 5 --body 'see `npm test`'",
+    'gh pr create --title t --body "run `npm test`"',
+  ];
+  for (const c of calls) {
+    const r = compoundCall(c);
+    assert.match(r, /nothing was sent/i, c);
+    assert.match(r, /--detail-file/, c);
+    assert.match(r, /--body-file/, c);
+  }
+  // A plain call with no backtick passes, the file flags included.
+  assert.equal(
+    compoundCall(
+      "factory event x verify-fail --summary s --detail-file notes.md",
+    ),
+    null,
+  );
+  assert.equal(
+    compoundCall("gh pr create --title t --body-file body.md"),
+    null,
+  );
+  // A compound call is still refused as one.
+  assert.match(compoundCall("cd /w && factory status x"), /plain command/);
+  assert.match(compoundCall("factory status x | grep `y`"), /plain command/);
 });
 
 test("a wildcard is matched against the home's path, never expanded on the disk", () => {

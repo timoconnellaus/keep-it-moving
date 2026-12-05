@@ -142,11 +142,16 @@ export function compoundCall(command) {
     .replace(/'[^']*'/g, "''")
     .replace(/"(?:[^"\\]|\\.)*"/g, '""');
   if (!/(^|[;&|(`]\s*|\$\(\s*)(factory|gh)\s/.test(bare)) return null;
-  const plain = /^\s*(factory|gh)\s/.test(bare) && !/[;&|<>`]|\$\(/.test(bare);
-  // A backtick or `$(` anywhere, even quoted or escaped, makes Claude Code's sandbox treat the
-  // call as compound and run it sandboxed (i150's verdict failed with EPERM on the state file, #242).
-  if (plain && /`|\$\(/.test(String(command)))
-    return "Write `factory` and `gh` text without backticks or $( anywhere, even quoted or escaped: with one, the call runs inside the sandbox and fails. Name code in plain words or single quotes ('kind'). Nothing in this command ran.";
+  const lead = /^\s*(factory|gh)\s/.test(bare);
+  const plain = lead && !/[;&|<>`]|\$\(/.test(bare);
+  // A backtick anywhere, raw, quoted or escaped, makes Claude Code's sandbox treat the call as
+  // compound and run it sandboxed (i150's verdict failed with EPERM on the state file, #242). The
+  // text is usually Markdown naming code, so point at the file flags: the session resends the
+  // real text from a file rather than trying the command out (#189).
+  if (lead && /`/.test(String(command)) && !/[;&|<>]|\$\(/.test(bare))
+    return "Nothing was sent: a backtick anywhere in a `factory` or `gh` call, even quoted or escaped, runs it inside the sandbox, where it fails. Put the Markdown in a file in this workspace and pass it: `factory event ... --detail-file <path>` for factory, `--body-file <path>` for gh (gh pr create, gh pr comment, gh issue comment). Resend the real text that way; nothing in this command ran.";
+  if (plain && /\$\(/.test(String(command)))
+    return "Write `factory` and `gh` text without $( anywhere, even quoted or escaped: with one, the call runs inside the sandbox and fails. Put the text in a file and pass it with --detail-file <path> (factory) or --body-file <path> (gh). Nothing in this command ran.";
   return plain
     ? null
     : "Run `factory` and `gh` as a plain command, on their own: no cd, pipe, redirect, `;`, `&&` or `$(...)`. Only a plain call runs outside the sandbox; this one would fail inside it. The commands already run in this workspace. Nothing in this command ran, including any file it would have written.";

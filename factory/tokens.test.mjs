@@ -51,6 +51,37 @@ test("a workspace's sessions, each counted once across roots, with subagents", (
   assert.equal(workspaceTokens(null, { roots: [a] }), null);
 });
 
+test("a resumed session's copied messages count once, in tokens and cost", async () => {
+  const { workspaceCost, countCost } = await import("./tokens.mjs");
+  const ws = "/Users/x/orca/workspaces/composable-os/factory-i2";
+  const a = mkdtempSync(join(tmpdir(), "tok-r-"));
+  const b = mkdtempSync(join(tmpdir(), "tok-s-"));
+  for (const root of [a, b])
+    mkdirSync(join(root, projectDir(ws)), { recursive: true });
+  const anon = JSON.stringify({ message: { usage: u } });
+  writeFileSync(
+    join(a, projectDir(ws), "s1.jsonl"),
+    [line("m1", u), line("m2", u), anon].join("\n"),
+  );
+  // The resume, in another root, and a copy of the first session there too.
+  writeFileSync(
+    join(b, projectDir(ws), "s2.jsonl"),
+    [line("m1", u), line("m2", u), line("m3", u)].join("\n"),
+  );
+  writeFileSync(
+    join(b, projectDir(ws), "s1.jsonl"),
+    [line("m1", u), anon].join("\n"),
+  );
+  const distinct = ["m1", "m2", "m3", "m4"].map((id) => line(id, u));
+  const roots = [a, b];
+  // Twice: the second call reads the cached parses.
+  for (let n = 0; n < 2; n++) {
+    assert.equal(workspaceTokens(ws, { roots }), 4 * 5111);
+    const cost = workspaceCost(ws, { roots });
+    assert.ok(Math.abs(cost - countCost(distinct.join("\n"))) < 1e-9);
+  }
+});
+
 test("an advisor's turns count on the advisor's model, though the message's totals leave them out", async () => {
   const { countCost } = await import("./tokens.mjs");
   // From a real `claude --advisor opus` run (2026-12-04): Sonnet's message, Opus's advice inside.
