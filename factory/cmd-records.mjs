@@ -135,6 +135,18 @@ export const recordCommands = {
         )
         .join("")}`;
     };
+    // Resumed against fresh rebuilds (measures.mjs, rebuildTotals).
+    const rebuildLines = (r) => {
+      if (!r.resumed.count && !r.fresh.count)
+        return "rebuilds (resumed vs fresh): no rebuilds yet";
+      const usd = (c) => (c === null ? "-" : `$${c.toFixed(2)}`);
+      return `rebuilds (resumed vs fresh, at plan rates)${["resumed", "fresh"]
+        .map(
+          (k) =>
+            `\n  ${k.padEnd(7)}  ${r[k].count} · mean ${usd(r[k].meanCost)} a rebuild · mean ${usd(r[k].meanToMerge)} to merge · bounced again ${r[k].bouncedAgain}`,
+        )
+        .join("")}`;
+    };
     const m = gatherMeasures(load());
     if (f.json) return console.log(JSON.stringify(m, null, 2));
     console.log(`Last ${m.window} merged items
@@ -162,7 +174,9 @@ time at each station${Object.entries(m.time.byStation)
         ([st, t]) =>
           `\n  ${st.padEnd(12)} working ${minutes(t.working)} · waiting for the owner ${minutes(t.owner)} · waiting for a slot ${minutes(t.slot)} · idle ${minutes(t.idle)}`,
       )
-      .join("")}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}`);
+      .join(
+        "",
+      )}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}${m.rebuilds ? `\n${rebuildLines(m.rebuilds)}` : ""}`);
   },
 
   status(f) {

@@ -16,6 +16,7 @@ import {
   mockupRoundOf,
   openMockupGate,
   openWalkthroughGate,
+  pushKim,
 } from "./floor.mjs";
 import { launch, ROLE_EVENTS, ROLE_MODEL } from "./launch.mjs";
 import { budgetHold, print } from "./line.mjs";
@@ -47,7 +48,9 @@ import {
   targetProblem,
   walkthroughProblem,
 } from "./scenarios.mjs";
-import { home, itemAt, load, paths, save } from "./store.mjs";
+import { home, itemAt, load, paths, save, shared } from "./store.mjs";
+import { takePoolSlot } from "./slots.mjs";
+import { recordAtStation } from "./times.mjs";
 import {
   adoptScenarios,
   FormatError,
@@ -458,6 +461,38 @@ export const itemCommands = {
       const failed = runChecks(P.checks.built, {
         cwd: item.worktree,
         home: home(),
+        main: P.mainBranch,
+        // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
+        // who waits, and the wait is the item's time at its station (times.mjs).
+        take: (pool, check) => {
+          const show = () => {
+            try {
+              pushKim(load());
+            } catch {
+              // pushKim logs its own failures.
+            }
+          };
+          const slot = takePoolSlot(pool, {
+            label: `${P.name} ${item.id} ${type} check: ${check.run}`,
+            state: load(),
+            waiting: show,
+          });
+          if (slot.waited) {
+            show();
+            recordAtStation(
+              shared(),
+              item.id,
+              "slot",
+              slot.waitedFrom,
+              slot.at,
+              {
+                pool,
+                run: check.run,
+              },
+            );
+          }
+          return slot;
+        },
       });
       if (failed) throw new TransitionError(checkRefusal(type, failed));
     }

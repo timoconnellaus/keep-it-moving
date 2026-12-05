@@ -148,7 +148,14 @@ export default {
   ci: { workflow: "ci.yml" },
   deploy: { run: "npm ci && npm run deploy" },
   checks: {
-    built: [{ run: "npm run api -- --check", fix: "npm run api" }],
+    built: [
+      { run: "npm run api -- --check", fix: "npm run api" },
+      {
+        run: "npm test",
+        slot: "heavy",
+        paths: /^(src|tests)\/|^package\.json$/,
+      },
+    ],
   },
 };
 ```
@@ -175,11 +182,12 @@ export default {
 | `guard.tests`                                  | which files are tests, which the CI fixer may not edit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `.test.`, `.spec.`, `e2e/`, `test/`...                                                         |
 | `ci.workflow`                                  | the workflow whose runs on the main branch are its health                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | every workflow                                                                                 |
 | `deploy.run`                                   | the shell command that deploys the project, run from a clean checkout of the main branch when the owner presses Deploy ("Deploys"). Set, a merged item waits at Deployable until a deploy succeeds; with no `deploy`, merging is done.                                                                                                                                                                                                                                                                                                     | none                                                                                           |
-| `checks.built`                                 | `[{ run, fix }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built")                                                                                                                                                                                                                                                                                                                                                                                           | none                                                                                           |
+| `checks.built`                                 | `[{ run, fix, slot, paths }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built"). `slot` names the machine pool a check takes a slot in while it runs; `paths`, a regular expression of the files it covers, makes it run only when the branch changes one. A check with neither runs every time, at once.                                                                                                                                                    | none                                                                                           |
 | `models.byWork`, `models.bySize`               | the model for each station by the item's work, as the contract tags it at `contract-ok` (`--kind screens\|risky\|routine\|docs`, `--size small\|normal\|large`): `byWork` by kind, `{ routine: { builder: "opus", small: { builder: "sonnet", advisor: "opus" } } }` (a row per size inside a kind wins over the kind's own), then `bySize`, which may only raise a model (`{ large: { builder: "opus" } }`). Stations: `designer`, `design`, `builder`, `advisor` (the builder's), `verifier`, `judge`, `reverify`, `ci-fixer` ("Models") | none: every station on `models.roles`                                                          |
 | `models.effort`                                | each role's reasoning effort (`low` to `max`), passed to `orca agent launch --effort`; `null` leaves a role at Orca's default                                                                                                                                                                                                                                                                                                                                                                                                              | `ci-fixer`, `retro` and `reverify` low, the rest Orca's default (medium)                       |
 | `sessions.skills`                              | the project's own skills (its `.claude/skills`) a factory session may see; no other skill is ever listed ("Sessions")                                                                                                                                                                                                                                                                                                                                                                                                                      | all of the project's                                                                           |
 | `sessions.codeMode`                            | Claude Code's experimental code mode for factory sessions: each tool its REPL calls reaches the guard and the permissions as that tool, so the guard holds (measured 2026-12-04)                                                                                                                                                                                                                                                                                                                                                           | false                                                                                          |
+| `sessions.resumeTrial`                         | the resume trial: an even-numbered item's first rebuild starts fresh even when it could resume, to compare the two in the measures ("Sessions")                                                                                                                                                                                                                                                                                                                                                                                            | true                                                                                           |
 | `ci.fixRounds`                                 | how many CI fix rounds an item gets without CI passing before it is held for the coordinator as a factory problem ("Stations")                                                                                                                                                                                                                                                                                                                                                                                                             | 2                                                                                              |
 | `budget.item`                                  | what one item's sessions may cost, in list dollars, before the item is held for the coordinator ("Budget")                                                                                                                                                                                                                                                                                                                                                                                                                                 | 30                                                                                             |
 | `plan.factor`                                  | what the account pays per list dollar on its plan: the measures' token costs are list dollars × this ("Measures")                                                                                                                                                                                                                                                                                                                                                                                                                          | 0.045                                                                                          |
@@ -650,11 +658,26 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
 - **A failure refuses the event:** it exits non-zero, the item stays at its station, and nothing is
   saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it) and
   the end of its output. Fix it, commit, and send the event again.
+- **A check may take a slot** (`slot: "heavy"`, issue #215): it waits for a free slot in that
+  machine pool ("Slots and sessions") before it runs, saying so once (`waiting for a heavy slot`),
+  and frees it when it ends, passed, failed or not started. The floor shows it waiting, and the wait
+  is the item's time at its station. With twenty items at once, the whole suite then runs only as
+  many at a time as the pool has slots. A pool the machine doesn't have (nor the config's `run`
+  names) is refused, naming the pools.
+- **A check may name the paths it covers** (`paths: /^(src|tests)\//`, issue #218): a regular
+  expression, as `guard.tests` and `screens.checks.files`, tested against each file the branch
+  changes, as git names them from the repository's root. Those are the files changed since the
+  branch's merge-base with `origin/<mainBranch>` (the local branch when there is no remote one),
+  committed or not, and untracked files. When none matches, the check is skipped, with one line
+  saying so (`skipped check npm test: the branch changes no file it covers (…)`). A check with no
+  `paths` always runs; when git can't say what changed, every check runs. CI still runs
+  everything.
 - **`--skip-checks`** lets an event through without them. Only the coordinator or the owner may
   use it, from outside every item's workspace, and the item's history keeps it (kim shows "checks
   skipped").
 
-A project with no `checks.built` is unchanged.
+A project with no `checks.built` is unchanged, and a check with no `slot` or `paths` runs as it
+always did.
 
 **What runs under the checks' sandbox.** Its profile allows everything but the factory's home, so a
 project's whole test suite can run there (kim's `npm test`, whose CLI tests can't run in a session's
@@ -818,7 +841,8 @@ slots browser <n>`. A run with no free slot waits, saying so once (`waiting for 
   session runs them with `factory run <name> [args]`; a scenario run gives each step the slot of
   the command it runs (a walkthrough takes a browser slot), for as long as that step runs. A
   project that names no slotted command keeps the old rule: its whole scenario run holds a
-  browser slot.
+  browser slot. A check before built with a `slot` takes one for as long as it runs ("Checks
+  before built").
 - **Sessions:** `factory sessions <n>` (20 to start) caps the items every installed project works
   at once, together (an item counts from its start until it is finished: merged and waiting at
   Deployable, done or dropped, as for `parallel`). Feed, `next`
@@ -974,7 +998,8 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   a `product` hold (anything but `reclass`) carries `answerMs`, how long the owner took, and
   `holdsOf` gives it on each answered hold.
 
-- **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, over every item in the
+- **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, and a finished item's records
+  kept at its clean-up in `times/<item>.sessions.json`, over every item in the
   state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
   kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
   `haiku`; an advisor's turns on its own model), role, and rework or first-time work
@@ -983,7 +1008,24 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   plan rates (`tokens.mjs`, `planCost`): the list rates in `PRICES` × `plan.factor` (default
   0.045, `PLAN_FACTOR`: what a subscription pays per list dollar), not the budget's list dollars.
   In `factory measures --json` as `tokens` (`total`, `byItem`, `byModel`, `byRole`, `byRework`,
-  each `{ input, cacheWrite, cacheRead, output, cost }`); the plain print has a tokens line.
+  each `{ input, cacheWrite, cacheRead, output, cost }`, and `sessions`: one
+  `{ item, role, station, sessionId, startedAt, resumed, cost }` per session found, `resumed` the
+  session it resumed or null); the plain print has a tokens line.
+- **Rebuilds, resumed against fresh** (`measures.mjs`, `rebuildTotals`, for the resume trial in
+  "Sessions"): over every item, a rebuild session is a builder session that started after an
+  earlier one of its item, `resumed` when its record names the session it resumed, else `fresh`.
+  Each row: `count`, `meanCost` (plan-rate dollars), `meanToMerge` (for rebuilds whose item
+  merged: every session of it from the rebuild on), and `bouncedAgain` (the share whose item went
+  back to its builder after the rebuild started). In `--json` as
+  `rebuilds: { resumed, fresh }`; the plain print:
+
+  ```
+  rebuilds (resumed vs fresh, at plan rates)
+    resumed  6 · mean $1.50 a rebuild · mean $1.75 to merge · bounced again 33%
+    fresh    5 · mean $3.00 a rebuild · mean $3.50 to merge · bounced again 20%
+  ```
+
+  or `rebuilds (resumed vs fresh): no rebuilds yet`.
 
 ## Commands
 
@@ -1050,7 +1092,13 @@ half of it the owner's own setup):
   with `--fork-session`, under Orca's new session id) if its context was under 120k tokens and it
   spoke within 55 minutes (the prompt cache's life; past it a resume rewrites the whole context at
   the hour's price). Its prompt is then only why it was called. Otherwise it starts fresh, told to
-  read `notes.md` first.
+  read `notes.md` first. **The resume trial** (`sessions.mjs`, `rebuildPath`; on unless
+  `sessions.resumeTrial: false`): on an item's first rebuild, an item whose id number is even
+  (`i152`) starts fresh even when its last session is resumable, so the measures can compare the
+  two ("Measures", rebuilds). Each rebuild adds a `rebuild` entry to the item's history, saying
+  the path and why (`builder resumes its last session`, `rebuild starts fresh: resume trial`, or
+  `rebuild starts fresh: ` and why it couldn't resume), with `resumed`, `resume` (the session, or
+  null) and `trial`; an item with one already is past its first rebuild.
 
 ## Sessions in kim
 
