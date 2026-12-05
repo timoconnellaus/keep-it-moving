@@ -638,7 +638,9 @@ function transition(item, e) {
 // Which item goes next: bugs, then factory fixes from a retro, then items marked urgent, then
 // stages in the owner's ranking (unranked stages after, by number), then step number. A step
 // another stage waits on (`pulls`, from plan.mjs) takes that stage's rank and goes before its
-// own steps.
+// own steps. Items that tie on all that and came from issues go oldest issue (lowest number)
+// first, whatever order they came in (`gh issue list` gives newest first), so a filed fix is
+// never passed over by newer ones. Items without an issue number keep their order.
 export function order(items, ranking = [], pulls = {}) {
   // A step pulled for an issue (its pull is "#<n>", plan.mjs) goes before every ranked stage.
   const pos = (stage) =>
@@ -672,7 +674,9 @@ export function order(items, ranking = [], pulls = {}) {
     const rb = rank(b);
     for (let k = 0; k < ra.length; k++)
       if (ra[k] !== rb[k]) return ra[k] - rb[k];
-    return 0;
+    const ia = a.source?.issue;
+    const ib = b.source?.issue;
+    return ia !== undefined && ib !== undefined ? ia - ib : 0;
   });
 }
 

@@ -177,6 +177,31 @@ test("order: bugs, factory fixes, urgent, the owner's ranking, then stage number
   );
 });
 
+test("order: issues that tie go oldest issue first, whatever order they came in", () => {
+  const mk = (n, kind, urgent = false) => ({
+    ...newItem({ id: `i${n}`, kind, title: `i${n}`, source: { issue: n } }),
+    urgent,
+  });
+  const items = [
+    mk(160, "change"),
+    mk(158, "factory"),
+    mk(157, "change"),
+    mk(155, "factory"),
+    mk(159, "bug"),
+    mk(150, "change", true),
+    mk(154, "bug"),
+    mk(149, "change"),
+  ];
+  assert.deepEqual(
+    order(items).map((i) => i.id),
+    ["i154", "i159", "i155", "i158", "i150", "i149", "i157", "i160"],
+  );
+  assert.deepEqual(
+    order([...items].reverse()).map((i) => i.id),
+    ["i154", "i159", "i155", "i158", "i150", "i149", "i157", "i160"],
+  );
+});
+
 test("role follows the station", () => {
   assert.equal(role({ station: "contract" }), "contract");
   assert.equal(role({ station: "build" }), "builder");
