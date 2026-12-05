@@ -10,11 +10,16 @@ import { deploy } from "./deploy.mjs";
 import { checkEngine, sessionBar, takeHeld } from "./engine-fresh.mjs";
 import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
-import { sweepSessions } from "./launch.mjs";
+import { stopItemSessions, sweepSessions } from "./launch.mjs";
 import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
-import { apply, closeComment, role } from "./machine.mjs";
+import { apply, closeComment, isOffFeed, role } from "./machine.mjs";
 import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
-import { dropIfClosed, specWaits, stagesFromMain } from "./queue.mjs";
+import {
+  dropIfClosed,
+  feedLabel,
+  specWaits,
+  stagesFromMain,
+} from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, peek, save, shared, update } from "./store.mjs";
 import { isLive, readRecords } from "./sessions.mjs";
@@ -252,6 +257,37 @@ export const heartbeatCommands = {
     // carries on at its station by itself, and its history says so.
     // Items whose session a stale engine refused get it once the engine is up to date.
     const again = new Set(sessionBar(s) ? [] : takeHeld());
+    // An issue item whose `factory` label was taken off is held where it is (issue #193), and
+    // every live session of it stopped; put back, the hold ends and its station's session is
+    // launched again. A queued one just stays queued (feed and start pass it over), and one whose
+    // labels can't be read is left as it is this beat.
+    for (const item of open(s).filter(
+      (i) => i.station !== "queued" && i.source?.issue !== undefined,
+    )) {
+      const { onFeed, error } = feedLabel(item.source.issue);
+      if (error) {
+        console.error(
+          `(couldn't read ${item.id}'s labels on issue #${item.source.issue}: ${error})`,
+        );
+        continue;
+      }
+      const held = isOffFeed(item);
+      if (onFeed === held) {
+        const n = item.source.issue;
+        s.items[item.id] = apply(item, {
+          type: onFeed ? "on-feed" : "off-feed",
+          detail: onFeed
+            ? `issue #${n} has the factory label again`
+            : `issue #${n} has no factory label`,
+        });
+        console.log(print(s.items[item.id]));
+        if (onFeed) again.add(item.id);
+        else
+          stopItemSessions(item.id, {
+            why: `${item.id} is taken off the feed`,
+          });
+      }
+    }
     // An item whose CI fixer found main red waits; once main's latest run is green, its fixer
     // runs again (once).
     for (const id of wakeMainRed(s, main)) again.add(id);
