@@ -568,7 +568,15 @@ export const itemCommands = {
         skipChecks: skipChecks || null,
         summary: summary?.slice(0, 500),
         // Who found the scenarios wrong, for the contract's prompt.
-        by: type === "scenarios-wrong" && caller ? role(caller) : null,
+        // The engine's own scenario run at verify sends it with `by: "engine"` (i52).
+        by:
+          type !== "scenarios-wrong"
+            ? null
+            : caller
+              ? role(caller)
+              : f.by === "engine"
+                ? "engine"
+                : null,
         // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
         factory: type === "blocked" && cls === "factory" ? true : null,
         issue: issues[0] ?? null,
