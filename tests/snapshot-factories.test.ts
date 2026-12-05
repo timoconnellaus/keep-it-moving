@@ -80,3 +80,34 @@ describe("parallel.changed with a factory", () => {
     ).toEqual([{ to: 2 }, { to: 4, factory: "web" }]);
   });
 });
+
+describe("the owner's number for each factory", () => {
+  it("keeps each factory's number apart from the others and from the line's", async () => {
+    const harness = hubHarness();
+    cleanups.push(() => harness.sql.close());
+    const call = (method: string, url: string, payload?: unknown) =>
+      harness.app.inject({ method, url, payload });
+    const created = await call("POST", "/api/sessions/factories", {
+      title: "kim",
+      origin: { projectKey: "github.com/example/factories-owner" },
+    });
+    const id = created.json().id as string;
+    const url = `/api/browser/factories/${id}/parallel`;
+    await call("POST", url, { to: 3, factory: "fast" });
+    const set = await call("POST", url, { to: 5, factory: "main" });
+    await call("POST", url, { to: 6, factory: "fast" });
+    const view = (await call("GET", `/api/browser/factories/${id}`)).json() as {
+      ownerParallel: unknown;
+      ownerParallels: Record<string, { to: number; at: string }>;
+    };
+    expect(view.ownerParallel).toBeNull();
+    expect(view.ownerParallels).toEqual({
+      main: { to: 5, at: set.json().at },
+      fast: { to: 6, at: expect.any(String) },
+    });
+    await call("POST", url, { to: 2 });
+    const after = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(after.ownerParallel).toMatchObject({ to: 2 });
+    expect(Object.keys(after.ownerParallels).sort()).toEqual(["fast", "main"]);
+  });
+});

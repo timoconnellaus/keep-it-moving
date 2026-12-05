@@ -127,6 +127,74 @@ export function parallelView(
   };
 }
 
+/** One of the project's factories, as the snapshot lists them. */
+export type FactoryLine = FactorySnapshot["factories"][number];
+
+/**
+ * The factories the floor draws one region each for: two or more. One
+ * factory (or none, from an older engine) is the floor as it always was.
+ */
+export const floorFactories = (
+  state: Pick<FactorySnapshot, "factories"> | null,
+): FactoryLine[] =>
+  state && state.factories.length > 1 ? state.factories : [];
+
+/** The items a factory works: those whose `factory` is its id. */
+export const itemsOfFactory = (
+  state: Pick<FactorySnapshot, "items">,
+  factory: string,
+): FactorySnapshot["items"] =>
+  state.items.filter((item) => item.factory === factory);
+
+/**
+ * The stations a factory's region draws: the ones it lists, with the floor's
+ * queued and finished stations, as `floorStations` draws them for its items.
+ */
+export function factoryStations(
+  state: FactorySnapshot,
+  factory: FactoryLine,
+): Station[] {
+  const listed = new Set(factory.stations);
+  return floorStations({
+    ...state,
+    items: itemsOfFactory(state, factory.id),
+  }).filter(
+    (station) =>
+      station.terminal ||
+      station === state.stations[0] ||
+      listed.has(station.id),
+  );
+}
+
+/**
+ * A factory's own number at a time: the owner's number for it is pending
+ * until the snapshot gives the factory that number.
+ */
+export function factoryParallelView(
+  view: Pick<FactoryView, "state"> & {
+    ownerParallels?: FactorySummary["ownerParallels"];
+  },
+  factory: FactoryLine,
+): ParallelView {
+  const owner = view.ownerParallels?.[factory.id] ?? null;
+  const pending = owner && owner.to !== factory.parallel ? owner.to : null;
+  const wanted = pending ?? factory.parallel;
+  const backlog = (view.state?.items ?? []).filter(
+    (item) => item.factory === factory.id && item.station === "queued",
+  ).length;
+  const running = factory.working;
+  const cap = view.state?.machine?.sessions?.max ?? null;
+  return {
+    now: factory.parallel,
+    pending,
+    wanted,
+    running,
+    backlog,
+    draining: running > factory.parallel ? running - factory.parallel : null,
+    machineCap: cap !== null && cap > 0 && cap < wanted ? cap : null,
+  };
+}
+
 /**
  * What saving `to` would do, said before the owner saves it: items starting
  * from the backlog, or the running ones carrying on. Null when nothing to say.
