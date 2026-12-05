@@ -1098,11 +1098,12 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   In `factory measures --json` as `tokens` (`total`, `byItem`, `byModel`, `byRole`, `byRework`,
   each `{ input, cacheWrite, cacheRead, output, cost }`, and `sessions`: one
   `{ item, role, station, sessionId, startedAt, resumed, cost }` per session found, `resumed` the
-  session it resumed or null); the plain print has a tokens line.
+  session it resumed or null; a resumed session's `cost` is of its own new messages only); the
+  plain print has a tokens line.
 - **Rebuilds, resumed against fresh** (`measures.mjs`, `rebuildTotals`, for the resume trial in
   "Sessions"): over every item, a rebuild session is a builder session that started after an
   earlier one of its item, `resumed` when its record names the session it resumed, else `fresh`.
-  Each row: `count`, `meanCost` (plan-rate dollars), `meanToMerge` (for rebuilds whose item
+  Each row: `count`, `meanCost` (plan-rate dollars, a resumed session's without the copied messages), `meanToMerge` (for rebuilds whose item
   merged: every session of it from the rebuild on), and `bouncedAgain` (the share whose item went
   back to its builder after the rebuild started). In `--json` as
   `rebuilds: { resumed, fresh }`; the plain print:
