@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { P, ROOT } from "./context.mjs";
 import { MAIN_CHECKOUT } from "./queue.mjs";
 import { mainCheckout } from "./stages.mjs";
-import { engineHome, load, shared } from "./store.mjs";
+import { engineHome, paths, shared } from "./store.mjs";
 
 export const engineFile = () => join(engineHome(), "engine.json");
 const short = (sha) => (sha ? String(sha).slice(0, 7) : "unknown");
@@ -59,10 +59,19 @@ export function writeEngineRecord(record) {
   writeFileSync(engineFile(), `${JSON.stringify(record, null, 2)}\n`);
 }
 
+// The saved state, read without load(): load() resets the merge base of the command's save.
+function savedState() {
+  try {
+    return JSON.parse(readFileSync(paths.state(), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 // Why no session may start now, or null. `s.engineMain` is what the last reconcile saw on
 // origin/<main> (a project whose main has no factory/ has none): while the installed engine's
 // tree isn't that one, nothing starts.
-export function sessionBar(s = load()) {
+export function sessionBar(s = savedState()) {
   const main = s?.engineMain;
   if (!main?.tree) return null;
   const installed = installedEngine();
