@@ -42,7 +42,8 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   widths beside the agreed mockup. Match it, or list each departure and why in the PR body. Never
   drop one of its rules or parts silently.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
-  `npm test` and `npm run build`. Run e2e only for the specs you touched.
+  `npm test` and `npm run build`, on CI's Node (`.nvmrc`: your prompt names its install and how to
+  put it first on the PATH). Run e2e only for the specs you touched.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
   sandbox, and the machine runs only two browsers at once for every session and project, so the
   factory waits for a free browser slot, then runs it in your workspace under its own sandbox:
