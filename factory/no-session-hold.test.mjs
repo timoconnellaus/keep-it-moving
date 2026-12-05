@@ -1,10 +1,10 @@
 // The heartbeat's no-session check (i185): an item at a station with a session, not held, with no
 // live session of its role, is noted at one beat and held as a factory problem at the next.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { writeRecord } from "./sessions.mjs";
 import { itemAt } from "./test-helpers.mjs";
@@ -112,4 +112,44 @@ test("a failure to file the fix issue still holds the item, and the reconcile su
   }
   assert.equal(p.state().waiting.class, "factory");
   assert.match(p.state().waiting.reason, /no session at build/);
+});
+
+test("an item at verify is not held while the engine's scenario run is alive, and is held once it is gone", () => {
+  const p = at("verify");
+  const mark = join(p.dir, "hidden", "runs", `${p.id}.verify-run.json`);
+  mkdirSync(dirname(mark), { recursive: true });
+  writeFileSync(mark, JSON.stringify({ pid: liveSession() }));
+  beat(p);
+  beat(p);
+  assert.equal(p.state().waiting, null);
+  assert.equal(p.state().noSession, undefined);
+  assert.equal(holds(p), 0);
+  // The run's process is gone (a pid that has exited): two beats hold it.
+  writeFileSync(
+    mark,
+    JSON.stringify({ pid: spawnSync(process.execPath, ["-e", ""]).pid }),
+  );
+  beat(p);
+  assert.equal(p.state().waiting, null);
+  beat(p);
+  assert.equal(p.state().waiting.class, "factory");
+  assert.match(p.state().waiting.reason, /no session at verify/);
+  assert.equal(holds(p), 1);
+});
+
+test("a live session of another role does not keep an item from being held", () => {
+  const p = at("contract");
+  writeRecord(join(p.dir, "state"), {
+    item: p.id,
+    role: "builder",
+    station: "build",
+    pid: liveSession(),
+    startedAt: new Date().toISOString(),
+  });
+  beat(p);
+  assert.equal(p.state().noSession.station, "contract");
+  beat(p);
+  assert.equal(p.state().waiting.class, "factory");
+  assert.match(p.state().waiting.reason, /no session at contract/);
+  assert.equal(holds(p), 1);
 });
