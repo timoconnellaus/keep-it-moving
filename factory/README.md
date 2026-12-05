@@ -1145,8 +1145,10 @@ half of it the owner's own setup):
   does: a `factory` hold, "factory problem: no session at <station>", with its fix issue filed
   (best effort: a failure to file it doesn't fail the reconcile). A live session in between, a
   move or a hold clears the note; an item already held keeps its hold as it was. At verify, the
-  engine's own scenario run is the station's work while it runs. Items the beat itself moved or
-  launched wait for the next beat. Where `ps` can't run (a sandbox), a recorded session whose
+  engine's own scenario run is the station's work while it runs. While the installed engine is
+  behind main's and starts no session (i98), nothing is noted or held and earlier notes clear: a
+  refused launch is in `engine-held.json`, and the reconcile that installs the engine launches it.
+  Items the beat itself moved or launched wait for the next beat. Where `ps` can't run (a sandbox), a recorded session whose
   process is there counts as live.
 - **A bounced builder resumes when it can.** When a builder is launched again for the same item
   (a verify or design return, CI comments, a send-back), its last session is resumed (`--resume`

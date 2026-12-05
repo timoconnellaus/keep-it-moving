@@ -153,3 +153,55 @@ test("a live session of another role does not keep an item from being held", () 
   assert.match(p.state().waiting.reason, /no session at contract/);
   assert.equal(holds(p), 1);
 });
+
+// origin/main gets an engine (a factory/ folder) whose tests fail (no test:factory script), or
+// loses it again: with it, the installed engine is behind main's and no session starts.
+function mainEngine(p, present) {
+  const clone = mkdtempSync(join(tmpdir(), "no-session-main-"));
+  const git = (...a) =>
+    spawnSync("git", a, { cwd: clone, encoding: "utf8", stdio: "pipe" });
+  git("clone", "-q", p.origin, ".");
+  git("checkout", "-q", "main");
+  if (present) {
+    mkdirSync(join(clone, "factory"), { recursive: true });
+    writeFileSync(join(clone, "factory", "engine.mjs"), "export {};\n");
+  } else git("rm", "-q", "-r", "factory");
+  git("add", ".");
+  git(
+    "-c",
+    "user.email=f@example.com",
+    "-c",
+    "user.name=f",
+    "commit",
+    "-q",
+    "-m",
+    present ? "engine" : "no engine",
+  );
+  const push = git("push", "-q", "origin", "main");
+  assert.equal(push.status, 0, push.stderr);
+}
+
+test("an item with no session is not held while the engine is behind main's, and is held once it isn't", () => {
+  const p = at("build");
+  mainEngine(p, true);
+  beat(p);
+  assert.ok(p.state().waiting == null);
+  beat(p);
+  beat(p);
+  let item = p.state();
+  assert.ok(
+    item.waiting == null,
+    "held while the stale engine starts no session",
+  );
+  assert.equal(item.noSession, undefined);
+  assert.equal(holds(p), 0);
+  // The engine is no longer behind: the item has no session, so two beats hold it.
+  mainEngine(p, false);
+  beat(p);
+  assert.equal(p.state().noSession.station, "build");
+  beat(p);
+  item = p.state();
+  assert.equal(item.waiting.class, "factory");
+  assert.match(item.waiting.reason, /no session at build/);
+  assert.equal(holds(p), 1);
+});

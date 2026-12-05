@@ -26,8 +26,12 @@ import { factoryIssue } from "./bot.mjs";
 // does holds it as a factory problem, "no session at <station>", filing the fix issue (best
 // effort). A live session in between clears the note, as does a move or a hold. At verify, the
 // engine's own scenario run is the station's work while it runs. `skip` names items this beat
-// moved or launched. The state is changed under the lock, on the item as it is in the file.
+// moved or launched. While the installed engine is behind main's (`sessionBar`), no session
+// starts by design: a refused launch is recorded (engine-held.json) and launched again by the
+// reconcile that installs the engine, so nothing is noted or held then, and earlier notes clear.
+// The state is changed under the lock, on the item as it is in the file.
 export function holdSessionless(skip = new Set()) {
+  const barred = !!sessionBar(peek());
   // Where `ps` can't run (a sandbox), a session whose process is there counts as live, rather
   // than every item being held for a session it can't see.
   let ps;
@@ -45,7 +49,8 @@ export function holdSessionless(skip = new Set()) {
   const now = new Date().toISOString();
   const lost = (item) => {
     const r = role(item);
-    if (!r || r === "idle" || item.waiting || skip.has(item.id)) return false;
+    if (barred || !r || r === "idle" || item.waiting || skip.has(item.id))
+      return false;
     if (item.station === "verify" && verifyRunning(item.id)) return false;
     return !readRecords(shared(), item.id).some(
       (rec) => rec.role === r && running(rec),
