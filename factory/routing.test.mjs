@@ -368,6 +368,36 @@ test("feed routes the issues it adds and starts them in their factory", () => {
   assert.equal(item.station, "contract", r.out);
 });
 
+test("feed starts a new item in its routed factory while main is full, and waits, saying so, when that factory is full", () => {
+  const rules = factoriesTs([
+    { id: "main", parallel: 1 },
+    { id: "fast", parallel: 1, takes: { label: "small" } },
+  ]);
+  const p = setup({
+    factories: rules,
+    issues: [issue(7, ["small"])],
+    items: [{ id: "i50", station: "build", factory: "main" }],
+  });
+  p.install();
+  const r = ok(p.factory("feed"));
+  const item = p.state().items.i7;
+  assert.ok(item, r.out);
+  assert.equal(item.factory, "fast");
+  assert.equal(item.station, "contract", r.out);
+  assert.equal(p.state().items.i50.station, "build");
+
+  // Fast full (main has room): the small issue isn't started; the feed says fast's reason.
+  const q = setup({
+    factories: rules,
+    issues: [issue(8, ["small"])],
+    items: [{ id: "i60", station: "build", factory: "fast" }],
+  });
+  q.install();
+  const waits = ok(q.factory("feed"));
+  assert.match(waits.out, /At capacity \(1\/1\) in fast/);
+  assert.notEqual(q.state().items.i8?.station ?? "queued", "contract");
+});
+
 test("a takes with a kind outside the four stops every command, naming the factory and the value", () => {
   const p = setup({
     factories: factoriesTs([
@@ -429,14 +459,19 @@ export default defineFactories([
   assert.match(`${bad.stdout}${bad.stderr}`, /feature/);
 });
 
-// An item (itemAt) in fast, in a project whose factories are main and fast, with stand-ins for
-// gh and orca on its PATH.
-function inFast(station, item = {}) {
+// An item (itemAt) in fast, in a project whose factories are main and fast (or `factories`, a
+// factories.ts), with stand-ins for gh and orca on its PATH; orca's calls go to `w.orcaLog`.
+function inFast(station, item = {}, factories = null) {
   const bin = realpathSync(mkdtempSync(join(tmpdir(), "routing-bin-")));
   const worldFile = join(bin, "world.json");
   writeFileSync(worldFile, JSON.stringify({ issues: [issue(1)] }));
   standInGh(bin, worldFile);
-  script(join(bin, "orca"), "#!/bin/sh\necho '{}'\n");
+  const orcaLog = join(bin, "orca.log");
+  writeFileSync(orcaLog, "");
+  script(
+    join(bin, "orca"),
+    `#!/bin/sh\necho "$@" >> ${JSON.stringify(orcaLog)}\necho '{}'\n`,
+  );
   const PATH = process.env.PATH;
   process.env.PATH = `${bin}:${PATH}`;
   let w;
@@ -447,9 +482,9 @@ function inFast(station, item = {}) {
   }
   writeFileSync(
     join(w.dir, "project", ".factory", "factories.ts"),
-    factoriesTs([{ id: "main" }, { id: "fast" }]),
+    factories ?? factoriesTs([{ id: "main" }, { id: "fast" }]),
   );
-  return w;
+  return { ...w, orcaLog };
 }
 
 test("reroute from the contract sends the item back, queued in the default factory, with why; feed starts it at main's contract", () => {
@@ -467,6 +502,27 @@ test("reroute from the contract sends the item back, queued in the default facto
   r = w.run(w.dir, "start", "i1", "--dry-run", "--no-gh");
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout + r.stderr, /contract/);
+});
+
+test("reroute sends the item to the project's named defaultFactory, not main, and its workspace is cleaned up as after needs-issue", () => {
+  const w = inFast(
+    "contract",
+    { pr: null },
+    factoriesTs([{ id: "main" }, { id: "fast" }, { id: "slow" }], "slow"),
+  );
+  let r = w.run(w.work, "event", "i1", "reroute", "--detail", "adds a screen");
+  assert.equal(r.status, 0, r.stderr);
+  let item = w.state();
+  assert.equal(item.station, "queued");
+  assert.equal(item.factory, "slow");
+  assert.equal(item.history.at(-1).detail, "back from fast: adds a screen");
+  // Sent from the workspace, it is cleaned up by the next command outside it.
+  r = w.run(w.dir, "status");
+  assert.equal(r.status, 0, r.stderr);
+  item = w.state();
+  assert.equal(item.worktree, null);
+  assert.equal(item.retro ?? null, null);
+  assert.match(readFileSync(w.orcaLog, "utf8"), /worktree rm --worktree path:/);
 });
 
 test("reroute needs --detail, and is refused from any station but the contract with no PR", () => {
@@ -487,4 +543,15 @@ test("reroute needs --detail, and is refused from any station but the contract w
   );
   assert.equal(v.state().station, "verify");
   assert.equal(v.state().factory, "fast");
+  // At the contract with a PR: refused the same way, unchanged.
+  const c = inFast("contract", { pr: 12 });
+  r = c.run(c.dir, "event", "i1", "reroute", "--detail", "adds a screen");
+  assert.notEqual(r.status, 0);
+  assert.match(
+    r.stderr,
+    /i1 is at contract: only an item at the contract with no PR is sent back to be routed/,
+  );
+  assert.equal(c.state().station, "contract");
+  assert.equal(c.state().factory, "fast");
+  assert.equal(c.state().pr, 12);
 });
