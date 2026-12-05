@@ -1657,7 +1657,10 @@ describe("a stage's page", () => {
     const steps = await screen.findByRole("region", { name: "Steps" });
     expect(steps.querySelector("#step-5")).toHaveClass("target");
     expect(steps.querySelector("#step-4")).not.toHaveClass("target");
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    // The scroll is an effect after the render, so it is waited for.
+    await waitFor(() =>
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalled(),
+    );
   });
 
   it("says so when the spec is too long, and when there is no such stage", async () => {
