@@ -9,6 +9,7 @@
 // launchd agent and kim factory; the engine, the stand-in `claude` and the browser slots are
 // shared.
 
+import { loadFactories, mainFactory } from "./factories.mjs";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -617,8 +618,10 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   return config;
 }
 
-// Loads and checks `<root>/.factory/config.mjs`.
-export async function loadProject(root) {
+// Loads and checks `<root>/.factory/config.mjs`, and its factories (`<root>/.factory/factories.ts`,
+// factories.mjs) as `factories`: a bad definition stops every command as a bad config does. The
+// guard loads it without them (`factories: false`), so a bad definition doesn't open the sandbox.
+export async function loadProject(root, { factories = true } = {}) {
   const dir = resolve(root);
   const file = join(dir, CONFIG);
   if (!existsSync(file))
@@ -635,7 +638,13 @@ export async function loadProject(root) {
   }
   if (mod.default === undefined)
     throw new ConfigError(`${file}: export default the config object`);
-  return validate(mod.default, { root: dir, file });
+  const config = validate(mod.default, { root: dir, file });
+  const defined = factories
+    ? await loadFactories(dir, ConfigError)
+    : { file: null, factories: [mainFactory()] };
+  config.factories = defined.factories;
+  config.factoriesFile = defined.file;
+  return config;
 }
 
 // The machine's installed projects (`factory install --project <repo>`), by name: where each

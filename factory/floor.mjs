@@ -2,6 +2,7 @@
 // measures it shows, the owner's gates (walkthroughs, mockups, decisions) opened and decided, and
 // the batches of kim's events the heartbeat applies.
 
+import { factoriesOf, parallelOf, stationsOf } from "./factories.mjs";
 import {
   cpSync,
   existsSync,
@@ -28,7 +29,13 @@ import {
   walkthroughGate,
   walkthroughParts,
 } from "./gates.mjs";
-import { gateFiles, ownerEvent, parallelTo, toSnapshot } from "./kim.mjs";
+import {
+  gateFiles,
+  ownerEvent,
+  parallelFactory,
+  parallelTo,
+  toSnapshot,
+} from "./kim.mjs";
 import { launchMoved, machineNow, open, print } from "./line.mjs";
 import { apply, decisionOptions, TransitionError } from "./machine.mjs";
 import {
@@ -95,6 +102,7 @@ export function kimSnapshot(s) {
     // The stages' specs are read from the engine's checkout of main (queue.mjs, stagesFromMain).
     root: MAIN_CHECKOUT(),
     changes: listChanges(P.name),
+    factories: factoriesOf(P),
     machine: {
       pools: poolStatus(s),
       sessions: { busy: machineNow(s).busy, max: sessionsCap() },
@@ -295,6 +303,7 @@ function decideGate(s, payload) {
       detail: e.detail,
       answered: e.answered,
       class: e.class,
+      stations: stationsOf(P, item),
     }),
     gate: null,
   };
@@ -409,17 +418,23 @@ export function applyEvents(s, batch) {
   let github = 0;
   // The owner's Deploy (or Retry): one deploy a batch, however often it was pressed.
   let deployAsked = null;
-  // The owner's number at a time: only the batch's latest is applied, as `factory parallel <n>`.
-  let parallelAsked = null;
+  // The owner's number at a time: only the batch's latest for each factory is applied, as
+  // `factory parallel <n> [<factory>]`. One for a factory the project doesn't define is ignored.
+  const parallelAsked = new Map();
   for (const e of batch.events ?? []) {
     try {
       if (e.type === "deploy.requested") deployAsked ??= e;
       else if (e.type === "parallel.changed") {
+        const id = parallelFactory(e.payload);
         if (parallelTo(e.payload?.to) === null)
           console.log(
             `(parallel ${JSON.stringify(e.payload?.to ?? null)} from kim ignored: not a whole number, 1 or more)`,
           );
-        else parallelAsked = e;
+        else if (!factoriesOf(P).some((x) => x.id === id))
+          console.log(
+            `(parallel for factory ${id} from kim ignored: the project has no such factory)`,
+          );
+        else parallelAsked.set(id, e);
       }
       // The owner's apply of a retro's fix: a slots action sets the pool and logs the change, once.
       else if (e.type === "fix.requested")
@@ -444,10 +459,18 @@ export function applyEvents(s, batch) {
       );
     }
   }
-  if (parallelAsked) {
-    const to = parallelAsked.payload.to;
-    setParallel(s, to, { project: P.name, by: "owner" });
-    console.log(`parallel ${to}, set in kim`);
+  for (const [id, asked] of parallelAsked) {
+    const to = asked.payload.to;
+    const factory = factoriesOf(P).find((x) => x.id === id);
+    setParallel(s, to, {
+      project: P.name,
+      by: "owner",
+      factory: id,
+      from: parallelOf(s, factory),
+    });
+    console.log(
+      `parallel ${to}${id === "main" ? "" : ` in ${id}`}, set in kim`,
+    );
   }
   if (github) console.log(`${github} GitHub event(s): reconciling`);
   if (batch.cursor != null) s.kim = { ...s.kim, cursor: batch.cursor };

@@ -54,7 +54,9 @@ export const setupCommands = {
     mkdirSync(bin, { recursive: true });
     for (const x of readdirSync(import.meta.dirname).filter(
       (x) =>
-        (x.endsWith(".mjs") && !x.endsWith(".test.mjs")) || x === "README.md",
+        (x.endsWith(".mjs") && !x.endsWith(".test.mjs")) ||
+        // factories.ts: the types a project's .factory/factories.ts imports.
+        ["README.md", "factories.ts"].includes(x),
     ))
       if (resolve(import.meta.dirname) !== resolve(bin))
         copyFileSync(join(import.meta.dirname, x), join(bin, x));

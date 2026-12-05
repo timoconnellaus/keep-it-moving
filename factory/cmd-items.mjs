@@ -1,5 +1,6 @@
 // The commands that move an item: start, launch, event.
 
+import { stationsOf } from "./factories.mjs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { factoryIssue, watchCi } from "./bot.mjs";
@@ -181,6 +182,7 @@ export const itemCommands = {
     }
     s.items[item.id] = apply(item, {
       type: "start",
+      stations: stationsOf(P, item),
       branch,
       worktree: worktree ?? `<worktree for ${item.id}>`,
     });
@@ -431,6 +433,7 @@ export const itemCommands = {
       deploy: !!P.deploy,
       work,
       fixRounds: P.ci.fixRounds,
+      stations: stationsOf(P, item),
       mergedMain,
     });
     // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
