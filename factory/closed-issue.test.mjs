@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { FIVE_EXAMPLES } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 
@@ -53,13 +54,14 @@ function setup({ items = {}, issues = {}, ghDown = false, retro = false }) {
   writeFileSync(
     join(bin, "gh"),
     `#!${process.execPath}
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 const a = process.argv.slice(2);
 if (${ghDown}) { console.error("gh: could not connect to api.github.com"); process.exit(1); }
 const issues = ${JSON.stringify(issues)};
 if (a[0] === "issue" && a[1] === "view") {
   const n = a.slice(2).find((x, k, all) => String(Number(x)) === x && all[k - 1] !== "--repo");
   if (!issues[n]) { console.error("could not resolve to an issue " + n); process.exit(1); }
-  console.log(JSON.stringify({ number: Number(n), state: issues[n], title: "Issue " + n, body: "", labels: [] }));
+  console.log(JSON.stringify({ number: Number(n), state: issues[n], title: "Issue " + n, body: ${JSON.stringify(FIVE_EXAMPLES)}, labels: [] }));
 } else console.log("[]");
 `,
   );

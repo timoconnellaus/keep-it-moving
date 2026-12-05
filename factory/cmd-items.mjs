@@ -3,6 +3,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { factoryIssue, watchCi } from "./bot.mjs";
+import {
+  addBlocker,
+  keepBlockers,
+  linkWaits,
+  readBlockers,
+} from "./blockers.mjs";
 import { checkRefusal, runChecks } from "./checks.mjs";
 import { gh, P, sh } from "./context.mjs";
 import { EngineBehind, sessionBar } from "./engine-fresh.mjs";
@@ -24,7 +30,7 @@ import {
 import { builderFor, workProblem } from "./models.mjs";
 import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
 import { checkPr, mergedMainSince } from "./pr-check.mjs";
-import { waitsOn } from "./plan.mjs";
+import { examplesProblem, waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
   issueNeeds,
@@ -47,7 +53,7 @@ import {
   FormatError,
   formatStoredScenarios,
 } from "./verify.mjs";
-import { findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
+import { cleanUp, findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
 
 export const itemCommands = {
   start(f) {
@@ -85,9 +91,17 @@ export const itemCommands = {
         throw new TransitionError(
           `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
         );
-      // A screens issue says where each piece of data its page shows is (issue #136), read
-      // again, so a section edited since it was added counts.
-      if (item.screens) {
+      // An issue blocked by another on GitHub waits for it to close (issue #70), from the links
+      // feed last read; --force starts it anyway.
+      const linked = linkWaits(s, item);
+      if (linked && !f.force)
+        throw new TransitionError(
+          `${item.id} ${linked}: it starts once they close (factory feed starts it then; --force starts it now)`,
+        );
+      // Its examples (issue #47), and a screens issue's ## Data section (issue #136), are read
+      // again from the issue, so a body edited since it was added counts. (With --no-gh, feed
+      // --no-gh, only a screens issue's body is read.)
+      if (!f["no-gh"] || item.screens) {
         let body;
         try {
           ({ body } = JSON.parse(
@@ -101,10 +115,13 @@ export const itemCommands = {
           ));
         } catch (err) {
           throw new TransitionError(
-            `${item.id} can't start: issue ${item.source.issue} wasn't read, so its ## Data section can't be checked (${String(err.message).split("\n")[0]})`,
+            `${item.id} can't start: issue ${item.source.issue} wasn't read, so its examples${item.screens ? " and ## Data section" : ""} can't be checked (${String(err.message).split("\n")[0]})`,
           );
         }
-        const problem = screensDataProblem(item.source.issue, body);
+        const examples = examplesProblem(item.source.issue, body);
+        if (examples) throw new TransitionError(examples);
+        const problem =
+          item.screens && screensDataProblem(item.source.issue, body);
         if (problem) throw new TransitionError(problem);
       }
     }
@@ -116,6 +133,22 @@ export const itemCommands = {
         throw new TransitionError(
           `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
         );
+    }
+    // An item sent back to wait (needs-issue) whose workspace wasn't cleaned up yet loses it now,
+    // so it starts again from main.
+    if (
+      item.station === "queued" &&
+      item.worktree &&
+      !item.worktree.startsWith("<") &&
+      !f["dry-run"]
+    ) {
+      const cleaned = cleanUp(item);
+      if (cleaned.worktree)
+        throw new TransitionError(
+          `${item.id} can't start: its old workspace ${item.worktree} couldn't be removed`,
+        );
+      Object.assign(item, cleaned);
+      s.items[item.id] = item;
     }
     const branch = `factory/${item.id}`;
     let worktree = f.worktree;
@@ -338,6 +371,48 @@ export const itemCommands = {
         if (filed) issues = [filed];
       }
     }
+    // An issue that turns out to need another first (issue #70): the other is linked on GitHub as
+    // blocking it, and the item goes back to wait, re-fed once that closes. Nothing changes when
+    // the link can't be made.
+    let detail = words(f.detail);
+    if (type === "needs-issue") {
+      const raw = f._[2] ?? [f.issue ?? []].flat()[0];
+      const m = Number(String(raw ?? "").replace(/^#/, ""));
+      if (!Number.isInteger(m) || m <= 0)
+        throw new TransitionError(
+          "needs-issue needs the issue it waits on: factory event <id> needs-issue <n> [--detail ...] (file it first with gh issue create if it isn't an issue yet)",
+        );
+      const n = item.source?.issue;
+      if (m === n)
+        throw new TransitionError(`${id} can't wait on its own issue #${n}`);
+      apply(item, { type }); // refused here, before GitHub is touched, if it can't go back
+      try {
+        addBlocker(P.repo, n, m);
+      } catch (err) {
+        throw new TransitionError(
+          `#${m} couldn't be linked on GitHub as blocking #${n}, so ${id} stays at the contract: ${
+            String(err.stderr || err.message)
+              .trim()
+              .split("\n")[0]
+          }`,
+        );
+      }
+      const read = readBlockers(P.repo, n);
+      const was = s.issueBlocks?.issues?.[n];
+      keepBlockers(
+        s,
+        P.repo,
+        n,
+        read.entry ?? {
+          title: was?.title ?? item.title,
+          blockedBy: [
+            ...(was?.blockedBy ?? []).filter((b) => b.number !== m),
+            { number: m, state: "OPEN", repo: P.repo },
+          ],
+        },
+      );
+      detail = `waits on #${m}${detail ? `: ${detail}` : ""}`;
+    }
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
     let next = apply(item, {
       type,
@@ -349,7 +424,7 @@ export const itemCommands = {
             : ROLE_MODEL(item, "verifier"),
       sha: f.sha,
       pr: f.pr ? Number(f.pr) : undefined,
-      detail: words(f.detail),
+      detail,
       summary,
       repeat: f.repeat === true,
       class: cls,
