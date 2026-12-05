@@ -284,14 +284,11 @@ function project(name, ids, { station = "ci" } = {}) {
       kim: { id: `fac-${name}`, cursor: 0 },
     }),
   );
-  const env = {
-    ...process.env,
-    PATH: `${fake}:${process.env.PATH}`,
-    FACTORY_ENGINE_HOME: join(base, "engine"),
-    FACTORY_NO_RETRO: "1",
-  };
-  for (const k of Object.keys(env))
-    if (/^FACTORY_(HOME|SHARED|PROJECT|REPO)$/.test(k)) delete env[k];
+  // Nothing of the caller's factory (a check or a session) reaches the project's.
+  const env = { ...process.env, PATH: `${fake}:${process.env.PATH}` };
+  for (const k of Object.keys(env)) if (k.startsWith("FACTORY_")) delete env[k];
+  env.FACTORY_ENGINE_HOME = join(base, "engine");
+  env.FACTORY_NO_RETRO = "1";
   const factory = (...args) =>
     spawnSync(process.execPath, [FACTORY, ...args, "--project", root], {
       cwd: root,
