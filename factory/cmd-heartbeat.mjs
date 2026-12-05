@@ -9,7 +9,7 @@ import { deploy } from "./deploy.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
 import { launchMoved, noRoom, open, print } from "./line.mjs";
-import { apply } from "./machine.mjs";
+import { apply, closeComment } from "./machine.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, save, shared } from "./store.mjs";
 
@@ -34,7 +34,7 @@ export const heartbeatCommands = {
           "view",
           String(item.pr),
           "--json",
-          "state,headRefOid,statusCheckRollup,mergeCommit,mergeable",
+          "state,headRefOid,statusCheckRollup,mergeCommit,mergeable,body",
         ]),
       );
       let next = item;
@@ -42,7 +42,12 @@ export const heartbeatCommands = {
         next = {
           ...apply(
             { ...item, station: "merge" },
-            { type: "merged", sha: pr.mergeCommit?.oid, deploy: !!P.deploy },
+            {
+              type: "merged",
+              sha: pr.mergeCommit?.oid,
+              deploy: !!P.deploy,
+              body: pr.body,
+            },
           ),
         };
       else if (pr.state === "OPEN") {
@@ -115,6 +120,30 @@ export const heartbeatCommands = {
       });
       again.add(item.id);
       console.log(print(s.items[item.id]));
+    }
+    // An issue item's issue closes at its merge: a close left pending (the merge just now, or
+    // one that failed before, with no network say) is made here, done and deployable items too,
+    // until it succeeds. A failed close never loses the merge: the state is saved either way.
+    for (const item of Object.values(s.items).filter(
+      (i) => i.issueClose?.pending,
+    )) {
+      const n = String(item.issueClose.issue);
+      try {
+        const { state } = JSON.parse(
+          gh(["issue", "view", n, "--json", "state"]),
+        );
+        let detail = `issue #${n} was already closed`;
+        if (state !== "CLOSED") {
+          gh(["issue", "close", n, "--comment", closeComment(item)]);
+          detail = `closed issue #${n}`;
+        }
+        s.items[item.id] = apply(item, { type: "issue-closed", detail });
+        console.log(`${item.id}: ${detail}`);
+      } catch (err) {
+        console.error(
+          `(couldn't close #${n}: ${String(err.message).split("\n")[0]})`,
+        );
+      }
     }
     save(s);
     // An item that moved to a station with a session (a CI fix, a build after the owner's

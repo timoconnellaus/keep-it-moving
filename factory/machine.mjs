@@ -184,6 +184,21 @@ function needSha(e) {
     throw new TransitionError(`${e.type} needs a commit sha`);
 }
 
+// Whether a PR's body says it built only part of issue n: a line `Part of #n`.
+export function partOf(body, issue) {
+  return String(body ?? "")
+    .split(/\r?\n/)
+    .some((line) => {
+      const m = /^\s*part of #(\d+)\b/i.exec(line);
+      return !!m && Number(m[1]) === Number(issue);
+    });
+}
+
+// The comment the engine closes an issue item's issue with, at its merge.
+export function closeComment(item) {
+  return `Built by #${item.issueClose?.pr ?? item.pr} (factory item ${item.id}).`;
+}
+
 export function newItem({
   id,
   kind,
@@ -499,11 +514,37 @@ function transition(item, e) {
 
     // Merged. A project with a deploy (its config's `deploy`) holds it at deployable until the
     // owner's Deploy has shipped it; without one, it is done.
-    case "merged":
+    // An issue item's issue closes at its merge (README.md, "Issues close at the merge"): the
+    // close is left pending on the item for the heartbeat to make, and retried until it is made.
+    // A PR whose body says `Part of #n` built only part of it: the issue stays open.
+    case "merged": {
       expect(item, "merge", "ci");
-      return move(item, e.deploy ? "deployable" : "done", "merged", {
+      const merged = move(item, e.deploy ? "deployable" : "done", "merged", {
         detail: e.sha,
       });
+      const issue = Number(item.source?.issue);
+      if (!(issue > 0) || item.issueClose) return merged;
+      if (partOf(e.body, issue))
+        return {
+          ...merged,
+          history: log(
+            merged,
+            "issue-left-open",
+            `issue #${issue} left open: part of it`,
+          ),
+        };
+      return { ...merged, issueClose: { issue, pr: item.pr, pending: true } };
+    }
+
+    // The heartbeat closed the item's issue (or found it already closed): the close is made.
+    case "issue-closed":
+      if (!item.issueClose?.pending)
+        throw new TransitionError(`${item.id} has no issue close pending`);
+      return {
+        ...item,
+        issueClose: { ...item.issueClose, pending: false },
+        history: log(item, "issue-closed", e.detail),
+      };
 
     // The owner's Deploy shipped main with this item in it. A failed deploy is no event: the item
     // stays at deployable for the next one.
