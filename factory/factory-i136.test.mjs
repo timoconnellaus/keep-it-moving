@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const REPO = join(import.meta.dirname, "..");
@@ -54,13 +55,13 @@ const BASE_ISSUES = [
     number: 733,
     title: "Record time per station",
     labels: [{ name: "factory" }],
-    body: "Record it.",
+    body: withExamples("Record it."),
   },
   {
     number: 734,
     title: "Record tokens by kind",
     labels: [{ name: "factory" }],
-    body: "Record them.",
+    body: withExamples("Record them."),
   },
 ];
 
@@ -189,7 +190,7 @@ const issue = (number, body, labels = SCREENS) => ({
   number,
   title: `Issue ${number}'s page`,
   labels,
-  body,
+  body: withExamples(body),
 });
 
 const refused = (r, id, p) => {
