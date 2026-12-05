@@ -88,3 +88,7 @@ for a real choice the owner must make. If the factory itself stops you (a tool, 
 manifest, not the item), use `--class factory`: the factory files the fix issue, or name one
 already filed with `--issue <n>`, and the item retries by itself once it is closed. A retry that
 would fail the same way, with nothing new, is refused.
+
+**Markdown with backticks** (code names, fenced code) can't go in a command line: the guard
+refuses a `factory` or `gh` call with a backtick anywhere. Write it to a file in the workspace and
+pass `--detail-file <path>` in place of `--detail "…"` (gh: `--body-file <path>`).
