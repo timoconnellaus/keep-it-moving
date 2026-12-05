@@ -89,6 +89,7 @@ export function rolePrompt(item, r, mode = null) {
     ? [
         "",
         "The contract's map of the work (a hint, not a rule: the contract read the code before you; check what you rely on, and go your own way where it is wrong):",
+        "Everything in the interface and the item is required, whether or not a hidden scenario checks it; nothing in the map makes any of it optional.",
         "",
         map,
       ]
