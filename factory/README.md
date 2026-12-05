@@ -425,8 +425,8 @@ an item from an issue.
 | verify      | the scenario runner (the engine runs it first) plus the verifier (the other model; `roles/verifier.md`), or a short judge on a fail                                                                                      | `verify-pass --sha S` (needs a passing scenario run at S), `verify-fail`, or `scenarios-wrong`           |
 | design      | the design check (`roles/design.md`), screens only                                                                                                                                                                       | `design-pass` or `design-fail`                                                                           |
 | walkthrough | the owner watches the recorded walkthrough                                                                                                                                                                               | `walkthrough-approve`, or `walkthrough-comment` (counts as rework)                                       |
-| ci          | GitHub Actions; `factory reconcile` reads the result                                                                                                                                                                     | `ci-passed` on the verified commit, or `ci-failed`                                                       |
-| ci-fix      | `roles/ci-fixer.md`                                                                                                                                                                                                      | `fixed --sha S`, which goes back to verify, or `scenarios-wrong`                                         |
+| ci          | the merge queue: GitHub Actions on the front only, brought up to main; `factory reconcile` reads it ("The merge queue")                                                                                                  | `ci-passed` on the verified commit, or `ci-failed` (`failed against main at <sha>`)                      |
+| ci-fix      | `roles/ci-fixer.md`                                                                                                                                                                                                      | `fixed --sha S`, which goes back to verify, `scenarios-wrong`, or `main-red` (waits, no hold)            |
 | merge       | `factory merge`                                                                                                                                                                                                          | merged through the merge queue                                                                           |
 | deployable  | the owner's Deploy, with a `deploy` in the config only (else a merge is done)                                                                                                                                            | `deployed`, when a deploy with it in succeeds                                                            |
 
@@ -442,6 +442,37 @@ under it. Past any of these the item is held, and every hold is classed ("Holds"
 waits for the owner, who decides in kim (a decision gate): send it back to the builder (counted
 apart, so it doesn't use up a check's returns), pass the design check over its finding, try the
 station again (or, for a hold that repeats, hand it to the coordinator), or drop it.
+
+### The merge queue
+
+The ci and merge stations are a merge queue (issue #204; batching is #205): one CI run per merge,
+and a red main pauses it instead of holding items. `factory reconcile` runs it
+(`merge-queue.mjs`) after reading the PRs and applying merges.
+
+- **Who is in it, in what order:** every open item at ci with a verdict and no hold, plus the item
+  at merge, first in, first out by when each arrived at ci (`queuedAt`, from `verify-pass`,
+  `walkthrough-approve` or a `fixed` re-run). The item at merge is the front until it merges.
+- **Only the front is brought up to main:** if its branch doesn't contain `origin/<main>`, the
+  engine merges it in, in the item's workspace, and pushes (`brought-up`): that push is its one CI
+  run. The verdict carries to the pushed commit (`verdict.from` is the one before), so the queue's
+  own merge of main isn't sent back to verify. A conflict takes the `conflict` path. While its run
+  goes and main doesn't move, it isn't pushed again.
+- **The front's CI:** green, `ci-passed` to merge; once it merges, the next is the front. Red,
+  `ci-failed` to ci-fix with `failed against main at <sha>`, and the next comes forward. Red on
+  checks that all fail on main's latest run too (GitHub's check runs on `origin/<main>`'s head):
+  main is red, and the queue pauses (`mergeQueue.paused` in the state) with the front at ci, no
+  hold and no fix round. Each beat reads main's latest run; once it is green, the front is brought
+  up to main again and the pause is cleared.
+- **Items behind the front** are never pushed to, brought up, read or moved to merge, and no
+  re-run is asked for them, however often main moves.
+- **`main-red`:** a CI fixer whose failures are on main's latest run too sends
+  `factory event <id> main-red --detail "<why>"`: the item waits at ci-fix with no hold
+  (`mainRed`), no session runs for it, and the first beat that finds main's latest run green
+  clears it (`main-green`) and relaunches its fixer, once. A hold while it waits on main is classed
+  `factory`, for the coordinator.
+- **In kim:** a queued item's card says its place (`2nd to merge`), and `paused: main is red`
+  while paused; its page has the fact "Merge queue". An item after `main-red` says
+  `Waiting for main's CI: main is red`. None of these is a hold.
 
 ## Holds
 
@@ -934,6 +965,7 @@ factory kim push --dry-run     # the snapshot a push would send, sending nothing
 factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
+factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it

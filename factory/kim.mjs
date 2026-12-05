@@ -13,6 +13,8 @@ import {
   role,
   STATIONS,
   waitingBehind,
+  mergeQueue,
+  ordinal,
 } from "./machine.mjs";
 import { machineBusy } from "./project.mjs";
 import { poolStatus } from "./slots.mjs";
@@ -69,6 +71,9 @@ const EVENTS = {
   "ci-failed": ["CI failed", "github", "fail"],
   conflict: ["Conflicts with main", "github", "fail"],
   "ci-silent": ["No CI ran on the PR", "github", "fail"],
+  "brought-up": ["Brought up to main for its CI run", "engine"],
+  "main-red": ["Waiting for main's CI: main is red", "agent"],
+  "main-green": ["Main's CI is green again", "engine", "ok"],
   fixed: ["CI fix pushed", "agent"],
   "head-moved": ["New commit after the verdict", "github"],
   merged: ["Merged", "github", "ok"],
@@ -182,7 +187,11 @@ function finishedAt(item) {
 
 // The line under the item's title: what happens to it now. `waits` is what a queued issue waits
 // on (a step not yet built, issue #48).
-function activity(item, waits = null) {
+// `queue` is its place in the merge queue ({ position, paused }), if it is in it.
+function activity(item, waits = null, queue = null) {
+  if (queue && !item.waiting) return queueLine(queue);
+  if (item.mainRed && !item.waiting && item.station === "ci-fix")
+    return "Waiting for main's CI: main is red";
   if (item.waiting) {
     const on = WAITS_ON[item.waiting.class];
     return cut(
@@ -203,6 +212,10 @@ function activity(item, waits = null) {
   return cut(working ? `${title} · the ${r} is working` : title, 500);
 }
 
+const PAUSED = "paused: main is red";
+const queueLine = ({ position, paused }) =>
+  `${ordinal(position)} to merge${paused ? ` · ${PAUSED}` : ""}`;
+
 function prOf(item, repo) {
   if (!item.pr) return null;
   return {
@@ -222,7 +235,7 @@ const pulledForText = (v) =>
 
 function toItem(
   item,
-  { gates, repo, pulls, waits = {}, items = [], stages = [] },
+  { gates, repo, pulls, waits = {}, items = [], stages = [], queue = null },
 ) {
   const pulledFor =
     item.source?.stage === undefined
@@ -254,6 +267,13 @@ function toItem(
       : null,
   ].filter(Boolean);
   const summary = [
+    queue && !item.waiting
+      ? {
+          label: "Merge queue",
+          value: `${ordinal(queue.position)} to merge`,
+          detail: queue.paused ? PAUSED : null,
+        }
+      : null,
     workLine(item)
       ? { label: "Models", value: workLine(item), detail: null }
       : { label: "Builder", value: item.builderModel ?? "opus", detail: null },
@@ -282,7 +302,7 @@ function toItem(
     title: cut(item.title, 300),
     kind: cut(item.kind, 50),
     station: item.station,
-    activity: activity(item, waitsFor),
+    activity: activity(item, waitsFor, queue),
     updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
     // How long it has run and what its sessions used, for its card.
     startedAt: item.history?.[0]?.at ?? null,
@@ -705,6 +725,11 @@ export function toSnapshot(
     .sort((a, b) => last(b).localeCompare(last(a)))
     .slice(0, MAX_FINISHED);
   const kept = [...live, ...finished].slice(0, 500);
+  // Each item's place in the merge queue, and whether it is paused while main is red.
+  const paused = !!state.mergeQueue?.paused;
+  const places = new Map(
+    mergeQueue(state.items).map((i, n) => [i.id, { position: n + 1, paused }]),
+  );
   const ids = new Set(kept.map((i) => i.id));
   return {
     stations: STATIONS.map((id) => ({
@@ -724,6 +749,7 @@ export function toSnapshot(
         waits: plan.waits ?? {},
         items,
         stages: plan.stages ?? [],
+        queue: places.get(i.id) ?? null,
       }),
     ),
     stages: toStages(state, {

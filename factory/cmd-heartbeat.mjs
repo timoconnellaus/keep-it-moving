@@ -11,6 +11,7 @@ import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
 import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
 import { apply, closeComment } from "./machine.mjs";
+import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
 import { dropIfClosed, specWaits, stagesFromMain } from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, save, shared } from "./store.mjs";
@@ -29,6 +30,8 @@ export const heartbeatCommands = {
       );
     }
     const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
+    // Each PR as read on this beat, for the merge queue after the loop.
+    const prs = {};
     for (const item of open(s).filter((i) => i.pr)) {
       const pr = JSON.parse(
         gh([
@@ -39,6 +42,7 @@ export const heartbeatCommands = {
           "state,headRefOid,statusCheckRollup,mergeCommit,mergeable,body",
         ]),
       );
+      prs[item.id] = pr;
       let next = item;
       if (pr.state === "MERGED")
         next = {
@@ -54,7 +58,11 @@ export const heartbeatCommands = {
         };
       else if (pr.state === "OPEN") {
         next = apply(next, { type: "head-moved", sha: pr.headRefOid });
+        // An item in the merge queue (verified, at ci, no hold) is the queue's: only its front is
+        // read, brought up to main and moved (merge-queue.mjs, after this loop).
+        const queued = next.station === "ci" && !next.waiting && next.verdict;
         if (
+          !queued &&
           ["ci", "merge"].includes(next.station) &&
           !next.waiting &&
           pr.mergeable === "CONFLICTING"
@@ -64,7 +72,7 @@ export const heartbeatCommands = {
             sha: pr.headRefOid,
             detail: `the PR conflicts with ${P.mainBranch}, so CI can't run: merge origin/${P.mainBranch} and resolve it`,
           });
-        else if (next.station === "ci" && !next.waiting) {
+        else if (!queued && next.station === "ci" && !next.waiting) {
           const checks = pr.statusCheckRollup ?? [];
           const done =
             checks.length > 0 &&
@@ -95,6 +103,15 @@ export const heartbeatCommands = {
         s.items[item.id] = next;
         console.log(print(next));
       }
+    }
+    // The merge queue: its front brought up to main, its CI read, the pause while main is red.
+    const main = readMain();
+    try {
+      runQueue(s, prs, main);
+    } catch (err) {
+      console.error(
+        `(couldn't run the merge queue: ${String(err.message).split("\n")[0]})`,
+      );
     }
     // A queued item whose issue was closed on GitHub is dropped before it starts (issue #115);
     // when GitHub can't be read it stays queued, and the line says why.
@@ -141,6 +158,9 @@ export const heartbeatCommands = {
     // A factory fault waits on its fix: when every issue it is linked to is closed, the item
     // carries on at its station by itself, and its history says so.
     const again = new Set();
+    // An item whose CI fixer found main red waits; once main's latest run is green, its fixer
+    // runs again (once).
+    for (const id of wakeMainRed(s, main)) again.add(id);
     for (const item of open(s).filter((i) => i.waiting?.issues?.length)) {
       const { issues } = item.waiting;
       let closed;
