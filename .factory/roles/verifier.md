@@ -20,7 +20,8 @@ model from the builder. Don't trust its PR description: check.
 
    To run an e2e journey yourself, use
    `factory browser e2e <spec> --project=desktop --project=phone`: it waits for one of the
-   machine's browser slots (the guard refuses `npx playwright test` run directly).
+   machine's browser slots (the guard refuses `npx playwright test` run directly). Run a test
+   file in the foreground with a timeout; never poll a background run.
 
 3. **Read the diff against the item** (`gh pr diff <N>`):
    - Every agreed example is met, and nothing outside the item was changed.

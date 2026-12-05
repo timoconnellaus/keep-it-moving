@@ -68,13 +68,27 @@ export default {
   // The checks the engine runs in the item's workspace before it accepts `built` or `fixed`
   // (factory/README.md, "Checks before built"; issue #100), under the same sandbox as `factory
   // browser`, on CI's Node. CLI tests can't run in a session's own sandbox (tsx can't make its IPC
-  // pipe there), so a real failure was lost among those; here the whole suite runs where it can
-  // pass, and its refusal is the authority. Typecheck and lint first: they're cheap.
+  // pipe there), so a real failure was lost among those; here the suite runs where it can pass,
+  // and its refusal is the authority. Typecheck and lint first, every time: they're cheap. Then
+  // `npm test` in its two halves, each in a heavy slot (#215) and only when the branch changes
+  // what it covers (#218): the engine's tests for factory/ and .factory/ (and what they read:
+  // .github/, .nvmrc, package.json), and vitest, which starts Chrome, for anything but those and
+  // prose (Markdown outside skills/). A change to factory/ alone never starts Chrome; the vitest
+  // tests that read the engine (tests/factory-*) are left to CI, which runs everything.
   checks: {
     built: [
       { run: "npm run typecheck" },
       { run: "npm run lint", fix: "npx eslint --fix <the files it names>" },
-      { run: "npm test" },
+      {
+        run: "npm run test:factory",
+        slot: "heavy",
+        paths: /^(\.?factory\/|\.github\/|\.nvmrc$|package\.json$|bun\.lock$)/,
+      },
+      {
+        run: "npx vitest run",
+        slot: "heavy",
+        paths: /^(?!\.?factory\/)(?!(?!skills\/).*\.md$)/,
+      },
     ],
   },
 

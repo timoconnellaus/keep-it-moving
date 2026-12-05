@@ -1,5 +1,6 @@
 // kim's checks before built (.factory/config.mjs, `checks.built`; issue #100): typecheck, lint and
-// the whole `npm test`, run by the engine under its checks sandbox, where the CLI tests can run
+// `npm test`'s two halves (the engine's tests and vitest, each in a heavy slot and only when the
+// branch changes what it covers: #215, #218), run by the engine under its checks sandbox, where the CLI tests can run
 // (unlike a session's own sandbox, where tsx can't make its IPC pipe). Its refusal is the
 // authority, and the builder's brief says so.
 //
@@ -47,18 +48,48 @@ it("starts the CLI and checks its help", () => {
 });
 `;
 
-test("kim's checks before built are typecheck, lint and the whole npm test", async () => {
+test("kim's checks before built are typecheck and lint every time, and npm test's two halves in heavy slots", async () => {
   const { checks } = await loadProject(ROOT);
-  const runs = checks.built.map((check) => check.run);
-  assert.ok(
-    runs.some((run) => run.includes("npm run typecheck")),
-    "typecheck",
-  );
-  assert.ok(
-    runs.some((run) => run.includes("npm run lint")),
-    "lint",
-  );
-  assert.equal(runs.filter((run) => run.includes("npm test")).length, 1);
+  const find = (words) => {
+    const found = checks.built.filter((check) => check.run.includes(words));
+    assert.equal(found.length, 1, words);
+    return found[0];
+  };
+  for (const always of ["npm run typecheck", "npm run lint"]) {
+    const check = find(always);
+    assert.equal(check.paths, null, `${always} always runs`);
+    assert.equal(check.slot, null, `${always} takes no slot`);
+  }
+  const engine = find("npm run test:factory");
+  const vitest = find("vitest run");
+  assert.equal(engine.slot, "heavy");
+  assert.equal(vitest.slot, "heavy");
+  // A change to the engine alone runs its tests, never vitest (and its Chrome).
+  for (const file of ["factory/checks.mjs", ".factory/roles/builder.md"]) {
+    assert.ok(engine.paths.test(file), `the engine's tests cover ${file}`);
+    assert.ok(!vitest.paths.test(file), `vitest doesn't cover ${file}`);
+  }
+  // Anything else but prose runs vitest; package.json runs both.
+  for (const file of [
+    "src/cli.ts",
+    "tests/hub.test.ts",
+    "e2e/factory-scene.ts",
+    "scripts/pack-cli.mjs",
+    "vite.config.ts",
+    "tsconfig.web.json",
+    "package-lock.json",
+    "skills/interviewer/SKILL.md",
+  ])
+    assert.ok(vitest.paths.test(file), `vitest covers ${file}`);
+  assert.ok(engine.paths.test("package.json"));
+  assert.ok(vitest.paths.test("package.json"));
+  for (const file of ["README.md", "docs/factory.md"]) {
+    assert.ok(!vitest.paths.test(file), `vitest doesn't cover ${file}`);
+    assert.ok(
+      !engine.paths.test(file),
+      `the engine's tests don't cover ${file}`,
+    );
+  }
 });
 
 test("the builder's brief says the check before built is the authority, and its refusal a real failure", () => {
@@ -122,7 +153,7 @@ test("the factory's home stays hidden from a check", { skip: sandbox }, () => {
 });
 
 test(
-  "on a clean checkout, every one of kim's checks passes, and a broken CLI assertion refuses npm test",
+  "on a clean checkout, every one of kim's checks passes, and a broken CLI assertion refuses vitest",
   {
     skip:
       sandbox ||
@@ -152,12 +183,12 @@ test(
         join(dir, "src/cli.ts"),
       ),
     );
-    const npmTest = checks.built.find((check) =>
-      check.run.includes("npm test"),
+    const vitest = checks.built.find((check) =>
+      check.run.includes("vitest run"),
     );
-    const refused = runChecks([npmTest], { cwd: dir, home });
-    assert.ok(refused, "npm test is refused");
+    const refused = runChecks([vitest], { cwd: dir, home });
+    assert.ok(refused, "vitest is refused");
     assert.match(refused.output, /a line kim never prints/);
-    assert.match(checkRefusal("built", refused), /run: .*npm test/);
+    assert.match(checkRefusal("built", refused), /run: .*vitest run/);
   },
 );
