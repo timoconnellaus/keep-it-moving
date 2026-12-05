@@ -26,8 +26,11 @@ You build one item, in this workspace, as one PR.
     or `"haiku"`), asking for conclusions with file:line, and keep only those. Don't read your
     way around the code yourself.
   - Read files by line range (`offset` and `limit`), not whole; never `cat` a file.
-  - Run tests showing failures only: `npx vitest run <files> --reporter=dot`, `npm run
-test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
+  - Run the test files you're working on in the foreground, with a timeout, showing failures
+    only: `npx vitest run <files> --reporter=dot`, `node --test <file> 2>&1 | tail -40`. Never
+    start a run in the background and poll it (sleep or until loops, re-reading its output):
+    every poll re-reads your whole context. Don't run the whole suite: the check before `built`
+    does.
   - Keep `notes.md` in the workspace root current (git ignores it): the plan, the files you
     touched, what's left, and how to run the checks. A session may be compacted or relaunched
     from it, so write it before a long step, not after.
@@ -46,11 +49,12 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   widths beside the agreed mockup. Match it, or list each departure and why in the PR body. Never
   drop one of its rules or parts silently.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
-  `npm test` and `npm run build`, on CI's Node (`.nvmrc`: your prompt names its install and how to
-  put it first on the PATH). Run e2e only for the specs you touched. CLI tests failing in your
-  session's own sandbox are expected (tsx can't make its IPC pipe there, and `sandbox-exec` can't
-  nest), so `npm test` there settles nothing. The factory's check before `built` runs the whole
-  suite where it can pass, and it is the **authority**.
+  `npm run build` and the tests of what you changed, on CI's Node (`.nvmrc`: your prompt names
+  its install and how to put it first on the PATH). Run e2e only for the specs you touched. CLI
+  tests failing in your session's own sandbox are expected (tsx can't make its IPC pipe there, and
+  `sandbox-exec` can't nest), so `npm test` there settles nothing. The factory's check before
+  `built` runs the suites your change can affect where they can pass, and it is the
+  **authority**.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
   sandbox, and the machine runs only two browsers at once for every session and project, so the
   factory waits for a free browser slot, then runs it in your workspace under its own sandbox:

@@ -50,7 +50,7 @@ export function nodeLine(root = ROOT ?? P?.root) {
   if (node.missing)
     return `Node ${node.major} is the version CI uses (this project's .nvmrc). ${node.missing}`;
   const npmTest = P?.commands?.test ?? "npm test";
-  return `Node ${node.major} is the version CI uses (this project's .nvmrc): its install is ${node.version}, in \`${node.bin}\`. Run the project's tests and checks with it first on the PATH, for example \`PATH=${node.bin}:$PATH ${npmTest}\`, since your own Node may be another version.`;
+  return `Node ${node.major} is the version CI uses (this project's .nvmrc): its install is ${node.version}, in \`${node.bin}\`. Put it first on the PATH for every test you run, for example \`PATH=${node.bin}:$PATH ${npmTest}\`, since your own Node may be another version.`;
 }
 
 export function rolePrompt(item, r, mode = null, { conflicts = [] } = {}) {
