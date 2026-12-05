@@ -12,8 +12,6 @@ test(
   "setting how many items run at once",
   { tag: "@phone" },
   async ({ page }) => {
-    // Seven scenes: a walkthrough slows each step and pauses on each caption, past the 60s default.
-    test.setTimeout(240_000);
     // Its own factory per run (desktop, phone, each retry): the hub hands back a project's existing
     // factory, and an earlier run's request would still be waiting on it.
     const run = `${test.info().project.name}-${test.info().retry}-${Date.now()}`;
