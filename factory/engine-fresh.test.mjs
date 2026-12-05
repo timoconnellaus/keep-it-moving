@@ -159,6 +159,20 @@ if (a[0] === "api" && a[1] === "graphql") {
     for (const n of ns) s.items[`i${n}`] = queued(n);
     writeFileSync(stateFile, JSON.stringify(s));
   };
+  // An item at `station`, with its own workspace (a session station's item, mid-flight).
+  const place = (n, station) => {
+    const work = join(base, `work-${n}`);
+    mkdirSync(work, { recursive: true });
+    git(work, "init", "-q", "-b", `factory/i${n}`);
+    const s = state();
+    s.items[`i${n}`] = {
+      ...queued(n),
+      station,
+      worktree: work,
+      branch: `factory/i${n}`,
+    };
+    writeFileSync(stateFile, JSON.stringify(s));
+  };
   const record = () =>
     JSON.parse(readFileSync(join(engineHome, "engine.json"), "utf8"));
   const tests = () =>
@@ -176,6 +190,7 @@ if (a[0] === "api" && a[1] === "graphql") {
     factory,
     state,
     queue,
+    place,
     record,
     tests,
     orcaCalls,
@@ -300,4 +315,76 @@ test("a project whose main has no factory/ reconciles and feeds as before", () =
   ok(p.factory("feed"));
   assert.notEqual(p.state().items.i8.station, "queued");
   assert.match(p.orcaCalls(), /worktree create/);
+});
+
+test("while main's engine fails, launch and event start no session, and the reconcile that installs a fixed main launches them", () => {
+  const p = setup();
+  ok(p.factory("reconcile"));
+  p.commit({ "factory/check.mjs": p.check(1, 1) }, "breaks");
+  ok(p.factory("reconcile"));
+  assert.match(p.state().line, /^stopped: the engine on main fails its tests/);
+  p.place(7, "contract");
+  p.place(8, "verify");
+
+  const launched = p.factory("launch", "i7");
+  assert.notEqual(launched.status, 0, out(launched));
+  assert.match(out(launched), /installed engine.*behind/);
+  assert.doesNotMatch(p.orcaCalls(), /agent launch/);
+
+  // The event stands (the item moves), but the next station's session doesn't start.
+  const moved = p.factory(
+    "event",
+    "i8",
+    "verify-fail",
+    "--summary",
+    "It misses a case.",
+    "--detail",
+    "the case",
+  );
+  ok(moved);
+  assert.equal(p.state().items.i8.station, "build");
+  assert.match(out(moved), /installed engine.*behind/);
+  assert.doesNotMatch(p.orcaCalls(), /agent launch/);
+
+  // A fixed main: the reconcile that installs it starts both held sessions.
+  p.commit({ "factory/check.mjs": p.check(0, 2) }, "fixes");
+  const again = p.factory("reconcile");
+  ok(again);
+  assert.match(again.stdout, /reinstalled the engine/);
+  const launches = p
+    .orcaCalls()
+    .split("\n")
+    .filter((l) => /agent launch/.test(l));
+  assert.equal(launches.length, 2, p.orcaCalls());
+  assert.ok(
+    launches.some((l) => l.includes("work-7")),
+    launches.join("\n"),
+  );
+  assert.ok(
+    launches.some((l) => l.includes("work-8")),
+    launches.join("\n"),
+  );
+});
+
+test("a line the engine's failure stopped runs again once a fixed main is installed; a line the owner stopped stays stopped", () => {
+  const p = setup();
+  ok(p.factory("reconcile"));
+  p.commit({ "factory/check.mjs": p.check(1, 1) }, "breaks");
+  ok(p.factory("reconcile"));
+  assert.match(p.state().line, /^stopped: the engine on main fails its tests/);
+  p.commit({ "factory/check.mjs": p.check(0, 2) }, "fixes");
+  const fixed = p.factory("reconcile");
+  ok(fixed);
+  assert.match(fixed.stdout, /reinstalled the engine/);
+  assert.equal(p.state().line, "running");
+
+  ok(p.factory("line", "stop", "--detail", "the owner's pause"));
+  const stopped = p.state().line;
+  assert.match(stopped, /^stopped/);
+  assert.doesNotMatch(stopped, /the engine on main/);
+  p.commit({ "factory/check.mjs": p.check(0, 3) }, "another engine change");
+  const next = p.factory("reconcile");
+  ok(next);
+  assert.match(next.stdout, /reinstalled the engine/);
+  assert.equal(p.state().line, stopped);
 });
