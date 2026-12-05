@@ -26,7 +26,9 @@ at length to fill a gap only the coordinator or the owner can fill.
    branch, PR, verdict and adopted scenarios), driving the item through the new path and on to the
    next station after it returns, not only to the transition itself: `verify-pass` ends at ci with
    a verdict on the new head; a scenarios-wrong from ci-fix goes through contract-ok and
-   verify-pass to ci.
+   verify-pass to ci. Name each of these, by its origin station and the station it ends at, in
+   your `contract-ok` detail (step 9): the verifier can't see the scenarios, and checks there
+   that each origin station has one.
 4. **Make them executable.** Write each example as a test in
    `~/.keep-it-moving-factory/scenarios/<id>/`:
    - a vitest test for behaviour (`tests/`): the hub and store on `node:sqlite`, the CLI over real
