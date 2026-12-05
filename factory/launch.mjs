@@ -24,6 +24,7 @@ import {
   transcriptOf,
   writeLaunch,
 } from "./sessions.mjs";
+import { mergeMain } from "./pr-check.mjs";
 import { shared } from "./store.mjs";
 import { startVerifyRun } from "./verify.mjs";
 import { guardWorkspace, retroWorkspace } from "./workspace.mjs";
@@ -169,6 +170,13 @@ export function launch(item, { dryRun, mode = null } = {}) {
   const model = P.models.ids[ROLE_MODEL(item, r, mode)];
   const prev = r === "builder" ? lastBuilder(item) : null;
   const resume = prev?.resume ? prev.record.sessionId : null;
+  // The build starts from the main branch as it is now (i75): main is merged in, or, on a
+  // conflict, the merge is aborted and the prompt names the files for the builder to resolve.
+  const upToMain =
+    r === "builder" && !dryRun
+      ? mergeMain({ cwd: item.worktree, main: P.mainBranch })
+      : null;
+  const conflicts = upToMain?.conflicts ?? [];
   const args = [
     "agent",
     "launch",
@@ -180,7 +188,9 @@ export function launch(item, { dryRun, mode = null } = {}) {
     model,
     ...effortArgs(mode && mode !== "review" ? mode : r),
     "--prompt",
-    resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
+    resume
+      ? resumePrompt(item, r, { conflicts })
+      : rolePrompt(item, r, mode, { conflicts }),
     "--json",
   ];
   const advisor = advisorOf(item, r);

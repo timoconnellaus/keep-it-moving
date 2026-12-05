@@ -53,7 +53,7 @@ export function nodeLine(root = ROOT ?? P?.root) {
   return `Node ${node.major} is the version CI uses (this project's .nvmrc): its install is ${node.version}, in \`${node.bin}\`. Run the project's tests and checks with it first on the PATH, for example \`PATH=${node.bin}:$PATH ${npmTest}\`, since your own Node may be another version.`;
 }
 
-export function rolePrompt(item, r, mode = null) {
+export function rolePrompt(item, r, mode = null, { conflicts = [] } = {}) {
   const file = join(P.docs.roles, `${r}.md`);
   const brief = existsSync(file) ? readFileSync(file, "utf8") : "";
   const src = item.source?.stage
@@ -138,6 +138,7 @@ export function rolePrompt(item, r, mode = null) {
           "Fix the scenarios and their manifest where the finding is right, keeping to the agreed examples, and don't change the build: they should pass on the PR's commit wherever the build meets the examples. Then send contract-ok, which sends the item straight back to verify. If the finding is wrong, or fixing it needs examples the owner never agreed, send contract-drift instead.",
         ]
       : []),
+    ...(r === "builder" ? conflictLines(conflicts) : []),
     ...(r === "builder" && item.advisorModel ? ["", advisorLine(item)] : []),
     // A builder after another one (a bounce, CI comments) starts from its notes.
     ...(r === "builder" &&
@@ -218,12 +219,22 @@ function verifyBrief(item, mode) {
 const advisorLine = (item) =>
   `You have an advisor (${item.advisorModel}, Claude Code's advisor tool): consult it at each decision point (choosing an approach, a design or data-model choice, when stuck after a failed attempt) and once before you send built.`;
 
+// The builder's launch merges the main branch in (pr-check.mjs, mergeMain); when that conflicts
+// the merge is aborted and the builder is told to do it first, naming the files.
+const conflictLines = (conflicts) =>
+  conflicts.length
+    ? [
+        "",
+        `Your branch conflicts with origin/${P.mainBranch}: the factory tried to merge it in when your session started and aborted the merge. Before anything else, run \`git merge origin/${P.mainBranch}\`, resolve the conflicts in ${conflicts.map((f) => `\`${f}\``).join(", ")}, run the tests and commit the merge. \`built\` is refused while your branch is behind ${P.mainBranch}.`,
+      ]
+    : [];
+
 // The builder's working notes, in its workspace root, never committed (guardWorkspace).
 export const NOTES = "notes.md";
 
 // The prompt for a builder session that resumes its last one: the conversation already holds
 // its role, the item and the rules, so it gets only why it was called again.
-export function resumePrompt(item, r) {
+export function resumePrompt(item, r, { conflicts = [] } = {}) {
   const last = item.history.at(-1);
   return [
     `You are the ${r} for factory item ${item.id} again, in the same conversation: it came back to your station (${last?.event ?? "again"}).`,
@@ -231,6 +242,7 @@ export function resumePrompt(item, r) {
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
+    ...(r === "builder" ? conflictLines(conflicts) : []),
     ...(r === "builder" && item.advisorModel ? ["", advisorLine(item)] : []),
     "",
     `The item's history is in \`factory status ${item.id}\`. Fix it, keep ${NOTES} current, and finish as your role says (factory event ${item.id} <type> ...).`,
