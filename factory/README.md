@@ -303,6 +303,39 @@ and start, so an edited line counts. Feed and queue keep the open issues' needs 
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
 --no-gh` asks GitHub nothing.
 
+**An issue can wait on another issue** (issue #70). The same line names issues:
+`Needs: #17, #64` (also `Follows #17`, `Depends on #17`, the bold `**Needs #17** (why)`, of
+which only the bold part is read), and a line may name both kinds (`Needs: stage 89 step 5,
+#720`). Each is a need `{ issue: 17, raw: "#17" }` on the item and in `issueNeeds`, met when
+that issue is **closed**. A screens issue's `## Data` item ending `Needs: #<n>` waits the same
+way. Needs are read from the issue's body **and its comments**, in order: the latest text that
+names any need wins (body `Needs: #17`, then a comment `Needs: #64`: it needs #64 alone), so the
+coordinator's answer in a comment counts. Text in code spans and code blocks is never read.
+Whether each needed issue is open is read by feed and queue (`gh issue list`, then `gh issue view`
+for one not open and labelled `factory`), add, start and resolve, and kept in the state
+(`issueStates`, `{ "17": "open" }`; one never read counts as open), so next, status and kim
+say "waits on #17" (only the open ones; with stage needs, only what is unmet) without asking
+GitHub. Feed doesn't add or start it, saying `i70 waits on #17 (not fed until then)`; next
+says `Nothing queued that can start (i70 waits on #17)`; start refuses it; once the issues are
+closed, the next feed adds and starts it at the contract. `factory status --json` adds `waits`
+(by item id) and a `waits` on each waiting item and `issueNeeds` entry.
+
+A held issue item resumed while an issue it needs is open (`factory event <id> resolve`, or the
+owner's retry on its decision gate) reads its issue's needs again; when one is open, the resolve
+is refused (`i19 waits on #17, still open: it starts by itself when that closes`) and nothing
+launches. At the contract with no PR (or queued), it goes back to queued with no hold (event
+`issue-waits`, its decision gate closed), shows "waits on #17", and the next feed after the
+issue closes starts it at its contract. Past the contract it stays held.
+
+`factory add issue` refuses (adding nothing) an issue that needs an issue that doesn't exist
+(`issue 70 needs #9999, which is not an issue`), isn't labelled `factory` (`issue 70 needs #12,
+which is not a factory item`) or is itself; a `Needs: #<n>` outside code that the factory
+wouldn't read, mid-line or in a heading (`## Fix (…; Needs: #70 for the waiting)`), quoting the
+line and asking for it on its own line; and then a body that mentions an open `factory` issue
+(`#16`) declared neither in a needs line (the body's or a comment's) nor an `Independent of:
+#16` line (`#25 mentions open factory issues #16, #17: declare each in Needs: or Independent
+of:`). `Independent of:` declares without making a need.
+
 **A stage step waits on what its spec needs now** (issue #43). A step's spec can gain a need
 after it became an item (the stage's page is edited on main). A queued stage-step item whose
 step needs a step not yet `built` waits as an issue with a `Needs:` line does: status, next and
@@ -341,7 +374,7 @@ missing or has no list items, a line ends in neither, an `on main:` path isn't a
 tree), or a `Needs: #<n>` names no issue or the issue itself; it names every bad line and says to
 file the work that records the data as its own item first. `start` reads the issue again and
 refuses a queued screens item the same way, so it stays queued. A Data line's `Needs: #<n>` is
-only checked, not waited on, and is never read as a stage `Needs:` line (those start the line).
+an issue need, waited on like a `Needs: #<n>` line (issue #70).
 The check proves every piece of data was accounted for and the named file exists, not that the
 file records that value: the contract still catches a wrong claim.
 

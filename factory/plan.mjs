@@ -121,8 +121,39 @@ export function looksLikeScreens(text, words = SCREEN_WORDS) {
 // Each need is in a stage step's shape: { stage, step, raw }; a whole stage is { raw: "stage 89" }
 // (as in the specs), and a line that names a stage or step but can't be read is
 // { raw: <the line>, unreadable: true }, so the issue is held rather than fed at once.
+// Issue #70: the line may name other issues too (`Needs: #17, #64`, `Follows #17`, the bold
+// `**Needs #17**` with words after it), each { issue: 17, raw: "#17" }: the item waits until
+// that issue is closed. Text in code spans and code blocks is never read.
 const NEEDS_LINE =
-  /^[\s>*_-]*(?:\d+\.\s+)?[*_]*\s*(?:needs|depends on)\b[*_]*\s*:?[*_]*\s*(.*)$/i;
+  /^([\s>*_-]*(?:\d+\.\s+)?[*_]*)\s*(needs|depends on|follows)\b[*_]*\s*:?[*_]*\s*(.*)$/i;
+const INDEPENDENT_LINE =
+  /^[\s>*_-]*(?:\d+\.\s+)?[*_]*\s*independent of\b[*_]*\s*:?[*_]*\s*(.*)$/i;
+const ISSUE_TOKEN = /(?<![\w&/])#(\d+)\b/g;
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+
+// A text's lines with its code blocks blanked and its code spans taken out, line for line.
+export function withoutCode(text) {
+  let fence = null;
+  return String(text ?? "")
+    .split(/\r?\n/)
+    .map((line) => {
+      const m = FENCE.exec(line);
+      if (fence) {
+        if (m && m[1][0] === fence[0] && m[1].length >= fence.length)
+          fence = null;
+        return "";
+      }
+      if (m) {
+        fence = m[1];
+        return "";
+      }
+      return line.replace(/(`+)(?:(?!\1).)*?\1/g, " ");
+    });
+}
+
+// The issue numbers a piece of text names (`#17`), in order.
+const issuesIn = (text) =>
+  [...String(text).matchAll(ISSUE_TOKEN)].map((m) => Number(m[1]));
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/;
 const NAMES_A_STEP = /\bstages?\b|\bsteps?\b|\b\d+\.\d+\b/i;
 const NEED_TOKENS =
@@ -147,7 +178,10 @@ function needsIn(text) {
     if (whole !== null) out.push({ raw: `stage ${Number(whole)}` });
     whole = null;
   };
-  for (const t of text.replace(STEPS_OF_STAGE, "$2 $1").matchAll(NEED_TOKENS)) {
+  for (const t of text
+    .replace(ISSUE_TOKEN, " ")
+    .replace(STEPS_OF_STAGE, "$2 $1")
+    .matchAll(NEED_TOKENS)) {
     if (t[1] !== undefined) {
       endWhole();
       stage = t[1];
@@ -165,6 +199,7 @@ function needsIn(text) {
     } else if (inSteps && t[5] !== undefined) add(stage, t[5]);
   }
   endWhole();
+  for (const n of issuesIn(text)) out.push({ issue: n, raw: `#${n}` });
   return out;
 }
 
@@ -219,18 +254,29 @@ export function unnamedOverlap(title, body, items) {
 
 export function parseNeeds(body) {
   const out = new Map();
-  const lines = String(body ?? "").split(/\r?\n/);
-  const read = (text) => {
-    const found = needsIn(text);
-    if (!found.length && NAMES_A_STEP.test(text))
+  const lines = withoutCode(body);
+  // A `Follows` line names issues only (`Follows #17`): "Follows up on the stage 89 review" is
+  // prose, not a need.
+  const read = (text, issuesOnly = false) => {
+    const found = issuesOnly
+      ? issuesIn(text).map((n) => ({ issue: n, raw: `#${n}` }))
+      : needsIn(text);
+    if (!found.length && !issuesOnly && NAMES_A_STEP.test(text))
       found.push({ raw: text.trim(), unreadable: true });
     for (const n of found) out.set(n.raw, n);
   };
   for (let i = 0; i < lines.length; i++) {
     const m = NEEDS_LINE.exec(lines[i]);
     if (!m) continue;
-    if (m[1].trim()) {
-      read(m[1]);
+    // The bold form (`**Needs #17** (why)`): only what is in bold.
+    const issuesOnly = /^follows$/i.test(m[2]);
+    let rest = m[3];
+    if (/[*_]{2}/.test(m[1])) {
+      const cut = rest.split(/\*\*|__/)[0];
+      if (cut.trim()) rest = cut;
+    }
+    if (rest.trim()) {
+      read(rest, issuesOnly);
       continue;
     }
     // `Needs:` alone: the list below it.
@@ -239,11 +285,76 @@ export function parseNeeds(body) {
     for (; j < lines.length; j++) {
       const li = LIST_ITEM.exec(lines[j]);
       if (!li) break;
-      read(li[1]);
+      read(li[1], issuesOnly);
     }
     i = j - 1;
   }
+  // A screens issue's `## Data` list items ending `Needs: #<n>` (issue #136) wait the same way.
+  for (const d of parseData(lines.join("\n")) ?? [])
+    if (d.needs !== undefined && !out.has(`#${d.needs}`))
+      out.set(`#${d.needs}`, { issue: d.needs, raw: `#${d.needs}` });
   return [...out.values()];
+}
+
+// An issue's needs from its body and its comments (issue #70), oldest first: the latest text
+// (the body or a comment) that names any need wins, so a comment can change what the body said.
+export function issueNeedsOf(body, comments = []) {
+  let needs = parseNeeds(body);
+  for (const c of comments ?? []) {
+    const found = parseNeeds(typeof c === "string" ? c : c?.body);
+    if (found.length) needs = found;
+  }
+  return needs;
+}
+
+// The lines of a body with `Needs: #<n>` outside code that aren't read as a needs line (issue
+// #70): mid-line or in a heading. A `## Data` list item's ending is read, so it isn't one.
+export function misplacedNeeds(body) {
+  const raw = String(body ?? "").split(/\r?\n/);
+  const lines = withoutCode(body);
+  const data = dataLines(lines);
+  return lines
+    .map((line, i) => ({ line, i }))
+    .filter(
+      ({ line, i }) =>
+        /\bneeds\s*:\s*#\d+/i.test(line) &&
+        !NEEDS_LINE.test(line) &&
+        !(data.has(i) && DATA_NEEDS.test(DATA_ITEM.exec(line)?.[1] ?? "")),
+    )
+    .map(({ i }) => raw[i].trim());
+}
+
+// The `#<n>` a body mentions (outside code) that are open factory issues (`open`, a Set of
+// numbers) but declared neither in a needs line (the body's or a comment's) nor an
+// `Independent of: #<n>` line (issue #70), ascending; `self` (the issue's own number) aside.
+export function undeclaredMentions(body, comments, open, self) {
+  const texts = [
+    body,
+    ...(comments ?? []).map((c) => (typeof c === "string" ? c : c?.body)),
+  ];
+  const declared = new Set();
+  for (const t of texts) {
+    for (const n of parseNeeds(t))
+      if (n.issue !== undefined) declared.add(n.issue);
+    for (const line of withoutCode(t)) {
+      const m = INDEPENDENT_LINE.exec(line);
+      if (m) for (const n of issuesIn(m[1])) declared.add(n);
+    }
+  }
+  const mentioned = new Set(issuesIn(withoutCode(body).join("\n")));
+  return [...mentioned]
+    .filter((n) => n !== Number(self) && open.has(n) && !declared.has(n))
+    .sort((a, b) => a - b);
+}
+
+// Which lines of a text are in its `## Data` section.
+function dataLines(lines) {
+  const out = new Set();
+  const at = lines.findIndex((l) => DATA_HEADING.test(l));
+  if (at < 0) return out;
+  for (let i = at + 1; i < lines.length && !SECTION_END.test(lines[i]); i++)
+    out.add(i);
+  return out;
 }
 
 // A screens issue's `## Data` section (issue #136): one list item per piece of data its page
@@ -325,7 +436,17 @@ export function dataProblem(
 // `stages.read` reports them on the main branch. A whole stage waits while any step of it is
 // neither built nor superseded. `stages` null means they weren't read (the fetch failed): then no
 // need is called unknown, each is `unchecked`, and the issue waits until they can be read.
-export function unmetNeeds(needs, stages) {
+// An issue need (issue #70) waits while that issue is open: `open` says which are (a Set of
+// numbers, or a function of the number); an issue whose state isn't known waits.
+const openTest = (open) =>
+  typeof open === "function"
+    ? open
+    : open instanceof Set
+      ? (n) => open.has(Number(n))
+      : () => true;
+
+export function unmetNeeds(needs, stages, open) {
+  const isOpen = openTest(open);
   const byStage = new Map((stages ?? []).map((s) => [s.stage, s]));
   const waits = [];
   const unknown = [];
@@ -334,6 +455,10 @@ export function unmetNeeds(needs, stages) {
   for (const n of needs ?? []) {
     if (n.unreadable) {
       unreadable.push(n.raw);
+      continue;
+    }
+    if (n.issue !== undefined) {
+      if (isOpen(n.issue)) waits.push(n.raw);
       continue;
     }
     if (stages === null) {
@@ -360,8 +485,12 @@ export function unmetNeeds(needs, stages) {
 }
 
 // What an item waits on, in the owner's words ("waits on 89.5"), or null when it can start.
-export function waitsOn(needs, stages) {
-  const { waits, unknown, unreadable, unchecked } = unmetNeeds(needs, stages);
+export function waitsOn(needs, stages, open) {
+  const { waits, unknown, unreadable, unchecked } = unmetNeeds(
+    needs,
+    stages,
+    open,
+  );
   return (
     [
       unreadable.length
@@ -432,7 +561,7 @@ export function planOf(
       .filter((x) => !state.items?.[`i${x.issue}`])
       .map((x) => ({ id: `i${x.issue}`, issue: x.issue, needs: x.needs })),
   ]) {
-    const w = waitsOn(x.needs, stages);
+    const w = waitsOn(x.needs, stages, openIssuesOf(state));
     if (!w) continue;
     waits[x.id] = w;
     // A step's own stage pulls what it needs (pulls, by the ranking); only issues are pulled for.
@@ -441,6 +570,12 @@ export function planOf(
   const read = stages ?? [];
   return { stages: read, ranking, pulls: pulls(read, ranking, waiting), waits };
 }
+
+// Which issues an item's needs wait on as open (issue #70), from what feed, add, start and
+// resolve last read of them (the state's `issueStates`, { <n>: "open" | "closed" }): one not read
+// yet counts as open.
+export const openIssuesOf = (state) => (n) =>
+  state?.issueStates?.[n] !== "closed";
 
 // Who a step is pulled forward for, in words: a stage (a number) or an issue ("#720").
 export const pulledForLabel = (v) =>

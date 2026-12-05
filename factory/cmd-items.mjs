@@ -23,13 +23,17 @@ import {
 import { builderFor, workProblem } from "./models.mjs";
 import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
 import { checkPr, mergedMainSince } from "./pr-check.mjs";
-import { waitsOn } from "./plan.mjs";
+import { openIssuesOf, waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
   issueNeeds,
+  neededIssues,
   needsStages,
+  readIssueStates,
+  resumeWaits,
   screensDataProblem,
   specWaits,
+  waitForIssues,
 } from "./queue.mjs";
 import {
   interfaceProblem,
@@ -75,10 +79,12 @@ export const itemCommands = {
       }
       const needs = issueNeeds(item.source.issue);
       if (needs) item.needs = needs;
-      const waits = waitsOn(item.needs, needsStages());
+      // An issue it needs (issue #70) is read again: it waits while that issue is open.
+      if (readIssueStates(s, neededIssues(item.needs))) save(s);
+      const waits = waitsOn(item.needs, needsStages(), openIssuesOf(s));
       if (waits)
         throw new TransitionError(
-          `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
+          `${item.id} ${waits}: it starts once that is built or closed (factory feed starts it then)`,
         );
       // A screens issue says where each piece of data its page shows is (issue #136), read
       // again, so a section edited since it was added counts.
@@ -331,6 +337,26 @@ export const itemCommands = {
       if (!issues.length) {
         const filed = factoryIssue(item, summary);
         if (filed) issues = [filed];
+      }
+    }
+    // A held issue item resumed while an issue it needs is open (issue #70, its needs read again
+    // from the issue's body and comments) is refused, and waits instead: back to queued with no
+    // hold, so feed starts it once that issue is closed. Nothing launches.
+    if (
+      type === "resolve" &&
+      item.waiting &&
+      item.source?.issue !== undefined
+    ) {
+      const { item: read, waits } = resumeWaits(s, item);
+      if (waits) {
+        const moved = waitForIssues(s, read, waits);
+        save(s);
+        if (moved) console.log(print(moved, waits));
+        throw new TransitionError(
+          moved
+            ? `${id} ${waits}, still open: it starts by itself when that closes`
+            : `${id} ${waits}, still open: resolve it once that closes`,
+        );
       }
     }
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;

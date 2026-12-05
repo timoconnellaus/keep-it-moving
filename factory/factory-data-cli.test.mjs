@@ -190,7 +190,7 @@ test("a Needs: naming no issue, or the issue itself, is refused naming it", () =
   assert.match(r.stderr, /#63/);
 });
 
-test("a Needs: naming another issue is accepted, without waiting on it, and queued as today", () => {
+test("a Needs: naming another issue is accepted and queued, the item needing that issue (issue #70)", () => {
   const p = setup({
     issues: [
       issue(64, "## Data\n- tokens by kind: Needs: #133\n"),
@@ -203,7 +203,7 @@ test("a Needs: naming another issue is accepted, without waiting on it, and queu
   assert.equal(item.station, "queued");
   assert.equal(item.screens, true);
   assert.deepEqual(item.source, { issue: 64 });
-  assert.deepEqual(item.needs, []);
+  assert.deepEqual(item.needs, [{ issue: 133, raw: "#133" }]);
 });
 
 test("every line on main (one merged since the checkout pulled) queues the item", () => {

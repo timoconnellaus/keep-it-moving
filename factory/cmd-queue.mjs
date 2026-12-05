@@ -3,12 +3,14 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { logSetting } from "./changes.mjs";
-import { commands, gh, P } from "./context.mjs";
+import { commands, P } from "./context.mjs";
 import { noRoom, open, print, waitForRoom } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
 import {
   looksLikeScreens,
-  parseNeeds,
+  issueNeedsOf,
+  misplacedNeeds,
+  undeclaredMentions,
   pulledForLabel,
   unmetNeeds,
   unnamedOverlap,
@@ -16,6 +18,7 @@ import {
 import {
   dropIfClosed,
   factoryIssues,
+  issueView,
   issueItem,
   needsStages,
   readySteps,
@@ -108,11 +111,10 @@ export const queueCommands = {
       });
     } else if (what === "issue") {
       const issue = Number(n);
-      const { title, labels, body } = JSON.parse(
-        gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
-      );
-      // What it needs built first (its `Needs:` line): a step no spec has is refused here.
-      const needs = parseNeeds(body);
+      const { title, labels, body, comments } = issueView(issue);
+      // What it needs first (its `Needs:` line, in its body or a comment, the latest winning): a
+      // step no spec has is refused here.
+      const needs = issueNeedsOf(body, comments);
       const { unknown, unreadable, unchecked } = unmetNeeds(
         needs,
         needsStages(),
@@ -136,6 +138,48 @@ export const queueCommands = {
         const problem = screensDataProblem(issue, body);
         if (problem) throw new Error(problem);
       }
+      // Each issue it needs exists, is a factory item, and isn't this one (issue #70); whether
+      // each is open is kept, so the item is shown waiting.
+      const states = {};
+      for (const n of needs.filter((x) => x.issue !== undefined)) {
+        if (n.issue === issue)
+          throw new Error(
+            `issue ${issue} needs #${n.issue}, which is this issue itself`,
+          );
+        let needed;
+        try {
+          needed = issueView(n.issue);
+        } catch {
+          throw new Error(
+            `issue ${issue} needs #${n.issue}, which is not an issue`,
+          );
+        }
+        if (!(needed.labels ?? []).some((l) => l.name === "factory"))
+          throw new Error(
+            `issue ${issue} needs #${n.issue}, which is not a factory item (it has no factory label)`,
+          );
+        states[n.issue] =
+          String(needed.state ?? "").toUpperCase() === "CLOSED"
+            ? "closed"
+            : "open";
+      }
+      // A `Needs: #<n>` the factory wouldn't read (mid-line, or in a heading) is refused.
+      const misplaced = misplacedNeeds(body);
+      if (misplaced.length)
+        throw new Error(
+          `issue ${issue} has Needs: where the factory doesn't read it: ${misplaced.map((l) => `"${l}"`).join(", ")}. Put each Needs: on its own line (\`Needs: #17, #64\`)`,
+        );
+      // Every open factory issue it mentions is declared: a need, or independent of it.
+      const undeclared = undeclaredMentions(
+        body,
+        comments,
+        new Set(factoryIssues().map((x) => x.issue)),
+        issue,
+      );
+      if (undeclared.length)
+        throw new Error(
+          `#${issue} mentions open factory issues ${undeclared.map((n) => `#${n}`).join(", ")}: declare each in Needs: or Independent of:`,
+        );
       item = newItem({
         id: `i${issue}`,
         kind:
@@ -150,6 +194,7 @@ export const queueCommands = {
       });
       item.needs = needs;
       if (item.kind === "factory") refuseOverlap(s, item, body);
+      s.issueStates = { ...s.issueStates, ...states };
     } else {
       const [stage, step] = (what ?? "").split(".").map(Number);
       if (!P.stages)

@@ -160,10 +160,41 @@ time at each station${Object.entries(m.time.byStation)
 
   status(f) {
     const s = load();
-    if (f.json)
+    // With what each queued item or open issue waits on, in words (`waits`, by item id: "waits
+    // on #17"), beside it where it is kept.
+    if (f.json) {
+      let waits = {};
+      try {
+        waits = stagePlan(s).waits;
+      } catch {
+        // the plan couldn't be made: the state as it is
+      }
+      const withWaits = (x, id) => (waits[id] ? { ...x, waits: waits[id] } : x);
       return console.log(
-        JSON.stringify({ ...s, home: paths.state() }, null, 2),
+        JSON.stringify(
+          {
+            ...s,
+            items: Object.fromEntries(
+              Object.entries(s.items ?? {}).map(([id, i]) => [
+                id,
+                withWaits(i, id),
+              ]),
+            ),
+            ...(s.issueNeeds
+              ? {
+                  issueNeeds: s.issueNeeds.map((x) =>
+                    withWaits(x, `i${x.issue}`),
+                  ),
+                }
+              : {}),
+            waits,
+            home: paths.state(),
+          },
+          null,
+          2,
+        ),
       );
+    }
     // One item: its line, then its history, each event with its summary and detail.
     if (f._[0]) {
       const item = s.items[f._[0]];

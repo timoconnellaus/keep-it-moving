@@ -38,8 +38,8 @@ test("parseData reads the section's list items and their endings, to the next he
   assert.deepEqual(parseData("## Data\n\n## Next\n- a"), []);
 });
 
-test("a Data line's Needs: #n isn't a stage need", () => {
-  assert.deepEqual(parseNeeds(BODY), []);
+test("a Data line's Needs: #n is an issue need, not a stage need (issue #70)", () => {
+  assert.deepEqual(parseNeeds(BODY), [{ issue: 734, raw: "#734" }]);
 });
 
 const ok = {

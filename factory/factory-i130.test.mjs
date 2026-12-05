@@ -171,7 +171,7 @@ test("the second time: refused, then the body is edited to name #49 and the same
 test("naming some other issue doesn't pass: the body must name the overlapping item's issue", () => {
   const p = setup({
     items: { i49: item(49, I49_TITLE, "verify") },
-    issues: [issue(96, I96_TITLE, "Follows on from #50 and #81.")],
+    issues: [issue(96, I96_TITLE, "Builds on #50 and #81.")],
   });
   const r = p.factory("add", "issue", "96", "--kind", "factory");
   refused(p, r, "i96");

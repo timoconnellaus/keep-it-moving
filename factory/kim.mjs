@@ -78,6 +78,7 @@ const EVENTS = {
   resolve: ["Dealt with", "owner"],
   drop: ["Dropped", "owner"],
   "spec-waits": ["Waits for a step its spec needs", "engine"],
+  "issue-waits": ["Waits for an issue it needs", "engine"],
 };
 
 const MAX_HISTORY = 200;

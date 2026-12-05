@@ -252,7 +252,11 @@ export function apply(item, e) {
 // hold's entry to it.
 function answered(item, e, next) {
   const w = item.waiting;
-  if (!w || ["reclass", "spec-waits"].includes(e.type) || next.waiting === w)
+  if (
+    !w ||
+    ["reclass", "spec-waits", "issue-waits"].includes(e.type) ||
+    next.waiting === w
+  )
     return next;
   if ((w.class ?? "product") !== "product") return next;
   const n = item.history?.length ?? 0;
@@ -680,12 +684,15 @@ function transition(item, e) {
     // there) with no hold, so it neither asks the owner nor takes a place on the line; the plan
     // says what it waits on, and feed starts it once that is built. Only before anything is
     // built for it: at the contract with no PR, or queued.
+    // An issue item held while an issue it needs is open (issue #70): the same, on resolve or a
+    // retry.
     case "spec-waits":
+    case "issue-waits":
       if (!["queued", "contract"].includes(item.station) || item.pr)
         throw new TransitionError(
           `${item.id} is at ${item.station}${item.pr ? ` with PR #${item.pr}` : ""}: only a queued item, or one at the contract with no PR, goes back to wait`,
         );
-      return move(item, "queued", "spec-waits", { detail: e.detail });
+      return move(item, "queued", e.type, { detail: e.detail });
 
     default:
       throw new TransitionError(`unknown event ${e.type}`);

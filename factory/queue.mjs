@@ -4,11 +4,13 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { gh, P, ROOT } from "./context.mjs";
+import { closeGate } from "./gates.mjs";
 import { apply, newItem } from "./machine.mjs";
 import {
   dataProblem,
   effectiveRanking,
-  parseNeeds,
+  issueNeedsOf,
+  openIssuesOf,
   planOf,
   stepNeeds,
   stepOf,
@@ -160,15 +162,95 @@ export function screensDataProblem(issue, body) {
   });
 }
 
+// One issue as GitHub has it: { number, title, labels, body, state, comments }. Throws when gh
+// fails (an issue that doesn't exist: "Could not resolve to an issue").
+export function issueView(issue) {
+  const x = JSON.parse(
+    gh([
+      "issue",
+      "view",
+      String(issue),
+      "--json",
+      "number,title,labels,body,state,comments",
+    ]),
+  );
+  if (!x || typeof x !== "object")
+    throw new Error(`issue ${issue} wasn't read`);
+  return x;
+}
+
+// An issue's needs, from its body and comments (the latest needs line wins, issue #70); null
+// when GitHub can't be read.
 export function issueNeeds(issue) {
   try {
-    const { body } = JSON.parse(
-      gh(["issue", "view", String(issue), "--json", "body"]),
-    );
-    return parseNeeds(body);
+    const { body, comments } = issueView(issue);
+    return issueNeedsOf(body, comments);
   } catch {
     return null;
   }
+}
+
+// The issues the needs name (issue #70), as numbers.
+export const neededIssues = (needs) =>
+  (needs ?? []).filter((n) => n.issue !== undefined).map((n) => n.issue);
+
+// Reads whether each issue in `numbers` is open or closed into the state's `issueStates`, so
+// next, status and kim's floor say what waits without asking GitHub. `openFactory` (a Set of
+// the open factory issues' numbers, just read) saves asking for those; one that can't be read
+// keeps what was known (and an issue never read counts as open: plan.mjs, openIssuesOf).
+export function readIssueStates(s, numbers, openFactory = new Set()) {
+  let changed = false;
+  for (const n of new Set(numbers)) {
+    let state;
+    if (openFactory.has(n)) state = "open";
+    else
+      try {
+        state =
+          String(issueView(n).state ?? "").toUpperCase() === "CLOSED"
+            ? "closed"
+            : "open";
+      } catch {
+        continue;
+      }
+    if (s.issueStates?.[n] !== state) {
+      s.issueStates = { ...s.issueStates, [n]: state };
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// What a held issue item waits on before it is resumed (`resolve`, or the owner's retry on its
+// decision gate; issue #70): its needs read again from the issue (body and comments) and whether
+// each issue it needs is open, or null when none is open (or GitHub can't be read). The needs are
+// kept on the item it gives back, as { item, waits }.
+export function resumeWaits(s, item) {
+  if (item.source?.issue === undefined) return { item, waits: null };
+  const needs = issueNeeds(item.source.issue);
+  if (!needs) return { item, waits: null };
+  readIssueStates(s, neededIssues(needs));
+  const waits = waitsOn(
+    needs.filter((n) => n.issue !== undefined),
+    [],
+    openIssuesOf(s),
+  );
+  return { item: { ...item, needs }, waits };
+}
+
+// A held item that waits on an open issue goes back to queued with no hold (issue #70), as a
+// stage step whose spec gains a need does (#43): its decision gate (if open) closed, and feed
+// starts it at its contract once the issues it needs are closed. Only before anything is built
+// for it (queued, or at the contract with no PR); else null, and it stays held.
+export function waitForIssues(s, item, waits) {
+  if (!["queued", "contract"].includes(item.station) || item.pr) return null;
+  let next = apply(item, { type: "issue-waits", detail: waits });
+  const gate = s.gates?.[item.gate];
+  if (gate?.status === "open") {
+    s.gates[gate.id] = closeGate(gate, new Date().toISOString());
+    next = { ...next, gate: null };
+  }
+  s.items[item.id] = next;
+  return next;
 }
 
 // Queued issue items added before issues had needs get theirs, once, from GitHub (not when `useGh`
@@ -191,6 +273,21 @@ export function refreshNeeds(s, issues = null, useGh = true) {
     }
   }
   if (issues) {
+    // Whether each issue a queued item or an open issue needs is still open (issue #70).
+    if (
+      useGh &&
+      readIssueStates(
+        s,
+        [
+          ...Object.values(s.items)
+            .filter((i) => i.station === "queued")
+            .flatMap((i) => neededIssues(i.needs)),
+          ...issues.flatMap((x) => neededIssues(x.needs)),
+        ],
+        new Set(issues.map((x) => x.issue)),
+      )
+    )
+      changed = true;
     const kept = issues
       .filter((x) => x.needs?.length && !s.items[`i${x.issue}`])
       .map((x) => ({ issue: x.issue, title: x.title, needs: x.needs }));
@@ -276,15 +373,16 @@ export function factoryIssues() {
       "--label",
       "factory",
       "--json",
-      "number,title,labels,body",
+      "number,title,labels,body,comments",
       "--limit",
       "100",
     ]);
     return JSON.parse(raw).map((i) => ({
       issue: i.number,
       title: i.title,
-      // The steps it needs built first (`Needs: stage 89 step 5`, plan.mjs).
-      needs: parseNeeds(i.body),
+      // What it needs first (`Needs: stage 89 step 5`, `Needs: #17`, plan.mjs), from its body
+      // and comments.
+      needs: issueNeedsOf(i.body, i.comments),
       kind: i.labels.some((l) => l.name === "bug")
         ? "bug"
         : i.labels.some((l) => l.name === "factory-fix")

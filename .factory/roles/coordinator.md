@@ -38,6 +38,14 @@ rules there are the factory's. If they conflict with anything in your memory, th
      comma-separated; `Needs: stage 89` for a whole stage). The factory holds it until those
      steps are built and feeds it then, so never drop and re-add it by hand. `factory add issue`
      refuses a step no spec has, and a Needs: line it can't read.
+   - **An issue that builds on another open item** gets `Needs: #17, #64` on a line of its own
+     when you file or split it (with stage needs, one line: `Needs: stage 89 step 5, #720`). The
+     factory holds it until those issues close and feeds it then: never drop and re-add it by
+     hand, and don't resolve it while they are open (`resolve` refuses, and it waits). Comments
+     count: a later comment's `Needs:` line replaces the body's, so write the whole list. Every
+     open `factory` issue the body mentions is declared, in `Needs:` or in
+     `Independent of: #16`; `factory add issue` refuses an undeclared one, a needed issue that
+     doesn't exist or isn't labelled `factory`, and a `Needs:` mid-line or in a heading.
    - **A `screens` issue** has a `## Data` section: one list item per piece of data its page
      shows, each ending `on main: <repo path>` (where main records it) or `Needs: #<n>` (the
      issue that will record it): `- station time — on main: factory/measures.mjs`,

@@ -32,7 +32,12 @@ import { gateFiles, ownerEvent, toSnapshot } from "./kim.mjs";
 import { launchMoved, machineNow, open, print } from "./line.mjs";
 import { apply, decisionOptions, TransitionError } from "./machine.mjs";
 import { measures, reworkLinks, tokenTotals } from "./measures.mjs";
-import { MAIN_CHECKOUT, stagePlan } from "./queue.mjs";
+import {
+  MAIN_CHECKOUT,
+  resumeWaits,
+  stagePlan,
+  waitForIssues,
+} from "./queue.mjs";
 import { PLAN_FACTOR } from "./project.mjs";
 import { readRecords, transcriptOf } from "./sessions.mjs";
 import { poolStatus } from "./slots.mjs";
@@ -281,6 +286,20 @@ function decideGate(s, payload) {
       `(a decision on ${payload.gate}, round ${payload.round}, no longer applies)`,
     );
     return null;
+  }
+  // A retry on an issue item while an issue it needs is open (issue #70) isn't run: the item
+  // waits for that issue instead (back to queued, its gate closed), and nothing launches.
+  if (e.type === "resolve" && item.source?.issue !== undefined) {
+    const { item: read, waits } = resumeWaits(s, item);
+    if (waits) {
+      const moved = waitForIssues(s, read, waits);
+      console.log(
+        moved
+          ? print(moved, waits)
+          : `(${item.id} ${waits}, still open: the retry waits until that closes)`,
+      );
+      return moved ? { before: item, after: moved } : null;
+    }
   }
   const now = new Date().toISOString();
   // A retry brings something new only with the owner's own note (`answered`), not the context.
