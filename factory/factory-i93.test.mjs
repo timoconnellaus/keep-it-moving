@@ -41,6 +41,12 @@ import {
 } from "./sessions.mjs";
 import { projectDir } from "./tokens.mjs";
 
+// These tests find a session with `ps`, which macOS's sandbox refuses to run (the factory's
+// checks run inside one, #231): there they skip, and CI runs them.
+const NO_PS =
+  spawnSync("ps", ["-p", String(process.pid), "-o", "pid="]).status !== 0 &&
+  "ps isn't permitted in this sandbox (#231)";
+
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
 const git = (cwd, ...a) =>
@@ -217,38 +223,46 @@ function transcript(p, id, sessionId, tokens, at = new Date().toISOString()) {
   );
 }
 
-test("1. a live verifier is stopped, named with its pid, before exactly one verifier is launched", async () => {
-  const p = project([{ id: "i68", station: "verify" }]);
-  const old = fakeRelay();
-  p.session("i68", "verifier", "verify", old.pid);
-  // The verifier's review session (a plain launch at verify starts the engine's scenario run
-  // first, which launches the session when it ends).
-  const r = p.run("launch", "i68", "--mode", "review");
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(
-    r.stdout,
-    new RegExp(`stopped i68's verifier session \\(pid ${old.pid}\\)`),
-  );
-  assert.ok(await gone(old), "the old verifier still runs");
-  assert.equal(p.launches().length, 1);
-});
+test(
+  "1. a live verifier is stopped, named with its pid, before exactly one verifier is launched",
+  { skip: NO_PS },
+  async () => {
+    const p = project([{ id: "i68", station: "verify" }]);
+    const old = fakeRelay();
+    p.session("i68", "verifier", "verify", old.pid);
+    // The verifier's review session (a plain launch at verify starts the engine's scenario run
+    // first, which launches the session when it ends).
+    const r = p.run("launch", "i68", "--mode", "review");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(
+      r.stdout,
+      new RegExp(`stopped i68's verifier session \\(pid ${old.pid}\\)`),
+    );
+    assert.ok(await gone(old), "the old verifier still runs");
+    assert.equal(p.launches().length, 1);
+  },
+);
 
-test("2. a builder launched straight after another stops the first: one builder runs after", async () => {
-  const p = project([{ id: "i69", station: "build" }]);
-  const first = fakeRelay();
-  p.session("i69", "builder", "build", first.pid);
-  assert.equal(p.run("launch", "i69").status, 0);
-  assert.ok(await gone(first));
-  const second = fakeRelay();
-  p.session("i69", "builder", "build", second.pid);
-  assert.equal(p.run("launch", "i69").status, 0);
-  assert.ok(await gone(second));
-  assert.equal(
-    readRecords(p.stateDir, "i69").filter((r) => isLive(r)).length,
-    0,
-  );
-  assert.equal(p.launches().length, 2);
-});
+test(
+  "2. a builder launched straight after another stops the first: one builder runs after",
+  { skip: NO_PS },
+  async () => {
+    const p = project([{ id: "i69", station: "build" }]);
+    const first = fakeRelay();
+    p.session("i69", "builder", "build", first.pid);
+    assert.equal(p.run("launch", "i69").status, 0);
+    assert.ok(await gone(first));
+    const second = fakeRelay();
+    p.session("i69", "builder", "build", second.pid);
+    assert.equal(p.run("launch", "i69").status, 0);
+    assert.ok(await gone(second));
+    assert.equal(
+      readRecords(p.stateDir, "i69").filter((r) => isLive(r)).length,
+      0,
+    );
+    assert.equal(p.launches().length, 2);
+  },
+);
 
 test("3. a session that has exited is left: launch starts one as today", () => {
   const p = project([{ id: "i70", station: "verify" }]);
@@ -260,37 +274,48 @@ test("3. a session that has exited is left: launch starts one as today", () => {
   assert.equal(p.launches().length, 1);
 });
 
-test("4. factory status <id> shows the live session: its role, pid and age", () => {
-  const p = project([{ id: "i71", station: "build" }]);
-  const live = fakeRelay();
-  p.session("i71", "builder", "build", live.pid);
-  const r = p.run("status", "i71");
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(
-    r.stdout,
-    new RegExp(`live session: builder at build, pid ${live.pid}, 5m old`),
-  );
-  live.kill();
-  const none = project([{ id: "i72", station: "build" }]).run("status", "i72");
-  assert.match(none.stdout, /no live session/);
-});
+test(
+  "4. factory status <id> shows the live session: its role, pid and age",
+  { skip: NO_PS },
+  () => {
+    const p = project([{ id: "i71", station: "build" }]);
+    const live = fakeRelay();
+    p.session("i71", "builder", "build", live.pid);
+    const r = p.run("status", "i71");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(
+      r.stdout,
+      new RegExp(`live session: builder at build, pid ${live.pid}, 5m old`),
+    );
+    live.kill();
+    const none = project([{ id: "i72", station: "build" }]).run(
+      "status",
+      "i72",
+    );
+    assert.match(none.stdout, /no live session/);
+  },
+);
 
-test("the heartbeat's reconcile stops a session whose item has left its station, and keeps the current one", async () => {
-  const p = project([{ id: "i73", station: "verify" }]);
-  const builder = fakeRelay();
-  const verifier = fakeRelay();
-  p.session("i73", "builder", "build", builder.pid);
-  p.session("i73", "verifier", "verify", verifier.pid);
-  const r = p.run("reconcile");
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(
-    r.stdout,
-    /stopped i73's builder session .*the item is at verify/,
-  );
-  assert.ok(await gone(builder));
-  assert.ok(!(await gone(verifier)), "the verifier was stopped too");
-  verifier.kill();
-});
+test(
+  "the heartbeat's reconcile stops a session whose item has left its station, and keeps the current one",
+  { skip: NO_PS },
+  async () => {
+    const p = project([{ id: "i73", station: "verify" }]);
+    const builder = fakeRelay();
+    const verifier = fakeRelay();
+    p.session("i73", "builder", "build", builder.pid);
+    p.session("i73", "verifier", "verify", verifier.pid);
+    const r = p.run("reconcile");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(
+      r.stdout,
+      /stopped i73's builder session .*the item is at verify/,
+    );
+    assert.ok(await gone(builder));
+    assert.ok(!(await gone(verifier)), "the verifier was stopped too");
+    verifier.kill();
+  },
+);
 
 test("a builder launched again resumes its last session when it ended small and recently, else starts fresh from notes.md", () => {
   const p = project([
