@@ -53,6 +53,21 @@ anything is built for it ("Items", issue #43). A queued item whose issue was clo
 starts the next queued item instead. When GitHub can't be read the item stays queued, with a line
 saying why.
 
+**Taking the `factory` label off an issue** stops its unfinished item before another session
+starts (issue #193). `reconcile` reads every unfinished issue item's labels (`gh issue view <n>
+--json labels`; private briefs and stage steps have none): one whose label is gone is held where
+it is, branch, workspace and PR kept, by the event `off-feed` ("Taken off the feed: nothing runs
+until it is put back or dropped.", a `spec` hold), recorded once, and every live session of it is
+stopped. Every launch of a station's session reads the label first too (a move such as
+`contract-ok` stands, but no session starts on an item taken off). Put the label back and the next
+`reconcile` records `on-feed`: the hold ends (a hold the item had before comes back) and the
+station's session is launched again in the same workspace; at `ci` it just waits for CI. A queued
+item without the label stays queued: `feed` passes over it with a line and starts the next, and
+`start` refuses it. Drop a held item as any other (`factory event <id> drop`). A gh call that
+fails is "can't tell": nothing is recorded and no session starts on that pass; a launch it stopped
+is made by the next `reconcile`. Neither `off-feed` nor `on-feed` is a trouble (no retro) or a
+return.
+
 When an item merges or is dropped, the factory removes its Orca workspace and branch, and its
 hidden scenarios (merged, they are regression tests in the repo). Its brief, walkthroughs and
 session transcripts stay for the retro. In a project with a deploy (its config's `deploy`), a

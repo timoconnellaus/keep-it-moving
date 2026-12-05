@@ -19,7 +19,7 @@ import {
   openWalkthroughGate,
   pushKim,
 } from "./floor.mjs";
-import { launch, ROLE_EVENTS, ROLE_MODEL } from "./launch.mjs";
+import { launch, NotLaunched, ROLE_EVENTS, ROLE_MODEL } from "./launch.mjs";
 import { budgetHold, print } from "./line.mjs";
 import {
   apply,
@@ -42,6 +42,7 @@ import {
   dropIfClosed,
   issueNeeds,
   needsStages,
+  offFeedQueued,
   screensDataProblem,
   specWaits,
 } from "./queue.mjs";
@@ -96,6 +97,9 @@ export const itemCommands = {
           `${print(checked)}\n${item.id} isn't started: ${why}, so it is dropped`,
         );
       }
+      // An issue whose `factory` label was taken off isn't started (issue #193).
+      const off = f["no-gh"] ? null : offFeedQueued(item);
+      if (off) throw new TransitionError(off);
       const needs = issueNeeds(item.source.issue);
       if (needs) item.needs = needs;
       const waits = waitsOn(item.needs, needsStages());
@@ -206,7 +210,14 @@ export const itemCommands = {
       });
       save(s);
     }
-    const l = launch(s.items[item.id], { dryRun: f["dry-run"] });
+    let l;
+    try {
+      l = launch(s.items[item.id], { dryRun: f["dry-run"] });
+    } catch (err) {
+      // Started; its session waits for the label, or for GitHub (issue #193).
+      if (!(err instanceof NotLaunched)) throw err;
+      return console.log(`${print(s.items[item.id])}\n${err.message}`);
+    }
     console.log(`${print(s.items[item.id])}\nlaunched ${l.role} on ${l.model}`);
   },
 

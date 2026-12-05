@@ -22,6 +22,7 @@ import {
   factoryIssues,
   issueItem,
   needsStages,
+  offFeedQueued,
   readySteps,
   readStages,
   refreshBlocks,
@@ -384,6 +385,12 @@ export const queueCommands = {
         continue;
       }
       if (checked === next) {
+        // An issue whose `factory` label was taken off isn't started (issue #193): the next is.
+        const off = offFeedQueued(next);
+        if (off) {
+          console.log(off);
+          continue;
+        }
         item = next;
         break;
       }
