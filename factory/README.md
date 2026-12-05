@@ -515,6 +515,24 @@ nothing saved or launched, unless:
 gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the event goes on.
 `--skip-checks` doesn't skip this.
 
+## CI's Node
+
+A project names the Node major its CI uses in an `.nvmrc` at the root of its checkout (`22`, or
+`v22`), and its CI reads it (`actions/setup-node`'s `node-version-file: .nvmrc`), so one file says
+it for both (`node.mjs`). The engine finds the newest install of that major under
+`$NVM_DIR/versions/node/` (`~/.nvm` when `NVM_DIR` is unset), compared numerically, and uses it:
+
+- **A scenario run** reads the `.nvmrc` at the commit it checks out, and runs the setup, every
+  command and the walkthrough with that install's `bin` first on the PATH. The run's log's first
+  line names the version.
+- **The checks before built** run with it first on the PATH, in place of the engine's own Node.
+- **The builder's, verifier's and CI fixer's prompts** name it and its `bin` folder, with how to
+  run the tests on it (`PATH=<bin>:$PATH npm test`).
+
+When that major isn't installed, nothing runs on another Node: the run fails, or the checks refuse
+the event, saying `Node 22 isn't installed` and to run `nvm install 22`. A project with no
+`.nvmrc` is unchanged.
+
 ## Verify
 
 The contract session writes the item's scenarios to `<home>/scenarios/<item>/` with a
@@ -527,7 +545,7 @@ changing anything, a `to` the build already has at its commit that isn't one of 
 scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
 so the builder renames it in its own session: nothing is saved or launched, the refusal names only
 the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
-sets it up (`scenarios.setup`), copies the scenarios in and runs the commands: a pass means "this
+sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands: a pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
 

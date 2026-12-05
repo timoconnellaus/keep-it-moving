@@ -39,6 +39,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WIDTHS } from "./gates.mjs";
 import { slotOf, slottedIn } from "./browser.mjs";
+import { projectNode } from "./node.mjs";
 import { takePoolSlot } from "./slots.mjs";
 import { home, paths, shared } from "./store.mjs";
 import { recordAtStation } from "./times.mjs";
@@ -178,7 +179,8 @@ export function reservedRefusal(id, type, files) {
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where
 // the scenario runs' ports start. A run takes one at random, clear of the browser slots' ports.
 // Returns the command's whole output, and its exit (a signal's name when one stopped it).
-function run(cmd, cwd, logFile, ports = null) {
+// `bin` (the checkout's `.nvmrc` Node, node.mjs) goes first on the PATH when there is one.
+function run(cmd, cwd, logFile, ports = null, bin = null) {
   const port = ports
     ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
     : {};
@@ -192,7 +194,12 @@ function run(cmd, cwd, logFile, ports = null) {
     r = spawnSync("sh", ["-c", cmd], {
       cwd,
       stdio: ["ignore", fd, fd],
-      env: { ...process.env, CI: "1", ...port },
+      env: {
+        ...process.env,
+        CI: "1",
+        ...port,
+        ...(bin ? { PATH: `${bin}:${process.env.PATH ?? ""}` } : {}),
+      },
     });
   } finally {
     closeSync(fd);
@@ -254,6 +261,14 @@ export function runScenarios({
     cwd: repoRoot,
     stdio: "ignore",
   });
+  // CI's Node (node.mjs): the checkout's `.nvmrc` names it, and every step runs with its `bin`
+  // first on the PATH; the log's first line says which. When it isn't installed, nothing runs.
+  const node = projectNode(dir);
+  if (node?.bin)
+    writeFileSync(
+      log,
+      `Node ${node.version} (.nvmrc: ${node.major}), ${node.bin}\n`,
+    );
   let passed = false;
   let videos = null;
   // The step that failed, with its whole output: every failing test's name and message is in it,
@@ -287,7 +302,7 @@ export function runScenarios({
     const slot = pool ? takeTimed(pool) : null;
     worked = true;
     try {
-      const r = run(cmd, dir, log, ports);
+      const r = run(cmd, dir, log, ports, node?.bin ?? null);
       if (!r.ok)
         failure = { command: r.command, exit: r.exit, output: r.output };
       return r.ok;
@@ -298,8 +313,16 @@ export function runScenarios({
   // A project that names no slotted command: the whole run holds a browser slot, as before.
   const slot = whole ? takeTimed("browser") : null;
   try {
+    if (node?.missing) {
+      failure = {
+        command: `Node ${node.major} (the checkout's .nvmrc)`,
+        exit: "none",
+        output: node.missing,
+      };
+      writeFileSync(log, `${node.missing}\n`);
+    }
     // A clean checkout: set it up the way a contributor would.
-    passed = setup ? step(setup) : true;
+    passed = node?.missing ? false : setup ? step(setup) : true;
     for (const f of manifest.files) {
       const to = join(dir, f.to);
       mkdirSync(dirname(to), { recursive: true });

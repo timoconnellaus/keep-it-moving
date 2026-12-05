@@ -31,7 +31,9 @@ private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hi
 
 - **Before a builder or CI fixer finishes:** `npm run typecheck`, `npm run lint`,
   `npm run format:check`, `npm test` and `npm run build` pass. These are CI's checks
-  (`.github/workflows/ci.yml`). Format what you change with `npx prettier --write <files>`.
+  (`.github/workflows/ci.yml`), on the Node major in `.nvmrc` (both CI jobs read it): run them on
+  that Node, as your prompt says (`PATH=<its bin>:$PATH npm test`); the scenario runs and the
+  checks before `built` use it too. Format what you change with `npx prettier --write <files>`.
 - **A change a person sees in the web app** has an e2e journey (README, "End-to-end tests"): one
   `e2e/<journey>.spec.ts` per thing a person does, tagged `@phone` only where the phone layout
   differs. Run it with `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`; Chromium can't start in a session's sandbox. Each run gets its own `E2E_PORT`.
