@@ -919,6 +919,16 @@ half of it the owner's own setup):
   launches the next is stopped 90 seconds later, so its command finishes. The heartbeat's
   reconcile stops a live session whose item has finished or left the station it was started for,
   and any but the newest of the current role. `factory status <id>` shows the live session.
+- **An item never waits on a session it hasn't got** (i185). An open item at a station whose role
+  has a session (contract, mockup, build, verify, design, ci-fix), not held, with no live session
+  of that role in `sessions/<item>/`, is noted at the first beat of the heartbeat's reconcile that
+  finds it so (`noSession: { station, at }` on the item) and held at the next beat that still
+  does: a `factory` hold, "factory problem: no session at <station>", with its fix issue filed
+  (best effort: a failure to file it doesn't fail the reconcile). A live session in between, a
+  move or a hold clears the note; an item already held keeps its hold as it was. At verify, the
+  engine's own scenario run is the station's work while it runs. Items the beat itself moved or
+  launched wait for the next beat. Where `ps` can't run (a sandbox), a recorded session whose
+  process is there counts as live.
 - **A bounced builder resumes when it can.** When a builder is launched again for the same item
   (a verify or design return, CI comments, a send-back), its last session is resumed (`--resume`
   with `--fork-session`, under Orca's new session id) if its context was under 120k tokens and it
@@ -1018,3 +1028,21 @@ Hidden scenarios and private briefs never go to kim.
 | `args.mjs`                   | the command line's flags                                                                                     |
 
 `factory install` copies every `.mjs` here but the tests, so a new module ships with the engine.
+
+**The state file** (`state.json`) is written by many processes at once: every session's
+`factory event`, the heartbeat, the feed, kim's events. Every write takes the lock
+(`state.json.lock`, a folder made atomically, `withLock`) and reads the file again under it, so
+none is lost (i185):
+
+- **`save(state)` merges per field.** For each top-level key, and within each item for each of its
+  fields, what this process changed since its `load()` is written; every other field (an item's
+  `station`, `waiting`, `history`...) is taken from the file as it is under the lock. An item's
+  history only grows: the entries this process added go after those the file has, so two writers
+  that each added one keep both. A stale copy that changed one field of an item never moves the
+  item back or drops an event.
+- **`update(fn)` applies a change to the state as it is in the file.** `factory event` does its
+  slow steps first (the checks, GitHub, the format, the gates), then, under the lock, applies the
+  event to the item as it is in the file then: if another process changed the item since this one
+  loaded it, the event is applied again to the item as that left it (a transition it no longer
+  allows is refused, with nothing written). So two events on one item sent at once both land. The
+  heartbeat's no-session check ("Sessions") writes the same way.

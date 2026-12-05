@@ -1,0 +1,115 @@
+// The heartbeat's no-session check (i185): an item at a station with a session, not held, with no
+// live session of its role, is noted at one beat and held as a factory problem at the next.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { writeRecord } from "./sessions.mjs";
+import { itemAt } from "./test-helpers.mjs";
+
+// A fake gh and orca, first on the PATH of every factory command the tests run: gh files issue
+// #77 and logs its calls; anything else reads as nothing.
+const bin = mkdtempSync(join(tmpdir(), "no-session-bin-"));
+const log = join(bin, "gh.log");
+const GH = `#!/usr/bin/env node
+require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+const a = process.argv.slice(2);
+if (a[0] === "issue" && a[1] === "create") process.stdout.write("https://github.com/me/p/issues/77\\n");
+else if (a[0] === "issue" && a[1] === "view") process.stdout.write(JSON.stringify({ state: "OPEN" }));
+else process.stdout.write("[]");
+`;
+writeFileSync(join(bin, "gh"), GH, { mode: 0o755 });
+writeFileSync(join(bin, "orca"), "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+const PATH = process.env.PATH;
+process.env.PATH = `${bin}:${PATH}`;
+
+// A process that reads as a live session (sessions.mjs, isLive: its command names relay.mjs).
+const children = [];
+function liveSession() {
+  const dir = mkdtempSync(join(tmpdir(), "no-session-relay-"));
+  const relay = join(dir, "relay.mjs");
+  writeFileSync(relay, "setInterval(() => {}, 1000);\n");
+  const child = spawn(process.execPath, [relay], { stdio: "ignore" });
+  children.push(child);
+  return child.pid;
+}
+after(() => {
+  for (const c of children) c.kill();
+  process.env.PATH = PATH;
+});
+
+const at = (station, item = {}) =>
+  itemAt(station, { item: { pr: null, ...item } });
+const beat = (p) => p.factory(p.root, "reconcile");
+const holds = (p) =>
+  p.state().history.filter((h) => h.event === "blocked").length;
+
+test("an item at contract with no session is noted at one beat and held as a factory problem at the next", () => {
+  const p = at("contract");
+  beat(p);
+  assert.equal(p.state().waiting, null);
+  assert.equal(p.state().noSession.station, "contract");
+  assert.equal(holds(p), 0);
+  beat(p);
+  const item = p.state();
+  assert.equal(item.station, "contract");
+  assert.equal(item.waiting.class, "factory");
+  assert.match(item.waiting.reason, /no session at contract/);
+  assert.deepEqual(item.waiting.issues, [77]);
+  assert.equal(holds(p), 1);
+  assert.equal(item.noSession, undefined);
+  // A third beat leaves the hold as it is.
+  beat(p);
+  assert.equal(holds(p), 1);
+});
+
+test("a live session of the item's role clears the note, and holds nothing", () => {
+  const p = at("contract");
+  beat(p);
+  assert.ok(p.state().noSession);
+  writeRecord(join(p.dir, "state"), {
+    item: p.id,
+    role: "contract",
+    station: "contract",
+    pid: liveSession(),
+    startedAt: new Date().toISOString(),
+  });
+  beat(p);
+  beat(p);
+  assert.equal(p.state().waiting, null);
+  assert.equal(p.state().noSession, undefined);
+  assert.equal(holds(p), 0);
+});
+
+test("an item already held keeps its hold, and one at ci is never held by the check", () => {
+  const held = at("build", {
+    waiting: { reason: "blocked: a question", class: "product" },
+  });
+  const was = held.state();
+  beat(held);
+  beat(held);
+  assert.deepEqual(held.state().waiting, was.waiting);
+  assert.equal(held.state().history.length, was.history.length);
+
+  const ci = at("ci");
+  beat(ci);
+  beat(ci);
+  assert.equal(ci.state().waiting, null);
+  assert.equal(ci.state().noSession, undefined);
+});
+
+test("a failure to file the fix issue still holds the item, and the reconcile succeeds", () => {
+  const p = at("build");
+  beat(p);
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  try {
+    beat(p);
+  } finally {
+    // Back to the fake that files #77, for the other tests.
+    writeFileSync(join(bin, "gh"), GH, { mode: 0o755 });
+  }
+  assert.equal(p.state().waiting.class, "factory");
+  assert.match(p.state().waiting.reason, /no session at build/);
+});
