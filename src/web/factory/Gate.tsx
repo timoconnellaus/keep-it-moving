@@ -46,7 +46,9 @@ export function Gate({ factory, gate }: { factory: string; gate: string }) {
       page={page}
       title={`${GATE_NAMES[found?.type ?? "video"]} gate`}
       crumbs={[...(page.view ? [floorCrumb(page.view)] : []), { label }]}
-      wide
+      // Mockups fill the window, like the floor: the options are pictures to compare.
+      wide={found?.type !== "mockup"}
+      full={found?.type === "mockup"}
     >
       {(view) => {
         if (!view.state) return <NoState />;
