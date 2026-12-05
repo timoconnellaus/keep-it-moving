@@ -3,8 +3,9 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { P } from "./context.mjs";
+import { P, ROOT } from "./context.mjs";
 import { mockupDir, mockupRoundOf } from "./floor.mjs";
+import { projectNode } from "./node.mjs";
 import { overlapLines } from "./open-prs.mjs";
 import { interfaceText, mapText } from "./scenarios.mjs";
 import { paths } from "./store.mjs";
@@ -39,6 +40,18 @@ export const readFirst = () =>
 // The project's commands (its config's `commands`), for the sessions.
 const commandLines = () =>
   Object.entries(P.commands).map(([name, line]) => `${name} \`${line}\``);
+
+// The Node CI uses (the project's `.nvmrc`, node.mjs), for the sessions that run its tests: its
+// nvm install's `bin` and how to put it first on the PATH, or how to install it. None without one.
+const NODE_ROLES = ["builder", "verifier", "ci-fixer"];
+export function nodeLine(root = ROOT ?? P?.root) {
+  const node = root ? projectNode(root) : null;
+  if (!node) return null;
+  if (node.missing)
+    return `Node ${node.major} is the version CI uses (this project's .nvmrc). ${node.missing}`;
+  const npmTest = P?.commands?.test ?? "npm test";
+  return `Node ${node.major} is the version CI uses (this project's .nvmrc): its install is ${node.version}, in \`${node.bin}\`. Run the project's tests and checks with it first on the PATH, for example \`PATH=${node.bin}:$PATH ${npmTest}\`, since your own Node may be another version.`;
+}
 
 export function rolePrompt(item, r, mode = null) {
   const file = join(P.docs.roles, `${r}.md`);
@@ -104,6 +117,7 @@ export function rolePrompt(item, r, mode = null) {
     ...(commandLines().length
       ? [`This project's commands: ${commandLines().join("; ")}.`]
       : []),
+    ...(NODE_ROLES.includes(r) && nodeLine() ? [nodeLine()] : []),
     ...request,
     ...design,
     ...assumed,

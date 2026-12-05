@@ -6,7 +6,8 @@
 - `factory event <id> built --pr <N>` takes your commit from HEAD. It first runs the project's
   checks (`checks.built`) in your workspace and refuses the event if one fails, naming the check,
   its fix and its output: run the fix, commit, send `built` again. Only the coordinator may skip
-  them.
+  them. The checks, and the scenario runs, use CI's Node (the project's `.nvmrc`): run your tests
+  on it too, as your prompt says.
 - Tests: name your tests after what they test, never `factory-<id>` (those names are reserved for the factory's scenarios).
   `built` and `fixed` refuse a build with a file at one of them.
 - On a bounce the findings are in the item's history (`factory status <id>`) and in your prompt.
