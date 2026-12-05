@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { gh, P, ROOT } from "./context.mjs";
-import { newItem } from "./machine.mjs";
+import { apply, newItem } from "./machine.mjs";
 import { dataProblem, effectiveRanking, parseNeeds, planOf } from "./plan.mjs";
 import { readMainStages } from "./stages.mjs";
 import { save, shared } from "./store.mjs";
@@ -193,6 +193,43 @@ export function refreshNeeds(s, issues = null, useGh = true) {
   }
   if (changed) save(s);
   return s;
+}
+
+// An issue's state on GitHub: "open", "closed", or null with the reason when GitHub can't be read.
+export function issueState(issue) {
+  try {
+    const { state } = JSON.parse(
+      gh(["issue", "view", String(issue), "--json", "state"]),
+    );
+    const s = String(state ?? "").toLowerCase();
+    if (s === "open" || s === "closed") return { state: s, error: null };
+    return { state: null, error: `GitHub gave no state for #${issue}` };
+  } catch (err) {
+    return {
+      state: null,
+      error: String(err?.message ?? err).split("\n")[0],
+    };
+  }
+}
+
+// A queued item from an issue that is closed on GitHub has nothing left to build (issue #115):
+// it is dropped before it starts, with no workspace and (machine.mjs, troubles) no retro.
+// Gives { item } (dropped, or unchanged when the issue is open), or { error } when GitHub can't
+// be read, so the item stays queued and the caller says why. Other items are left alone.
+export function dropIfClosed(item) {
+  if (item.station !== "queued" || item.source?.issue === undefined)
+    return { item };
+  const n = item.source.issue;
+  const { state, error } = issueState(n);
+  if (!state)
+    return {
+      item,
+      error: `${item.id} stays queued: issue #${n} couldn't be read on GitHub, so whether it is closed isn't known (${error})`,
+    };
+  if (state === "open") return { item };
+  return {
+    item: apply(item, { type: "drop", detail: `#${n} is already closed` }),
+  };
 }
 
 export function factoryIssues() {

@@ -720,7 +720,9 @@ export function troubles(item) {
       : "",
     seen("blocked") ? `a session was blocked ${seen("blocked")} time(s)` : "",
     seen("contract-drift") ? "the contract drifted from the spec" : "",
-    item.station === "dropped" ? "the item was dropped" : "",
+    // An item dropped before it started (its issue closed while it was queued) cost nothing, so
+    // the drop alone is no trouble (issue #115).
+    item.station === "dropped" && seen("start") ? "the item was dropped" : "",
   ].filter(Boolean);
 }
 

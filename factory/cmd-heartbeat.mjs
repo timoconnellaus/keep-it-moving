@@ -10,6 +10,7 @@ import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
 import { launchMoved, noRoom, open, print } from "./line.mjs";
 import { apply } from "./machine.mjs";
+import { dropIfClosed } from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, save, shared } from "./store.mjs";
 
@@ -83,6 +84,18 @@ export const heartbeatCommands = {
             next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
         }
       }
+      if (next !== item) {
+        s.items[item.id] = next;
+        console.log(print(next));
+      }
+    }
+    // A queued item whose issue was closed on GitHub is dropped before it starts (issue #115);
+    // when GitHub can't be read it stays queued, and the line says why.
+    for (const item of open(s).filter(
+      (i) => i.station === "queued" && i.source?.issue !== undefined,
+    )) {
+      const { item: next, error } = dropIfClosed(item);
+      if (error) console.error(error);
       if (next !== item) {
         s.items[item.id] = next;
         console.log(print(next));

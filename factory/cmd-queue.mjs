@@ -14,6 +14,7 @@ import {
   unnamedOverlap,
 } from "./plan.mjs";
 import {
+  dropIfClosed,
   factoryIssues,
   issueItem,
   needsStages,
@@ -224,11 +225,36 @@ export const queueCommands = {
     const sayWaiting = () => {
       for (const w of waiting) console.log(`${w} (not fed until then)`);
     };
-    let [item] = order(
+    // The first queued item in order whose issue is still open (issue #115): one whose issue was
+    // closed is dropped and the next is tried; one whose issue can't be read waits, with a line.
+    let item;
+    for (const next of order(
       open(s).filter((i) => i.station === "queued" && !plan.waits[i.id]),
       plan.ranking,
       plan.pulls,
-    );
+    )) {
+      if (f["no-gh"] || next.source?.issue === undefined) {
+        item = next;
+        break;
+      }
+      const { item: checked, error } = dropIfClosed(next);
+      if (error) {
+        console.log(`${error} (not fed until it can be)`);
+        continue;
+      }
+      if (checked === next) {
+        item = next;
+        break;
+      }
+      const why = checked.history.at(-1).detail;
+      if (f["dry-run"]) {
+        console.log(`would drop ${next.id}: ${why}`);
+        continue;
+      }
+      s.items[next.id] = checked;
+      save(s);
+      console.log(`dropped ${next.id}: ${why}`);
+    }
     if (!item) {
       const ranked = new Set(plan.ranking);
       const candidates = plan.ready

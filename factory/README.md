@@ -43,6 +43,11 @@ package. Its tests: `npm run test:factory`.
    it; it never loads one itself. To stop it, `launchctl bootout gui/$(id -u)/<label>`. To stop
    the line but keep the heartbeat, `factory line stop` (or stop it in kim).
 
+A queued item whose issue was closed on GitHub has nothing left to build: `reconcile`, `feed` and
+`start` drop it before it starts (history: `#<n> is already closed`), with no workspace, and feed
+starts the next queued item instead. When GitHub can't be read the item stays queued, with a line
+saying why.
+
 When an item merges or is dropped, the factory removes its Orca workspace and branch, and its
 hidden scenarios (merged, they are regression tests in the repo). Its brief, walkthroughs and
 session transcripts stay for the retro. In a project with a deploy (its config's `deploy`), a
@@ -646,7 +651,8 @@ Replay the fix against the commit that failed, to show it would have caught it. 
   itself, in a standing `factory-retro` workspace on main. It finds the root cause, opens the fix
   as an issue labelled `factory` and `factory-fix` (which the line takes before the next step),
   and records `factory retro <id> --cause <class> --issue <n> --fix "<the fix in words>"
---action '<json>'`. A clean item gets none.
+--action '<json>'`. A clean item gets none, and so does one dropped before it started (its
+  issue closed while it was queued) with no other trouble.
 - **A fix the owner can apply:** `--action` is a structured fix, JSON: `{"kind":"slots",
 "pool":"browser","to":3}` when more slots would have helped, or `{"kind":"issue","number":140}`
   naming the factory-fix issue it filed. Anything else is refused and the retro isn't recorded;

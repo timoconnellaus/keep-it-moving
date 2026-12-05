@@ -22,7 +22,12 @@ import {
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
 import { waitsOn } from "./plan.mjs";
-import { issueNeeds, needsStages, screensDataProblem } from "./queue.mjs";
+import {
+  dropIfClosed,
+  issueNeeds,
+  needsStages,
+  screensDataProblem,
+} from "./queue.mjs";
 import {
   interfaceProblem,
   overwrites,
@@ -43,6 +48,20 @@ export const itemCommands = {
     // An issue that needs a step not yet built waits for it (issue #48): its needs are read
     // again from the issue, so an edited Needs: line counts.
     if (item.station === "queued" && item.source?.issue !== undefined) {
+      // An issue closed since it was queued has nothing left to build (issue #115): the item is
+      // dropped, with no workspace; when GitHub can't be read it isn't started.
+      const { item: checked, error } = dropIfClosed(item);
+      if (error) throw new TransitionError(error);
+      if (checked !== item) {
+        const why = checked.history.at(-1).detail;
+        if (f["dry-run"])
+          return console.log(`would drop ${item.id}, not start it: ${why}`);
+        s.items[item.id] = checked;
+        save(s);
+        return console.log(
+          `${print(checked)}\n${item.id} isn't started: ${why}, so it is dropped`,
+        );
+      }
       const needs = issueNeeds(item.source.issue);
       if (needs) item.needs = needs;
       const waits = waitsOn(item.needs, needsStages());
