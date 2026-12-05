@@ -418,3 +418,128 @@ test("apply keeps the cleared verdict's commit as verified", () => {
   );
   assert.equal(wrong.verified, "aaaaaaa");
 });
+
+// The project's typecheck after the scenarios (i52). The stand-in prints what `tc.json` says (tsc's
+// lines) with its exit code, and notes each run in `tc.log`.
+function withTypecheck(p, { lines = [], exit = 0 } = {}) {
+  const tc = join(p.base, "tc.cjs");
+  writeFileSync(
+    tc,
+    `const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(join(p.base, "tc.log"))}, "ran\\n");
+const t = JSON.parse(fs.readFileSync(${JSON.stringify(join(p.base, "tc.json"))}, "utf8"));
+process.stdout.write(t.lines.map((l) => l + "\\n").join(""));
+process.exit(t.exit);
+`,
+  );
+  const say = (t) => writeFileSync(join(p.base, "tc.json"), JSON.stringify(t));
+  say({ lines, exit });
+  const config = join(p.root, ".factory", "config.mjs");
+  writeFileSync(
+    config,
+    readFileSync(config, "utf8").replace(
+      "export default {",
+      `export default {\n  commands: { typecheck: ${JSON.stringify(`node ${tc}`)} },`,
+    ),
+  );
+  writeFileSync(
+    join(p.root, ".factory", "roles", "contract.md"),
+    "# Role: contract\n",
+  );
+  return {
+    say,
+    runs: () => {
+      try {
+        return readFileSync(join(p.base, "tc.log"), "utf8")
+          .split("\n")
+          .filter(Boolean).length;
+      } catch {
+        return 0;
+      }
+    },
+  };
+}
+const SCENARIO_ERRORS = [
+  `checks/factory-${ID}.mjs(3,7): error TS2322: Type 'string' is not assignable to type 'number'.`,
+  `checks/factory-${ID}.mjs(9,1): error TS2304: Cannot find name 'party'.`,
+];
+
+test("Given scenarios that don't typecheck, then the engine sends them back to the contract itself, with every error, and launches the contract, no judge", () => {
+  const p = project({ scenario: PASS });
+  const tc = withTypecheck(p, {
+    lines: [
+      "src/app.ts(1,1): error TS2304: Cannot find name 'x'.",
+      ...SCENARIO_ERRORS,
+      "Found 3 errors.",
+    ],
+    exit: 2,
+  });
+  ok(p.run(p.work, "event", ID, "built", "--pr", "81"));
+  assert.equal(tc.runs(), 1);
+  const item = p.item();
+  assert.equal(item.station, "contract");
+  assert.equal(item.contractReturn, "verify");
+  assert.equal(item.verdict ?? null, null);
+  assert.equal(item.scenarioRun ?? null, null);
+  const last = item.history.at(-1);
+  assert.equal(last.event, "scenarios-wrong");
+  assert.equal(last.by, "engine");
+  assert.match(last.detail, /^The scenarios don't typecheck/);
+  assert.match(last.detail, /The errors in the scenario files \(2\):/);
+  for (const e of SCENARIO_ERRORS) assert.ok(last.detail.includes(e));
+  const l = p.launches();
+  assert.equal(l.length, 1);
+  assert.match(l[0].prompt, /Why you were called: scenarios-wrong: /);
+  assert.ok(l[0].prompt.includes(SCENARIO_ERRORS[1]));
+  assert.match(l[0].prompt, /the engine's scenario run/);
+  assert.doesNotMatch(l[0].prompt, /verify-fail/);
+});
+
+test("Given a typecheck that fails only on the build's files, then it is the build's failure: the judge is launched and the item stays at verify", () => {
+  const p = project({ scenario: PASS });
+  withTypecheck(p, {
+    lines: ["src/app.ts(1,1): error TS2304: Cannot find name 'x'."],
+    exit: 2,
+  });
+  ok(p.run(p.work, "event", ID, "built", "--pr", "81"));
+  const item = p.item();
+  assert.equal(item.station, "verify");
+  assert.equal(item.scenarioRun.passed, false);
+  assert.match(item.scenarioRun.failed, /tc\.cjs/);
+  const report = readFileSync(item.scenarioRun.report, "utf8");
+  assert.match(report, /^The step that failed: node .*tc\.cjs \(exit 2\)/);
+  assert.match(report, /src\/app\.ts\(1,1\)/);
+  const l = p.launches();
+  assert.equal(l.length, 1);
+  assert.match(l[0].prompt, /The hidden scenarios failed at/);
+});
+
+test("Given no commands.typecheck, or a scenario command that fails, then no typecheck runs", () => {
+  const plain = project({ scenario: PASS });
+  ok(plain.run(plain.work, "event", ID, "built", "--pr", "81"));
+  assert.equal(plain.item().scenarioRun.passed, true);
+
+  const p = project({ scenario: FAIL });
+  const tc = withTypecheck(p, { lines: SCENARIO_ERRORS, exit: 2 });
+  ok(p.run(p.work, "event", ID, "built", "--pr", "81"));
+  assert.equal(tc.runs(), 0);
+  assert.equal(p.item().station, "verify");
+  assert.match(p.item().scenarioRun.failed, /node checks/);
+});
+
+test("Given the contract fixed the scenarios' types, when it sends contract-ok, then the item goes back to verify and the run, typecheck included, goes again", () => {
+  const p = project({ scenario: PASS });
+  const tc = withTypecheck(p, { lines: SCENARIO_ERRORS, exit: 2 });
+  ok(p.run(p.work, "event", ID, "built", "--pr", "81"));
+  assert.equal(p.item().station, "contract");
+  tc.say({ lines: [], exit: 0 });
+  ok(p.run(p.root, "event", ID, "contract-ok", "--detail", "types fixed"));
+  assert.equal(tc.runs(), 2);
+  const item = p.item();
+  assert.equal(item.station, "verify");
+  assert.equal(item.scenarioRun.passed, true);
+  assert.equal(item.verdict ?? null, null);
+  const l = p.launches();
+  assert.equal(l.length, 2);
+  assert.match(l[1].prompt, /Your job is the review/);
+});

@@ -12,7 +12,7 @@
 // every live one of its item before starting the next, and the heartbeat stops one whose item has
 // left the station it was started for.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -83,23 +83,33 @@ export function recordedItems(stateDir) {
   return existsSync(dir) ? readdirSync(dir) : [];
 }
 
-// What a pid runs, or null when no process has it.
+// What a pid runs: null when no process has it, undefined when `ps` can't say (a sandbox that
+// denies it, as the checks' sandbox on macOS does, #272, #273).
 function commandOf(pid) {
+  const r = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (r.error || /not permitted|denied/i.test(r.stderr ?? "")) return undefined;
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+// Whether a process has the pid (one this user may not signal still exists).
+function alive(pid) {
   try {
-    return execFileSync("ps", ["-p", String(pid), "-o", "command="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    return null;
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
   }
 }
 
 // Whether the session's relay still runs: its pid lives and is still the relay (a pid can be
-// taken again by another process after one exits).
+// taken again by another process after one exits). Where `ps` can't run, a live pid counts.
 export function isLive(record, { command = commandOf } = {}) {
   if (!record?.pid) return false;
   const c = command(record.pid);
+  if (c === undefined) return alive(record.pid);
   return Boolean(c && c.includes("relay.mjs"));
 }
 
