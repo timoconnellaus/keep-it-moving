@@ -1,6 +1,11 @@
 // The commands that fill and order the line: queue, add, next, feed, parallel, screens, rank, line.
 
-import { factoriesOf, parallelOf } from "./factories.mjs";
+import {
+  factoriesOf,
+  defaultFactoryOf,
+  parallelOf,
+  routeItem,
+} from "./factories.mjs";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { keepBlockers, openBlockers, readBlockers } from "./blockers.mjs";
@@ -8,7 +13,7 @@ import { setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
 import { sessionBar } from "./engine-fresh.mjs";
 import { fullFor, noRoom, open, print, waitForRoom } from "./line.mjs";
-import { FINISHED, newItem, order } from "./machine.mjs";
+import { apply, FINISHED, newItem, order } from "./machine.mjs";
 import {
   examplesProblem,
   looksLikeScreens,
@@ -150,6 +155,27 @@ export const queueCommands = {
   add(f) {
     const s = load();
     const [what, n] = f._;
+    // `--factory <id>` puts the item there whatever the rules say. It is an on/off switch
+    // elsewhere (`blocked --factory`, args.mjs), so its name arrives as the positional after the
+    // item's (`add issue 302 --factory design`).
+    const named =
+      f.factory === undefined
+        ? null
+        : typeof f.factory === "string"
+          ? f.factory
+          : f._[what === "issue" || what === "brief" ? 2 : 1];
+    if (f.factory !== undefined) {
+      const ids = factoriesOf(P).map((x) => x.id);
+      if (!named || named === true)
+        throw new Error(
+          `--factory needs a factory's id: this project's are ${ids.join(", ")}`,
+        );
+      if (!ids.includes(String(named)))
+        throw new Error(
+          `no factory ${named}: this project's are ${ids.join(", ")}`,
+        );
+    }
+    let labels = [];
     let item;
     if (what === "brief") {
       // A private item: its brief stays in the factory's home (a security fix, say).
@@ -171,7 +197,11 @@ export const queueCommands = {
       });
     } else if (what === "issue") {
       const issue = Number(n);
-      const { title, labels, body } = JSON.parse(
+      const {
+        title,
+        labels: issueLabels,
+        body,
+      } = JSON.parse(
         gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
       );
       // Its agreed examples (issue #47): 5 to 15, each a given, a when and a then.
@@ -196,7 +226,8 @@ export const queueCommands = {
         throw new Error(
           `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
         );
-      const has = (name) => labels.some((l) => l.name === name);
+      labels = issueLabels.map((l) => l.name);
+      const has = (name) => issueLabels.some((l) => l.name === name);
       // A screens issue says where each piece of data its page shows is (issue #136).
       if (has("screens")) {
         const problem = screensDataProblem(issue, body);
@@ -275,6 +306,7 @@ export const queueCommands = {
     )
       throw new Error(`${item.id} is already an item`);
     if (old) item.previous = old;
+    item = routeItem(P, item, labels, named ? String(named) : null);
     item.urgent = !!f.urgent;
     s.items[item.id] = item;
     save(s);
@@ -398,14 +430,6 @@ export const queueCommands = {
       console.log(`dropped ${next.id}: ${why}`);
     }
     if (!item) {
-      // What is added comes in as main's (factories.mjs): it waits while main is full.
-      const mainFull = fullFor(s, { factory: "main" });
-      if (mainFull) {
-        sayWaiting();
-        const why = passed ?? mainFull;
-        waitForRoom(s, why);
-        return console.log(why);
-      }
       const ranked = new Set(plan.ranking);
       // A step not yet an item, or a dropped one whose spec (its words or needs) has changed
       // since it was added (issue #43): that is added afresh, its old record kept under
@@ -431,13 +455,16 @@ export const queueCommands = {
             !looksLikeScreens(x.text, P.screens.words ?? undefined),
         )
         .map((x) =>
-          newItem({
-            id: stepId(x.stage, x.step),
-            kind: "step",
-            title: x.title,
-            source: { stage: x.stage, step: x.step },
-            builderModel: P.models.roles.builder,
-          }),
+          routeItem(
+            P,
+            newItem({
+              id: stepId(x.stage, x.step),
+              kind: "step",
+              title: x.title,
+              source: { stage: x.stage, step: x.step },
+              builderModel: P.models.roles.builder,
+            }),
+          ),
         )
         .map((item) => {
           const old = s.items[item.id];
@@ -463,12 +490,27 @@ export const queueCommands = {
           return false;
         })
         .map(issueItem);
-      [item] = order(
+      // What is added comes in routed (factories.mjs `route`): the first in order whose factory
+      // has room; when none has, it waits, saying why.
+      const fresh = order(
         [...issues, ...candidates],
         plan.ranking,
         plan.pulls,
         plan.unblocks,
       );
+      item = fresh.find((i) => !fullFor(s, i));
+      if (!item) {
+        const why =
+          passed ??
+          (fresh.length
+            ? fullFor(s, fresh[0])
+            : fullFor(s, { factory: defaultFactoryOf(P) }));
+        if (why) {
+          sayWaiting();
+          waitForRoom(s, why);
+          return console.log(why);
+        }
+      }
       // Queued items wait only for their factories' room: say the first one's.
       if (!item && passed) return (waitForRoom(s, passed), console.log(passed));
       if (!item)
@@ -488,6 +530,22 @@ export const queueCommands = {
     }
     // With --no-gh the issue wasn't checked here, and start doesn't check it either.
     commands.start({ _: [item.id], "no-gh": f["no-gh"] });
+  },
+
+  // Moves a queued item to another factory: `factory move i300 main` (issue #173).
+  move(f) {
+    const [id, to] = f._;
+    if (!id || !to) throw new Error("factory move <id> <factory>");
+    const ids = factoriesOf(P).map((x) => x.id);
+    const s = load();
+    const item = s.items[id];
+    if (!item) throw new Error(`no item ${id}`);
+    if (!ids.includes(String(to)))
+      throw new Error(`no factory ${to}: this project's are ${ids.join(", ")}`);
+    const next = apply(item, { type: "move", to: String(to) });
+    s.items[id] = next;
+    save(s);
+    console.log(print(next, stagePlan(s).waits[id]));
   },
 
   // How many items this project works at once: `factory parallel 10`. Every project together

@@ -83,7 +83,13 @@ export function launchRetro(s, item) {
 }
 
 export const ROLE_EVENTS = {
-  contract: ["contract-ok", "contract-drift", "needs-issue", "blocked"],
+  contract: [
+    "contract-ok",
+    "contract-drift",
+    "needs-issue",
+    "reroute",
+    "blocked",
+  ],
   designer: ["mockup-ready", "blocked"],
   builder: ["built", "blocked"],
   verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],

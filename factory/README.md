@@ -588,6 +588,30 @@ sandbox.
   `At capacity (2/1) in fast: i1, i2`. `factory parallel <n> [<factory>]`, or kim's
   `parallel.changed` `{ to, factory? }`, sets one factory's number (main's by default); lowered,
   it drains as the line does.
+- **A new item is routed** (issue #173): a factory may say what it takes, `takes: { label?,
+kind?, screens?, source? }` (`label`: the item's issue has it; `kind`: `bug`, `change`,
+  `factory` or `step`, as the engine stores it; `screens`: true or false; `source`: `issue`,
+  `brief` or `step`), every part given holding. When an item is created (`factory add issue`,
+  `add brief`, `add <stage>.<step>`, and the issues and steps `factory feed` adds) it goes to the
+  first factory in the file's order whose `takes` matches, from what is known then (the issue's
+  labels, none for a brief or a step; its kind, screens and source); else to the project's
+  default, named by `export const defaultFactory = "<id>";` in factories.ts (`main` without it).
+  A factory with no `takes` takes nothing by routing. Its first history entry says why, shown by
+  `factory status <id>`: `to fast: label small`, `to design: kind change, screens, source issue`,
+  `to main: default`. The engine checks the rules at load, as the stations: `factory design:
+takes kind feature, not one of bug, change, factory, step`, and a `defaultFactory` that isn't
+  one of the factories. The feed starts a routed item in its own factory, when that has room.
+- **`factory add … --factory <id>`** puts the item in that factory whatever the rules say (`to
+design: --factory`); an id the project doesn't have is refused, nothing added (`no factory
+nope: this project's are main, fast, design`). **`factory move <id> <factory>`** moves a queued
+  item (history `move`, `from fast to main`); an item past queued is refused (`i300 is at build;
+only a queued item moves`), as is an unknown factory.
+- **The contract sends an item back to be routed** (`factory event <id> reroute --detail
+"<why>"`, from its workspace: `ROLE_EVENTS.contract` in `launch.mjs`): only at the contract with
+  no PR, the item goes back to `queued` in the project's default factory, with no hold, its
+  history saying `back from fast: <why>`; its workspace is cleaned up as after `needs-issue`, and
+  the feed starts it again at its new factory's first station. Without `--detail`, or from
+  another station or with a PR, it is refused and nothing changes.
 - **`factory status`** heads each factory, in the file's order, with `factory <id> (<name>): <n> at
 a time, <w> working` and its open items under it; `factory status <id>` says `factory: <id>`.
   The snapshot kim receives carries `factories: [{ id, name, stations, parallel, working }]` and
