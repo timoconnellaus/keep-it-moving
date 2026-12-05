@@ -58,7 +58,9 @@ function machine() {
     join(bin, "gh"),
     `#!${process.execPath}
 const a = process.argv.slice(2);
-if (a[0] === "issue" && a[1] === "view") {
+if (a[0] === "api" && a[1] === "graphql") {
+  console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } }));
+} else if (a[0] === "issue" && a[1] === "view") {
   const n = a.slice(2).find((x) => String(Number(x)) === x);
   const body = [1, 2, 3, 4, 5].map((k) => "- Given case " + k + ", when it runs, then it works.").join(String.fromCharCode(10));
   console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body, labels: [] }));
@@ -112,7 +114,7 @@ if (a[0] === "issue" && a[1] === "view") {
     const stateDir = join(dir, "state");
     const testsLog = join(dir, "tests-ran.log");
     mkdirSync(dir);
-    git(dir, "init", "-q", "--bare", origin);
+    git(dir, "init", "-q", "--bare", "-b", "main", origin);
     git(dir, "clone", "-q", origin, root);
     git(root, "checkout", "-q", "-b", "main");
     mkdirSync(join(root, ".factory"));
