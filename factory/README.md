@@ -626,6 +626,8 @@ the scenarios are already in the PR, so the next verdict's commit changes only w
 fixed, and takes out a scenario file the factory added before that the manifest no longer names
 (renamed or removed). The commit is checked before it is pushed.
 
+**An adopted scenario file changes only through the contract** (`scenarios-wrong`, issue #186): while the branch has changed one (it differs from the latest adoption commit's copy and from the stored scenario), `resolve`, `built` and `fixed` are refused, naming the file and the way out (revert it and fix the cause elsewhere, or have the contract change the scenario), and the adoption at `verify-pass` holds the item at verify rather than copy over it.
+
 **The scenarios are formatted as the repo formats** (`commands.format`, issue #123): when the
 contract stores them, `contract-ok` formats each stored file at its place in the item's workspace
 (put back as it was afterwards) and stores the result, so the adopted copy is already tidy; the

@@ -176,6 +176,67 @@ export function reservedRefusal(id, type, files) {
   return `refused: ${files.join(", ")}: names carrying factory-${id} are reserved for the factory's scenarios; rename your file, commit and send ${type} again`;
 }
 
+// A file's bytes at a commit, or null when the commit hasn't it.
+function contentAt(sha, path, cwd) {
+  const r = spawnSync("git", ["show", `${sha}:${path}`], {
+    cwd,
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return r.status === 0 ? r.stdout : null;
+}
+
+const same = (a, b) => (a === null || b === null ? a === b : a.equals(b));
+
+// The item's adopted scenario files (`scenarioFiles`) that the branch changed at `sha`: their
+// content differs from the latest adoption commit's reachable from `sha` and from the stored
+// scenario (the manifest's `from`), so the next verdict's adoption would silently copy over the
+// change (i186). A file equal to either is not changed; a file the manifest no longer names is
+// left out (the adoption takes it out anyway). No adoption commit, or no scenario files: none.
+export function changedScenarios({ id, scenarioFiles, sha, cwd }) {
+  if (!scenarioFiles?.length || !sha || !cwd || !existsSync(cwd)) return [];
+  let adoption;
+  try {
+    adoption = execFileSync(
+      "git",
+      [
+        "log",
+        "-1",
+        "--format=%H",
+        "--fixed-strings",
+        `--grep=Factory ${id}: the agreed scenarios as regression tests`,
+        sha,
+      ],
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+  } catch {
+    return [];
+  }
+  if (!adoption) return [];
+  let files = [];
+  try {
+    files = readManifest(id).files;
+  } catch {
+    files = [];
+  }
+  return scenarioFiles.filter((to) => {
+    const at = contentAt(sha, to, cwd);
+    if (same(at, contentAt(adoption, to, cwd))) return false;
+    const entry = files.find((f) => f.to === to);
+    if (!entry) return false;
+    const file = join(paths.scenarios(id), entry.from);
+    const stored = existsSync(file) ? readFileSync(file) : null;
+    return !same(at, stored);
+  });
+}
+
+// Why `resolve`, `built` or `fixed` is refused while the branch has changed an adopted scenario,
+// with the way out: revert it and fix the cause elsewhere, or have the contract change it.
+export function changedScenarioRefusal(id, type, files) {
+  const many = files.length > 1;
+  return `refused: ${files.join(", ")} ${many ? "are" : "is"} the factory's copy of ${many ? "agreed scenarios" : "an agreed scenario"} of ${id}, and the branch changed ${many ? "them" : "it"}; the next verdict would overwrite ${many ? "them" : "it"} with the stored scenario${many ? "s" : ""}, silently undoing the change. Nothing was saved. An adopted scenario file changes only through the contract: revert ${many ? "them" : "it"} (\`git checkout <adoption commit> -- <file>\`) and fix the cause elsewhere (the project's config or a test helper), commit, and send ${type} again; or, if the scenario itself is wrong, have the contract change it: the verifier (at verify) or the CI fixer (at ci-fix) sends \`factory event ${id} scenarios-wrong --summary "..." --detail "..."\`. From a station that can't send it (build, design, ci, or a hold there), revert the file and carry on (resolve, built or fixed); when the scenario then fails, the verifier or the CI fixer sends scenarios-wrong.`;
+}
+
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where
 // the scenario runs' ports start. A run takes one at random, clear of the browser slots' ports.
 // Returns the command's whole output, and its exit (a signal's name when one stopped it).
