@@ -131,10 +131,12 @@ export const itemCommands = {
           );
         }
         const examples = examplesProblem(item.source.issue, body);
-        if (examples) throw new TransitionError(examples);
+        // Marked `intake`, so feed passes the item over and tries the next.
         const problem =
-          item.screens && screensDataProblem(item.source.issue, body);
-        if (problem) throw new TransitionError(problem);
+          examples ||
+          (item.screens && screensDataProblem(item.source.issue, body));
+        if (problem)
+          throw Object.assign(new TransitionError(problem), { intake: true });
       }
     }
     // A stage step whose spec needs a step not yet built waits for it (issue #43), as an issue
