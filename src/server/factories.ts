@@ -7,6 +7,7 @@ import {
   gateSchema,
   lineInputSchema,
   RankingInputSchema,
+  FactoryIdSchema,
   snapshotSchema,
   textSchema,
   type FactoryComment,
@@ -683,9 +684,14 @@ export class FactoryStore {
    */
   setParallel(id: string, input: unknown): { to: number; at: string } {
     this.row(id);
-    const to = (input as { to?: unknown } | null)?.to;
+    const { to, factory } = (input ?? {}) as {
+      to?: unknown;
+      factory?: unknown;
+    };
     if (typeof to !== "number" || !Number.isInteger(to) || to < 1 || to > 10)
       throw new Error("1 to 10");
+    if (factory !== undefined && !FactoryIdSchema.safeParse(factory).success)
+      throw new Error("Unknown factory");
     const parallel = { to, at: now() };
     this.sql.all(
       "UPDATE factories SET parallel = ?, updated_at = ? WHERE id = ?",
@@ -693,7 +699,11 @@ export class FactoryStore {
       parallel.at,
       id,
     );
-    this.queue(id, "parallel.changed", { to });
+    this.queue(
+      id,
+      "parallel.changed",
+      factory === undefined ? { to } : { to, factory },
+    );
     this.refresh(id);
     return parallel;
   }

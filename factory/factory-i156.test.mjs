@@ -45,7 +45,25 @@ function setup({ parallel, busy, queued, line = "running" }) {
   const batchFile = join(base, "batch.json");
   const served = join(base, "served");
   script(join(bin, "sandbox-exec"), 'shift 2\nexec "$@"');
-  script(join(bin, "gh"), "echo '[]'");
+  // An issue carries the five examples a start needs (issue #47); anything else reads as empty.
+  writeFileSync(
+    join(base, "issue.json"),
+    JSON.stringify({
+      title: "An issue",
+      labels: [],
+      state: "OPEN",
+      body: [1, 2, 3, 4, 5]
+        .map(
+          (k) =>
+            `${k}. Given a party of ${k}, when they open the invoice, then it shows ${k} lines.`,
+        )
+        .join("\n"),
+    }),
+  );
+  script(
+    join(bin, "gh"),
+    `if [ "$1" = issue ] && [ "$2" = view ]; then cat ${JSON.stringify(join(base, "issue.json"))}; else echo '[]'; fi`,
+  );
   // `kim factory wait` hands out the batch once, then waits as a quiet kim would; anything else
   // (a push) succeeds.
   script(

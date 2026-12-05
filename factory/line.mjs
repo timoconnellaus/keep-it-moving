@@ -2,6 +2,7 @@
 // checked as items move, launching the sessions of items that moved, and an item's status lines.
 
 import { overBudget } from "./budget.mjs";
+import { factoriesOf, factoryOf, parallelOf, workingIn } from "./factories.mjs";
 import { P } from "./context.mjs";
 import { launch } from "./launch.mjs";
 import {
@@ -37,11 +38,35 @@ export const machineNow = (s) =>
     state: s,
   });
 
-// Why the line has no room for another item, or null when it has.
-export function noRoom(s) {
-  const busy = open(s).filter((i) => i.station !== "queued");
-  if (busy.length >= s.parallel)
-    return `At capacity (${busy.length}/${s.parallel}): ${busy.map((i) => i.id).join(", ")}`;
+// Why a factory has no room for another item (its working items, not queued and not finished,
+// are as many as its number at a time), or null when it has. A project with no factories.ts has
+// one, main, and says it as it always has: "At capacity (3/3): i1, i2, i3".
+export function factoryFull(s, factory) {
+  const busy = workingIn(s, P, factory);
+  const n = parallelOf(s, factory);
+  if (busy.length < n) return null;
+  const where = P?.factoriesFile ? ` in ${factory.id}` : "";
+  return `At capacity (${busy.length}/${n})${where}: ${busy.map((i) => i.id).join(", ")}`;
+}
+
+// Why an item can't start for its factory's room, or null when its factory has room.
+export const fullFor = (s, item) => factoryFull(s, factoryOf(P, item));
+
+// Why the line has no room for another item, or null when it has: every factory full (the one
+// named is the first queued item's, else the first factory), or the machine at its sessions.
+export function noRoom(s, plan = null) {
+  const factories = factoriesOf(P);
+  const full = factories.map((f) => factoryFull(s, f));
+  if (full.every(Boolean)) {
+    if (factories.length === 1) return full[0];
+    let first = null;
+    try {
+      first = nextQueued(s, plan ?? stagePlan(s));
+    } catch {
+      // No plan to read: the first factory is named.
+    }
+    return (first && fullFor(s, first)) ?? full[0];
+  }
   const cap = sessionsCap();
   const m = machineNow(s);
   if (m.busy >= cap)
