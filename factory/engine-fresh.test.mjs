@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const git = (cwd, ...args) =>
@@ -99,9 +100,11 @@ function setup({ engine = true } = {}) {
     join(bin, "gh"),
     `#!${process.execPath}
 const a = process.argv.slice(2);
-if (a[0] === "issue" && a[1] === "view") {
+if (a[0] === "api" && a[1] === "graphql") {
+  console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } }));
+} else if (a[0] === "issue" && a[1] === "view") {
   const n = a.slice(2).find((x, k, all) => String(Number(x)) === x && all[k - 1] !== "--repo");
-  console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body: "", labels: [] }));
+  console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body: ${JSON.stringify(withExamples(""))}, labels: [] }));
 } else console.log("[]");
 `,
   );
