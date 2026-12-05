@@ -128,8 +128,6 @@ export function Shell({
   page,
   title,
   crumbs,
-  wide = false,
-  full = false,
   children,
 }: {
   page: FactoryPage;
@@ -137,9 +135,6 @@ export function Shell({
   title: string;
   /** After the project: the last one is this page. */
   crumbs: Crumb[];
-  wide?: boolean;
-  /** The page fills the window: no centred card (the floor). */
-  full?: boolean;
   children: (view: FactoryView) => ReactNode;
 }) {
   const { view, problem, gone } = page;
@@ -150,7 +145,8 @@ export function Shell({
   const name = view ? (view.project?.name ?? view.title) : "";
   return (
     <div
-      className={`home-page${wide ? " factory-wide" : ""}${full ? " factory-full" : ""}`}
+      // Every factory page fills the window, as the floor does (owner, 2026-12-05).
+      className="home-page factory-full"
     >
       <header className="top-bar has-crumbs">
         <a href="/" className="top-bar-brand" aria-label="Keep it moving: home">

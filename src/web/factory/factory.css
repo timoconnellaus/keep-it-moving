@@ -18,10 +18,6 @@
 .home {
   --pad: clamp(24px, 4vw, 48px);
 }
-.factory-wide .top-bar,
-.factory-wide .home {
-  max-width: 1240px;
-}
 .top-bar-brand {
   flex: none;
 }
