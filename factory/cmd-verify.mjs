@@ -3,7 +3,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { commands, gh, P, ROOT, sh } from "./context.mjs";
-import { launch } from "./launch.mjs";
+import { launch, NotLaunched } from "./launch.mjs";
 import { print } from "./line.mjs";
 import { apply, noteLast, verifyMode } from "./machine.mjs";
 import { failureReport, runScenarios } from "./scenarios.mjs";
@@ -187,10 +187,16 @@ export const verifyCommands = {
             `(couldn't pass ${id} with no session: ${err.message.split("\n")[0]}; the verifier reviews it)`,
           );
         }
-      const l = launch(load().items[id], {
-        mode: mode === "pass" ? "review" : mode,
-      });
-      console.log(`launched ${l.role} (${mode}) for ${id} on ${l.model}`);
+      try {
+        const l = launch(load().items[id], {
+          mode: mode === "pass" ? "review" : mode,
+        });
+        console.log(`launched ${l.role} (${mode}) for ${id} on ${l.model}`);
+      } catch (err) {
+        // Taken off the feed, or its labels unread (issue #193): no verifier now.
+        if (!(err instanceof NotLaunched)) throw err;
+        console.log(err.message);
+      }
     } finally {
       rmSync(mark, { force: true });
     }

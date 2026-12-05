@@ -113,7 +113,7 @@ export function rolePrompt(item, r, mode = null, { conflicts = [] } = {}) {
     readFirst(),
     `When you finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
     `can't finish your station, don't just stop: run factory event ${item.id} blocked --class factory|spec|product --summary "<one plain sentence>" --prevent "<what would have prevented this>" --detail "<why, and what you need>" (factory: the factory's own tools broke, add --issue <n> for a fix already filed; spec: the spec contradicts the code or itself; product: a real choice for the owner).`,
-    `\`factory\` is a command on your PATH; this workspace's branch may not have the factory's files. Run it as a plain command (no cd, pipe, redirect or $(...)): only a plain call runs outside the sandbox. It takes your commit from HEAD, and \`--sha main\` for ${P.mainBranch}.`,
+    `\`factory\` is a command on your PATH; this workspace's branch may not have the factory's files. Run it as a plain command (no cd, pipe, redirect or $(...)): only a plain call runs outside the sandbox. It takes your commit from HEAD, and \`--sha main\` for ${P.mainBranch}. A backtick anywhere in the call is refused too: put Markdown with backticks in a file and pass --detail-file <path> instead of --detail (gh: --body-file <path>).`,
     ...(commandLines().length
       ? [`This project's commands: ${commandLines().join("; ")}.`]
       : []),
@@ -180,8 +180,8 @@ function verifyBrief(item, mode) {
       noRerun,
       "",
       "You are a short judge, not the full review: decide what the failure means and stop. Don't review the rest of the diff for quality; that happens once the scenarios pass.",
-      `- The build is wrong (it doesn't do what the examples say, or doesn't have the interface they assume): \`factory event ${item.id} verify-fail --summary ... --detail ...\`, naming every failing example and what the builder must change.`,
-      `- A scenario is wrong (it asserts what the agreed examples never said, calls what the interface doesn't name, or doesn't typecheck): \`factory event ${item.id} scenarios-wrong --summary ... --detail ...\`.`,
+      `- The build is wrong (it doesn't do what the examples say, or doesn't have the interface they assume): \`factory event ${item.id} verify-fail --summary ... --detail ...\` (or --detail-file <path>), naming every failing example and what the builder must change.`,
+      `- A scenario is wrong (it asserts what the agreed examples never said, calls what the interface doesn't name, or doesn't typecheck): \`factory event ${item.id} scenarios-wrong --summary ... --detail ...\` (or --detail-file <path>).`,
       `- The run itself broke (the machine, a port, a tool, not the item): \`factory event ${item.id} blocked --class factory ...\`.`,
       "",
       "The failure report (the step that failed, its test runner's failures first):",
@@ -201,7 +201,7 @@ function verifyBrief(item, mode) {
       "",
       `A verifier already reviewed the build at ${from}. Read only what changed since: \`git log --oneline ${from}..${sha}\` and \`git diff ${from}..${sha}\` (a merge of ${P.mainBranch} brings ${P.mainBranch}'s changes too: judge the fix and how it resolved any conflict, \`git show --remerge-diff <merge>\`). Don't review the rest of the PR again.`,
       `- The fix is sound, and no test was weakened, skipped or deleted to pass (the CI fixer may not edit tests): \`factory event ${item.id} verify-pass --sha ${sha}\`.`,
-      `- Otherwise: \`factory event ${item.id} verify-fail --summary ... --detail ...\`.`,
+      `- Otherwise: \`factory event ${item.id} verify-fail --summary ... --detail ...\` (or --detail-file <path>).`,
     ];
   }
   return [

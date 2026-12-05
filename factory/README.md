@@ -53,6 +53,21 @@ anything is built for it ("Items", issue #43). A queued item whose issue was clo
 starts the next queued item instead. When GitHub can't be read the item stays queued, with a line
 saying why.
 
+**Taking the `factory` label off an issue** stops its unfinished item before another session
+starts (issue #193). `reconcile` reads every unfinished issue item's labels (`gh issue view <n>
+--json labels`; private briefs and stage steps have none): one whose label is gone is held where
+it is, branch, workspace and PR kept, by the event `off-feed` ("Taken off the feed: nothing runs
+until it is put back or dropped.", a `spec` hold), recorded once, and every live session of it is
+stopped. Every launch of a station's session reads the label first too (a move such as
+`contract-ok` stands, but no session starts on an item taken off). Put the label back and the next
+`reconcile` records `on-feed`: the hold ends (a hold the item had before comes back) and the
+station's session is launched again in the same workspace; at `ci` it just waits for CI. A queued
+item without the label stays queued: `feed` passes over it with a line and starts the next, and
+`start` refuses it. Drop a held item as any other (`factory event <id> drop`). A gh call that
+fails is "can't tell": nothing is recorded and no session starts on that pass; a launch it stopped
+is made by the next `reconcile`. Neither `off-feed` nor `on-feed` is a trouble (no retro) or a
+return.
+
 When an item merges or is dropped, the factory removes its Orca workspace and branch, and its
 hidden scenarios (merged, they are regression tests in the repo). Its brief, walkthroughs and
 session transcripts stay for the retro. In a project with a deploy (its config's `deploy`), a
@@ -907,7 +922,12 @@ The run's full log, every step, stays in the home (`runs/`), closed to the verif
 - **No session changes its own Claude settings.**
 - **`factory` and `gh` run as plain commands**, which run outside the sandbox: a compound call
   would run inside it and fail, so the guard refuses it with the reason, adding that nothing in the
-  command ran, not even a file it would have written.
+  command ran, not even a file it would have written. A backtick anywhere in the call, even
+  quoted or escaped, makes it compound too, so the guard refuses it, saying nothing was sent:
+  `factory event <id> <type> --detail-file <path>` takes the detail from a file, exactly as
+  written, for Markdown with backticks (which the guard refuses in a command line), and gh's
+  `--body-file <path>` does the same for a PR or comment body. A path in the hidden home is
+  refused, and so are `--detail` and `--detail-file` together.
 - **A red main stops the line** (`factory line stop`).
 - **Browser and heavy work runs through the factory.** Chromium can't start in a session's
   sandbox (it registers a macOS service at launch), and many sessions running heavy tests at
@@ -1156,6 +1176,7 @@ factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
+factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markdown with backticks, from a file
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it

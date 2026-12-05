@@ -85,6 +85,8 @@ const EVENTS = {
   drop: ["Dropped", "owner"],
   "spec-waits": ["Waits for a step its spec needs", "engine"],
   "needs-issue": ["Waits for an issue it needs", "agent"],
+  "off-feed": ["Taken off the feed", "owner"],
+  "on-feed": ["Put back on the feed", "owner"],
 };
 
 const MAX_HISTORY = 200;

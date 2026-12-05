@@ -11,3 +11,4 @@
   how to put it first on the PATH (`PATH=<bin>:$PATH npm test`); the checks use it too. Run the
   failing test files in the foreground, with a timeout; never poll a background run, and leave
   the whole suite to `fixed`'s checks.
+- Any `--detail "…"` may be `--detail-file <path>` instead, for Markdown with backticks.
