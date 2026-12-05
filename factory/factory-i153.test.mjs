@@ -240,6 +240,10 @@ test("8. Given open factory fixes #146, #145 and #102 listed newest first, when 
 
 test("9. Given factory fixes #146 and #102 both queued, when the factory feeds, then it would start #102", () => {
   const p = setup({
+    issues: [
+      [146, "factory-fix"],
+      [102, "factory-fix"],
+    ],
     items: { i146: queued(146, "factory"), i102: queued(102, "factory") },
   });
   const text = ok(p.factory("feed", "--dry-run"));
