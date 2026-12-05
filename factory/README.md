@@ -543,6 +543,7 @@ nothing saved or launched, unless:
   again a few times, 2 s apart (`FACTORY_PR_RETRY_MS`), so GitHub can catch up after a push.
 
 gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the event goes on.
+`--skip-checks` doesn't skip this.
 
 **Up to main** (`pr-check.mjs`, issue #75). A build is of the main branch as it is now:
 
@@ -558,7 +559,6 @@ gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the eve
   origin/<main>'s head is an ancestor of the built commit. The refusal says how many commits main
   is ahead (`<n> commits`) and the fix: `git merge origin/<main>`, resolve, test, commit, send
   `built` again. `--skip-checks` doesn't skip it.
-  `--skip-checks` doesn't skip this.
 
 ## CI's Node
 
