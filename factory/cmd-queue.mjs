@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { keepBlockers, openBlockers, readBlockers } from "./blockers.mjs";
 import { setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
+import { sessionBar } from "./engine-fresh.mjs";
 import { fullFor, noRoom, open, print, waitForRoom } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
 import {
@@ -314,6 +315,9 @@ export const queueCommands = {
   // (`factory screens proved`); bugs and factory fixes come in through `add`.
   feed(f) {
     const s = load();
+    // No session on an engine main has moved past (issue #98): nothing is added or started.
+    const bar = f["dry-run"] ? null : sessionBar(s);
+    if (bar) return console.log(`feed ${bar}`);
     if (s.line !== "running")
       return (
         waitForRoom(s, null),

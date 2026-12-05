@@ -12,6 +12,7 @@ import {
 } from "./blockers.mjs";
 import { checkRefusal, runChecks } from "./checks.mjs";
 import { gh, P, sh } from "./context.mjs";
+import { EngineBehind, sessionBar } from "./engine-fresh.mjs";
 import {
   mockupRoundOf,
   openMockupGate,
@@ -68,6 +69,10 @@ export const itemCommands = {
     const s = load();
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
+    // No session on an engine main has moved past (issue #98): the item stays where it is, with
+    // no workspace.
+    const bar = f["dry-run"] ? null : sessionBar(s);
+    if (bar) throw new TransitionError(`${item.id} ${bar}`);
     // An issue that needs a step not yet built waits for it (issue #48): its needs are read
     // again from the issue, so an edited Needs: line counts.
     if (item.station === "queued" && item.source?.issue !== undefined) {
@@ -584,8 +589,14 @@ export const itemCommands = {
       !["idle", null].includes(role(next)) &&
       !f["no-launch"]
     ) {
-      const l = launch(next);
-      console.log(`launched ${l.role} on ${l.model}`);
+      try {
+        const l = launch(next);
+        console.log(`launched ${l.role} on ${l.model}`);
+      } catch (err) {
+        // The event stands; its session starts once the engine is up to date (issue #98).
+        if (!(err instanceof EngineBehind)) throw err;
+        console.log(err.message);
+      }
     }
     if (next.station === "ci" && item.station !== "ci" && !f["no-launch"])
       watchCi(next);

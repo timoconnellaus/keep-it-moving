@@ -15,6 +15,7 @@ import {
 } from "./changes.mjs";
 import { P } from "./context.mjs";
 import { deployRunning } from "./deploy.mjs";
+import { engineLine } from "./engine-fresh.mjs";
 import { gatherMeasures } from "./floor.mjs";
 import {
   deployable,
@@ -216,6 +217,7 @@ time at each station${Object.entries(m.time.byStation)
     console.log(
       `machine: sessions ${m.busy} of ${sessionsCap()} · ${poolStatus(s).map(poolLine).join(" · ")}`,
     );
+    console.log(engineLine(s));
     refreshNeeds(s);
     const plan = stagePlan(s);
     const items = order(open(s), plan.ranking, plan.pulls, plan.unblocks);
