@@ -10,7 +10,8 @@ repository ("A project's config"). Several projects can run on one machine. The 
 locally, in Orca, on the owner's Claude subscription, and kim is where the owner sees it
 ([`docs/factory.md`](../docs/factory.md) is kim's side of the contract).
 
-It is plain Node (22 or later), with no dependencies, and is not part of the published `kim`
+It is plain Node (22.18 or later: the first Node that runs a project's `.factory/factories.ts` by
+stripping its types, with no flag; see "Factories"), with no dependencies, and is not part of the published `kim`
 package. Its tests: `npm run test:factory`. A test that needs an item at a station, as a real
 item is there (its project, workspace, branch, PR, origin, verdict and hidden scenarios), starts
 from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
@@ -69,6 +70,32 @@ have no issue to close.
 Everything else happens on its own: each station's session starts when the item reaches it, in
 the item's Orca workspace. `factory merge <id>` merges once the verdict and green CI are for the
 same commit.
+
+### The engine stays on main's
+
+`factory install` records what it installed in `engine.json` in the engine's home: the commit
+of the checkout it ran from (`commit`) and that commit's `factory/` tree (`tree`, `git rev-parse
+<commit>:factory`). Each `reconcile`, before it moves anything, fetches `origin/<mainBranch>`
+into the engine's own checkout of main (`main/` in the state folder) and, for a project whose
+main has a `factory/` folder (`engine-fresh.mjs`, issue #98):
+
+- main's `factory/` tree is the installed one (main moved, but not its engine): nothing runs;
+- it differs: `npm run test:factory` runs once in that checkout of main. Passing, the engine is
+  installed from there (`factory/factory.mjs install --project <checkout> --no-agent`: a changed
+  launchd agent still needs the owner's `factory install`) and reconcile prints
+  `reinstalled the engine from origin/main (<sha>)`; a line the engine's failure had stopped runs
+  again. Failing, nothing is installed and the line stops (`stopped: the engine on main fails its
+tests (<sha>) …`, kim's line banner). The same commit isn't tested again; the next commit on
+  main is, so a fixed main is installed by the next reconcile.
+
+While the installed engine's tree isn't the one the last reconcile saw on main (its tests
+failed), no command starts a session: `feed` (even with the line run again), `start`, `launch`,
+`event`'s launch of the next station and reconcile's own launches each print `starts no session:
+the installed engine (<sha>) is behind origin/main (<sha>)`, and the item stays where it is (a
+queued item stays queued, with no workspace). An event still moves its item; its session, and any
+other refused launch, starts at the reconcile that finds the engine up to date. `factory status`
+shows `engine: installed from <sha>, up to date with origin/main` (or `behind origin/main
+(<sha>)`). A project whose main has no `factory/` folder is none of this.
 
 ## Projects
 
@@ -294,7 +321,8 @@ sessions 20`): see "Slots and sessions". Two rules shape the ranking (`plan.mjs`
 `parallel` and the machine's `sessions`), the factory starts
 the next queued item, or else adds and starts the next of the open `factory` issues and the ready
 steps of ranked stages (and the steps pulled for them). Screen steps wait until screens are
-proved on small fixes: `factory screens proved` lets them in.
+proved on small fixes: `factory screens proved` lets them in. An engine issue whose title overlaps
+an unfinished item's is held, with a line saying so (below, beside `factory add issue`'s check).
 
 **An issue can wait on a stage step** (`plan.mjs`, `parseNeeds`). A `factory` issue split from a
 step, or built on one, says what it needs with a line in its body in the specs' grammar:
@@ -361,10 +389,19 @@ with no `--kind`) whose title shares a word with the title of an unfinished item
 issue (`queued` through `merge`; not `deployable`, `done` or `dropped`), unless its body names that
 item's issue as `#N`: work another item is already doing. Words of four letters or more count,
 lower-cased and split on anything not a letter, a plural matching its singular, leaving out
-factory, item, session, issue, when, only, with, that, from and into. It says, on one line:
-`overlaps i49 (#49, at verify): shares "slot". Check each example against that item and
+factory, item, session, issue, main, station, when, only, with, that, from and into. It says, on
+one line: `overlaps i49 (#49, at verify): shares "slot". Check each example against that item and
 origin/main, drop what it covers, then name #49 in the body.` It catches only overlaps that show
 in titles.
+
+`feed` applies the same rule before it adds an engine issue (the `factory-fix` label, without
+`bug`) that isn't an item yet (issue #187): an overlapping one isn't added, dropped or closed,
+`feed` (and `--dry-run`) says one line for it, `i71 overlaps i70 (#70, at build): shares "need".
+Name #70 in the body, or close #71`, and goes on to the next candidate. It is fed once its body
+names that issue or the other item is finished (a dropped item counts as finished, so close an
+issue that is being built by hand). `factory queue` gives such an issue's line the same reason,
+`(i71 overlaps i70 (#70, at build): shares "need")`. Items already queued (through `add`) are
+started unchecked.
 
 **A screens issue says where its data is** (`plan.mjs`, `parseData` and `dataProblem`; issue
 #136). An issue labelled `screens` has a `## Data` section (to the next `## ` heading): one list
@@ -481,6 +518,77 @@ and a red main pauses it instead of holding items. `factory reconcile` runs it
 - **In kim:** a queued item's card says its place (`2nd to merge`), and `paused: main is red`
   while paused; its page has the fact "Merge queue". An item after `main-red` says
   `Waiting for main's CI: main is red`. None of these is a hold.
+
+### Factories
+
+A project has one or more **factories**: each a named line with its own ordered list of the
+stations above, shared building blocks, and its own number at a time. A project with no
+`.factory/factories.ts` has one, `main`, with today's stations (`contract, mockup, build, verify,
+design, walkthrough, ci, ci-fix, merge`, then `deployable` when the config has a deploy), and its
+number is the state's `parallel`. A project defines its own in TypeScript, committed:
+
+```ts
+// .factory/factories.ts
+import { defineFactories, type Factory } from "<the engine's bin>/factories.ts";
+
+const fast: Factory = {
+  id: "fast",
+  name: "Fast track",
+  stations: ["contract", "build", "verify", "ci", "ci-fix", "merge"],
+  parallel: 2,
+};
+export default defineFactories([
+  {
+    id: "main",
+    name: "Main",
+    stations: [
+      "contract",
+      "mockup",
+      "build",
+      "verify",
+      "design",
+      "walkthrough",
+      "ci",
+      "ci-fix",
+      "merge",
+    ],
+    parallel: 3,
+  },
+  fast,
+]);
+```
+
+The engine ships the types ([`factories.ts`](factories.ts), copied beside the engine by `factory
+install`): `StationId`, `Factory` and `defineFactories()`, which returns its list as given, so a
+project's typecheck catches a misspelled station on its line. The definition is plain data, so a
+station or a factory may later come from another repository. The engine loads the file with
+Node's type stripping (`factories.mjs`) and checks it again: a bad definition stops every command
+that loads the project (`factory status`, `factory config`, `factory feed`, the heartbeat), which
+exits non-zero naming the factory and the problem: `factory fast: unknown station buidl`,
+`factory fast: station build is listed twice`, `factory fast: no stations`, `factory id fast is
+used twice`. The guard loads the project without it, so a bad definition never opens a session's
+sandbox.
+
+- **An item belongs to one factory** (`item.factory`); one from before factories is `main`'s and
+  keeps its station. Every forward move (`start`, `contract-ok`, `mockup-approve`, `built`,
+  `verify-pass`, `design-pass`, `walkthrough-approve`, `ci-passed`) goes to the next station in
+  its factory's list (`nextStation` in `machine.mjs`; the event carries the list as `stations`).
+  The screens-only stations still apply only to screens items (the mockup only without an agreed
+  one), and a factory that doesn't list one skips it even for a screens item: in a factory of
+  `contract, build, verify, ci, ci-fix, merge`, a screens item goes from verify to ci. Without the
+  walkthrough, a design pass goes straight on. `ci-fix` is reached only by a CI failure, and past
+  the end of the list the item is done.
+- **Each factory has its own number at a time**: the owner's (state's `parallels.<id>`; main's is
+  also the state's `parallel`) wins over the definition's `parallel`. The feed starts the first
+  queued item in order whose factory has room (its items neither queued nor finished fewer than
+  its number), under the machine's sessions as before; when none can, it says the first one's:
+  `At capacity (2/1) in fast: i1, i2`. `factory parallel <n> [<factory>]`, or kim's
+  `parallel.changed` `{ to, factory? }`, sets one factory's number (main's by default); lowered,
+  it drains as the line does.
+- **`factory status`** heads each factory, in the file's order, with `factory <id> (<name>): <n> at
+a time, <w> working` and its open items under it; `factory status <id>` says `factory: <id>`.
+  The snapshot kim receives carries `factories: [{ id, name, stations, parallel, working }]` and
+  each item's `factory` ([`docs/factory.md`](../docs/factory.md)).
 
 ## Holds
 
@@ -667,6 +775,21 @@ nothing saved or launched, unless:
 
 gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the event goes on.
 `--skip-checks` doesn't skip this.
+
+**Up to main** (`pr-check.mjs`, issue #75). A build is of the main branch as it is now:
+
+- **The builder's launch merges main in.** Every launch of an item's builder (contract-ok, a
+  send-back, a resolved hold at build, `factory launch <id>`; not `--dry-run`) first runs, in its
+  workspace, `git fetch origin <main>` and `git merge --no-edit origin/<main>`. Up to date, nothing
+  changes; a clean merge leaves a merge commit. A conflict is aborted (`git merge --abort`, the
+  workspace as before) and the item is not held: the builder is launched with a prompt naming the
+  conflicting files and telling it to `git merge origin/<main>`, resolve them and commit first. A
+  fetch or merge that fails otherwise doesn't stop the launch.
+- **`built` is refused on a branch behind main.** With the checks above, `built` fetches
+  origin/<main> in the item's workspace and is refused, with nothing saved or launched, unless
+  origin/<main>'s head is an ancestor of the built commit. The refusal says how many commits main
+  is ahead (`<n> commits`) and the fix: `git merge origin/<main>`, resolve, test, commit, send
+  `built` again. `--skip-checks` doesn't skip it.
 
 ## CI's Node
 
@@ -1005,7 +1128,7 @@ factory kim              # the floor's link in kim
 factory kim --init       # make the factory in kim and its GitHub webhook (once)
 factory kim push --dry-run     # the snapshot a push would send, sending nothing
 factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
-factory reconcile        # catch up with GitHub (the heartbeat runs it)
+factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
@@ -1120,35 +1243,35 @@ Hidden scenarios and private briefs never go to kim.
 
 ## The files
 
-| File                         | What                                                                                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `factory.mjs`                | the `factory` command: its usage, the checks on who may run what, and the dispatch                           |
-| `context.mjs`                | the project the command runs for (its config and checkout), `sh` and `gh`, and the commands by name          |
-| `cmd-*.mjs`                  | the commands, by job: `queue`, `slots`, `items`, `verify`, `heartbeat`, `records`, `setup`                   |
-| `queue.mjs`                  | the stages read from main, their ready steps, the factory issues and their needs, and the stage plan         |
-| `line.mjs`                   | the open items, room on the line, the budget check, launching the items that moved, the status lines         |
-| `launch.mjs`, `prompts.mjs`  | launching a station's session (model, effort, one per item, resuming), and the sessions' prompts             |
-| `verify.mjs`                 | the engine's scenario run at verify, and adopting the scenarios into the PR                                  |
-| `floor.mjs`                  | kim's floor: the snapshot, the gates opened and decided, kim's events                                        |
-| `workspace.mjs`              | an item's workspace: guarding it, the retro's, cleaning up                                                   |
-| `deploy.mjs`, `bot.mjs`      | the owner's Deploy, and the Factory bot's issues and automations                                             |
-| `project.mjs`                | a project's config and its checks, the installed projects, which project a command is for, the launchd agent |
-| `store.mjs`                  | where things are, and the state file                                                                         |
-| `changes.mjs`                | the machine's change log (`changes.json`), the verdicts, and the retro fixes the owner applies from kim      |
-| `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
-| `pr-check.mjs`               | the item's PR read at `built` and `fixed` (its trailer and head), and a merge of main since a conflict       |
-| `plan.mjs`                   | the stage ranking's rules                                                                                    |
-| `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                  |
-| `scenarios.mjs`              | the scenario runner                                                                                          |
-| `gates.mjs`, `kim.mjs`       | the owner's gates, and the snapshot kim shows                                                                |
-| `guard.mjs`                  | the guard hook                                                                                               |
-| `browser.mjs`, `slots.mjs`   | `factory run`'s commands and sandbox, and the machine's slot pools                                           |
-| `session.mjs`, `relay.mjs`   | the stand-in `claude`, and the lean launch                                                                   |
-| `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                      |
-| `digests/`                   | each role's digest of this README, in its prompt                                                             |
-| `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
-| `times.mjs`                  | an item's time spans (working, waiting for a slot) and each station's time split                             |
-| `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                           |
-| `args.mjs`                   | the command line's flags                                                                                     |
+| File                         | What                                                                                                                                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `factory.mjs`                | the `factory` command: its usage, the checks on who may run what, and the dispatch                                                                                                        |
+| `context.mjs`                | the project the command runs for (its config and checkout), `sh` and `gh`, and the commands by name                                                                                       |
+| `cmd-*.mjs`                  | the commands, by job: `queue`, `slots`, `items`, `verify`, `heartbeat`, `records`, `setup`                                                                                                |
+| `queue.mjs`                  | the stages read from main, their ready steps, the factory issues and their needs, and the stage plan                                                                                      |
+| `line.mjs`                   | the open items, room on the line, the budget check, launching the items that moved, the status lines                                                                                      |
+| `launch.mjs`, `prompts.mjs`  | launching a station's session (model, effort, one per item, resuming), and the sessions' prompts                                                                                          |
+| `verify.mjs`                 | the engine's scenario run at verify, and adopting the scenarios into the PR                                                                                                               |
+| `floor.mjs`                  | kim's floor: the snapshot, the gates opened and decided, kim's events                                                                                                                     |
+| `workspace.mjs`              | an item's workspace: guarding it, the retro's, cleaning up                                                                                                                                |
+| `deploy.mjs`, `bot.mjs`      | the owner's Deploy, and the Factory bot's issues and automations                                                                                                                          |
+| `project.mjs`                | a project's config and its checks, the installed projects, which project a command is for, the launchd agent                                                                              |
+| `store.mjs`                  | where things are, and the state file                                                                                                                                                      |
+| `changes.mjs`                | the machine's change log (`changes.json`), the verdicts, and the retro fixes the owner applies from kim                                                                                   |
+| `machine.mjs`                | the state machine: stations, events, limits, order                                                                                                                                        |
+| `pr-check.mjs`               | the item's PR read at `built` and `fixed` (its trailer and head), a merge of main since a conflict, and the build brought up to main (merged at the builder's launch, checked at `built`) |
+| `plan.mjs`                   | the stage ranking's rules                                                                                                                                                                 |
+| `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                                                                                               |
+| `scenarios.mjs`              | the scenario runner                                                                                                                                                                       |
+| `gates.mjs`, `kim.mjs`       | the owner's gates, and the snapshot kim shows                                                                                                                                             |
+| `guard.mjs`                  | the guard hook                                                                                                                                                                            |
+| `browser.mjs`, `slots.mjs`   | `factory run`'s commands and sandbox, and the machine's slot pools                                                                                                                        |
+| `session.mjs`, `relay.mjs`   | the stand-in `claude`, and the lean launch                                                                                                                                                |
+| `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                                                                                                   |
+| `digests/`                   | each role's digest of this README, in its prompt                                                                                                                                          |
+| `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                                                                                                        |
+| `times.mjs`                  | an item's time spans (working, waiting for a slot) and each station's time split                                                                                                          |
+| `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                                                                                                        |
+| `args.mjs`                   | the command line's flags                                                                                                                                                                  |
 
 `factory install` copies every `.mjs` here but the tests, so a new module ships with the engine.

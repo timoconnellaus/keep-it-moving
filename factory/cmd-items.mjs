@@ -1,5 +1,6 @@
 // The commands that move an item: start, launch, event.
 
+import { stationsOf } from "./factories.mjs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { factoryIssue, watchCi } from "./bot.mjs";
@@ -11,6 +12,7 @@ import {
 } from "./blockers.mjs";
 import { checkRefusal, runChecks } from "./checks.mjs";
 import { gh, P, sh } from "./context.mjs";
+import { EngineBehind, sessionBar } from "./engine-fresh.mjs";
 import {
   mockupRoundOf,
   openMockupGate,
@@ -29,7 +31,12 @@ import {
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
 import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
-import { checkPr, mergedMainSince } from "./pr-check.mjs";
+import {
+  behindMain,
+  behindRefusal,
+  checkPr,
+  mergedMainSince,
+} from "./pr-check.mjs";
 import { examplesProblem, waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
@@ -62,6 +69,10 @@ export const itemCommands = {
     const s = load();
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
+    // No session on an engine main has moved past (issue #98): the item stays where it is, with
+    // no workspace.
+    const bar = f["dry-run"] ? null : sessionBar(s);
+    if (bar) throw new TransitionError(`${item.id} ${bar}`);
     // An issue that needs a step not yet built waits for it (issue #48): its needs are read
     // again from the issue, so an edited Needs: line counts.
     if (item.station === "queued" && item.source?.issue !== undefined) {
@@ -181,6 +192,7 @@ export const itemCommands = {
     }
     s.items[item.id] = apply(item, {
       type: "start",
+      stations: stationsOf(P, item),
       branch,
       worktree: worktree ?? `<worktree for ${item.id}>`,
     });
@@ -257,6 +269,16 @@ export const itemCommands = {
       });
       if (taken.length)
         throw new TransitionError(reservedRefusal(id, type, taken));
+    }
+    // A build is of the main branch as it is now (i75): `built` is refused while origin/<main>
+    // has commits the built commit hasn't, with the count and the fix.
+    if (type === "built" && item.worktree && existsSync(item.worktree)) {
+      const sha =
+        f.sha ??
+        sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
+      const n = behindMain({ cwd: item.worktree, sha, main: P.mainBranch });
+      if (n)
+        throw new TransitionError(behindRefusal({ id, n, main: P.mainBranch }));
     }
     // The PR's body ends with the item's trailer and its head is the event's commit (issues
     // #101, #110), or the event is refused while its session can still put it right.
@@ -431,6 +453,7 @@ export const itemCommands = {
       deploy: !!P.deploy,
       work,
       fixRounds: P.ci.fixRounds,
+      stations: stationsOf(P, item),
       mergedMain,
     });
     // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
@@ -566,8 +589,14 @@ export const itemCommands = {
       !["idle", null].includes(role(next)) &&
       !f["no-launch"]
     ) {
-      const l = launch(next);
-      console.log(`launched ${l.role} on ${l.model}`);
+      try {
+        const l = launch(next);
+        console.log(`launched ${l.role} on ${l.model}`);
+      } catch (err) {
+        // The event stands; its session starts once the engine is up to date (issue #98).
+        if (!(err instanceof EngineBehind)) throw err;
+        console.log(err.message);
+      }
     }
     if (next.station === "ci" && item.station !== "ci" && !f["no-launch"])
       watchCi(next);

@@ -173,6 +173,8 @@ function schemas(text: Text) {
     title: text(300),
     kind: text(50),
     station: FactoryIdSchema,
+    /** The factory (of the project's definition) the item runs in. */
+    factory: FactoryIdSchema.default("main"),
     /** What is happening to it now, e.g. "Walkthrough recorded in 3 parts". */
     activity: text(500).nullable().default(null),
     updatedAt: IsoSchema,
@@ -386,6 +388,23 @@ function schemas(text: Text) {
         });
     });
   const snapshot = z.object({
+    /**
+     * The project's factories in definition order; `working` counts the
+     * factory's items neither queued nor finished. An older engine sends
+     * none.
+     */
+    factories: z
+      .array(
+        z.object({
+          id: FactoryIdSchema,
+          name: text(100),
+          stations: z.array(FactoryIdSchema).max(30).default([]),
+          parallel: z.number().int().min(0).max(100).default(1),
+          working: z.number().int().min(0).max(1_000).default(0),
+        }),
+      )
+      .max(30)
+      .default([]),
     stations: z
       .array(
         z.object({
@@ -510,6 +529,7 @@ export type FactoryItem = FactorySnapshot["items"][number];
 export type FactoryStage = FactorySnapshot["stages"][number];
 export type FactoryGate = FactorySnapshot["gates"][number];
 export type FactoryChange = FactorySnapshot["changes"][number];
+export type FactoryLineFactory = FactorySnapshot["factories"][number];
 export type FactoryRetro = NonNullable<FactoryItem["retro"]>;
 export const FactoryGateSchema = plain.gate;
 

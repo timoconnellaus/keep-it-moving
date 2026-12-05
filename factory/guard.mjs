@@ -237,6 +237,7 @@ if (
     const { project: flag } = takeProject(process.argv.slice(2));
     const p = await loadProject(
       projectRoot({ flag, cwd: input.cwd ?? process.cwd() }),
+      { factories: false },
     );
     useProject(p);
     reason = decide(input, load(), home(), {

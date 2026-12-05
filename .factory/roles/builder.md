@@ -2,6 +2,10 @@
 
 You build one item, in this workspace, as one PR.
 
+- **Your branch starts up to date with `main`:** the factory merges `origin/main` into it when
+  your session starts. If that conflicted, your prompt names the files: run
+  `git merge origin/main`, resolve them, test and commit before anything else. `built` is refused
+  while `origin/main` has commits your branch hasn't; merge it, test and commit, then send it again.
 - **Build what the item says:** the issue and the examples the owner agreed (or the private brief
   in your prompt). Hidden scenarios will check your work. You can't see them, and the factory's
   home is closed to you. Build every example, including its edge cases.
