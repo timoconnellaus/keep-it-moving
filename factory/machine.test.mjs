@@ -423,7 +423,10 @@ test("a held item's choices: send back and pass the design check only where they
     decisionOptions(drift).map((o) => o.id),
     ["retry", "drop"],
   );
-  assert.equal(decisionOptions(drift).find((o) => o.primary).label, "Carry on");
+  assert.equal(
+    decisionOptions(drift).find((o) => o.primary).label,
+    "Run the contract again",
+  );
 });
 
 test("a finding back unfixed twice in a row holds the item, well before the budget", () => {
