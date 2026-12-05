@@ -294,18 +294,19 @@ test("the heartbeat's reconcile stops a session whose item has left its station,
 
 test("a builder launched again resumes its last session when it ended small and recently, else starts fresh from notes.md", () => {
   const p = project([
-    { id: "i74", station: "build" },
+    { id: "i77", station: "build" },
     { id: "i75", station: "build" },
   ]);
-  // Small and recent: resumed, with a short prompt.
-  p.session("i74", "builder", "build", 999_991, { sessionId: "small" });
-  transcript(p, "i74", "small", 40_000);
-  const dry = JSON.parse(p.run("launch", "i74", "--dry-run").stdout);
+  // Small and recent: resumed, with a short prompt. (An odd item: an even one's first rebuild
+  // starts fresh for the resume trial, sessions.mjs rebuildPath.)
+  p.session("i77", "builder", "build", 999_991, { sessionId: "small" });
+  transcript(p, "i77", "small", 40_000);
+  const dry = JSON.parse(p.run("launch", "i77", "--dry-run").stdout);
   assert.equal(dry.resume, "small");
   const prompt = dry.args[dry.args.indexOf("--prompt") + 1];
   assert.match(prompt, /again, in the same conversation/);
-  assert.equal(p.run("launch", "i74").status, 0);
-  assert.equal(readLaunch(p.stateDir, "i74").resume, "small");
+  assert.equal(p.run("launch", "i77").status, 0);
+  assert.equal(readLaunch(p.stateDir, "i77").resume, "small");
   // Too big: fresh, and told to read the notes it left.
   writeFileSync(join(p.ws("i75"), "notes.md"), "# plan\n");
   p.session("i75", "builder", "build", 999_992, { sessionId: "big" });

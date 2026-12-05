@@ -68,6 +68,24 @@ const SETTLE_AND_MEASURE = `(async () => {
   return Math.ceil(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
 })()`;
 
+let sandboxed: boolean | undefined;
+
+/**
+ * Whether this process already runs inside a macOS sandbox (sandbox-exec):
+ * there a sandbox can't be applied again, so Chrome's own fails to start its
+ * GPU and renderer processes. The outer sandbox stands in for it.
+ */
+export function inMacSandbox(): boolean {
+  if (process.platform !== "darwin") return false;
+  sandboxed ??=
+    spawnSync(
+      "/usr/bin/sandbox-exec",
+      ["-p", "(version 1)(allow default)", "/usr/bin/true"],
+      { stdio: "ignore" },
+    ).status !== 0;
+  return sandboxed;
+}
+
 /** No browser to render with: the caller says what to do instead. */
 export class NoBrowser extends Error {}
 
@@ -266,8 +284,9 @@ async function inBrowser<T>(
       // Never the system keychain: a fresh HOME (a sandbox, a test) makes it wait.
       "--use-mock-keychain",
       "--password-store=basic",
-      // Chrome refuses its sandbox as root, as in most containers.
-      ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
+      // Chrome refuses its sandbox as root, as in most containers, and
+      // can't set it up inside another macOS sandbox (the factory's checks).
+      ...(process.getuid?.() === 0 || inMacSandbox() ? ["--no-sandbox"] : []),
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] },

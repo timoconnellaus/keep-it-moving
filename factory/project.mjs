@@ -120,7 +120,7 @@ const KNOWN = {
   checks: ["built"],
   budget: ["item"],
   plan: ["factor"],
-  sessions: ["skills", "codeMode", "tools"],
+  sessions: ["skills", "codeMode", "tools", "resumeTrial"],
 };
 
 const isObj = (v) =>
@@ -570,7 +570,18 @@ export function validate(raw, { root, file = CONFIG } = {}) {
       bad(`sessions.tools.${r}`, "must be a list of tool names");
     else tools[r] = [...list];
   }
-  config.sessions = { skills, codeMode: sessions.codeMode === true, tools };
+  // A rebuild's resume trial (sessions.mjs, rebuildPath): on by default.
+  if (
+    sessions.resumeTrial !== undefined &&
+    typeof sessions.resumeTrial !== "boolean"
+  )
+    bad("sessions.resumeTrial", "must be true or false");
+  config.sessions = {
+    skills,
+    codeMode: sessions.codeMode === true,
+    tools,
+    resumeTrial: sessions.resumeTrial !== false,
+  };
   if (problems.length)
     throw new ConfigError(
       `${file} has ${problems.length} problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`,

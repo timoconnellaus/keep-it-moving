@@ -16,14 +16,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { canSandbox } from "./checks.mjs";
 import { newItem } from "./machine.mjs";
 import { ConfigError, validate } from "./project.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 // The checks run under macOS's sandbox-exec, as `factory browser` does: the factory runs on the
-// owner's Mac. Elsewhere (CI on Linux) only the config's checks run.
+// owner's Mac. Elsewhere (CI on Linux) only the config's checks run. Inside another sandbox (a
+// session's, or the checks' own running `npm test`) sandbox-exec can't start, so these skip there.
 const mac = {
-  skip: process.platform !== "darwin" && "needs macOS sandbox-exec",
+  skip: !canSandbox() && "needs macOS sandbox-exec, outside any other sandbox",
 };
 
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));

@@ -31,7 +31,12 @@ import {
 import { gateFiles, ownerEvent, parallelTo, toSnapshot } from "./kim.mjs";
 import { launchMoved, machineNow, open, print } from "./line.mjs";
 import { apply, decisionOptions, TransitionError } from "./machine.mjs";
-import { measures, reworkLinks, tokenTotals } from "./measures.mjs";
+import {
+  measures,
+  rebuildTotals,
+  reworkLinks,
+  tokenTotals,
+} from "./measures.mjs";
 import { MAIN_CHECKOUT, stagePlan } from "./queue.mjs";
 import { PLAN_FACTOR } from "./project.mjs";
 import { firstContext, readRecords, transcriptOf } from "./sessions.mjs";
@@ -352,6 +357,7 @@ export function gatherMeasures(s) {
     times[i.id] = readTimes(shared(), i.id);
     sessions[i.id] = sessionsFor(shared(), i.id, readRecords(shared(), i.id));
   }
+  const tokens = sessionTokens(s);
   return {
     ...measures({
       items,
@@ -363,8 +369,9 @@ export function gatherMeasures(s) {
       sessions,
       now: Date.now(),
     }),
-    tokens: sessionTokens(s),
+    tokens,
     firstTurn: firstTurns(s),
+    rebuilds: rebuildTotals({ items, sessions: tokens.sessions }),
   };
 }
 
@@ -404,7 +411,8 @@ export function sessionTokens(s, { roots = transcriptRoots() } = {}) {
   const seen = new Set();
   const sessions = [];
   for (const id of Object.keys(s.items ?? {}))
-    for (const record of readRecords(shared(), id)) {
+    // A finished item's records are kept beside its times when it is cleaned up (times.mjs).
+    for (const record of sessionsFor(shared(), id, readRecords(shared(), id))) {
       const file = transcriptOf(record, { roots });
       if (!file || seen.has(file)) continue;
       seen.add(file);

@@ -69,6 +69,19 @@ export default {
   // clean checkout is set up with `npm ci` (commands.install); vitest finds tests/**/*.test.ts
   // and `npm run test:factory` finds factory/*.test.mjs by glob, so nothing needs listing.
 
+  // The checks the engine runs in the item's workspace before it accepts `built` or `fixed`
+  // (factory/README.md, "Checks before built"; issue #100), under the same sandbox as `factory
+  // browser`, on CI's Node. CLI tests can't run in a session's own sandbox (tsx can't make its IPC
+  // pipe there), so a real failure was lost among those; here the whole suite runs where it can
+  // pass, and its refusal is the authority. Typecheck and lint first: they're cheap.
+  checks: {
+    built: [
+      { run: "npm run typecheck" },
+      { run: "npm run lint", fix: "npx eslint --fix <the files it names>" },
+      { run: "npm test" },
+    ],
+  },
+
   // What `factory browser` runs for a session, under the factory's sandbox. The e2e server
   // (e2e/server.mjs) builds first, then runs the Worker under `wrangler dev --local`. This is the
   // old name of the `run` setting: the engine that knows slot pools reads it as `run` with
