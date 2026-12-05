@@ -27,6 +27,12 @@ private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hi
 `~/.keep-it-moving-factory/`, and the heartbeat runs as the launchd agent
 `dev.factory.keep-it-moving`. The role briefs are in [`roles/`](roles/).
 
+bun installs the dependencies (`bun.lock`, issue #219) and Node runs everything. An item's
+workspace is made with `orca worktree create --setup run`, which runs `orca.yaml`'s setup:
+`bun install --frozen-lockfile`, cloned from bun's one global cache. A scenario run's clean
+checkout installs the same way (`commands.install`). Add or change a dependency with `bun add`, and
+commit `bun.lock`.
+
 ## What done means here
 
 - **Before a builder or CI fixer finishes:** `npm run typecheck`, `npm run lint`,
@@ -83,7 +89,7 @@ An item may change the engine itself (`factory/`). Take care:
 Merging does not deploy. A merged item waits for a deploy the owner presses, and no session deploys
 on its own. The engine can hold merged items at its Deployable station and run the deploy itself
 when the owner presses Deploy on kim's floor (the engine's README, "Deploys"), once the config says
-how: `deploy: { run: "npm ci && npm run deploy" }` (build, then `wrangler deploy`, from a clean
+how: `deploy: { run: "bun install --frozen-lockfile && npm run deploy" }` (build, then `wrangler deploy`, from a clean
 checkout of `main`). The config doesn't set it yet: an engine from before Deployable refuses a
 config with `deploy`, so add it only after `factory install` has run with that engine. Until then,
 once the owner says go, the coordinator runs `npm run deploy` from an up-to-date `main`.

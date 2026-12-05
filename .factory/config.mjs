@@ -50,7 +50,7 @@ export default {
   sessions: { codeMode: true },
 
   commands: {
-    install: "npm ci",
+    install: "bun install --frozen-lockfile",
     test: "npm test",
     lint: "npm run lint",
     typecheck: "npm run typecheck",
@@ -61,8 +61,9 @@ export default {
   },
 
   // No stages: items are GitHub issues labelled `factory`, and private briefs. A scenario run's
-  // clean checkout is set up with `npm ci` (commands.install); vitest finds tests/**/*.test.ts
-  // and `npm run test:factory` finds factory/*.test.mjs by glob, so nothing needs listing.
+  // clean checkout is set up with `bun install --frozen-lockfile` (commands.install; bun installs,
+  // Node runs, issue #219); vitest finds tests/**/*.test.ts and `npm run test:factory` finds
+  // factory/*.test.mjs by glob, so nothing needs listing.
 
   // The checks the engine runs in the item's workspace before it accepts `built` or `fixed`
   // (factory/README.md, "Checks before built"; issue #100), under the same sandbox as `factory
