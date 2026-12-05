@@ -179,6 +179,7 @@ export default {
 | `models.effort`                                | each role's reasoning effort (`low` to `max`), passed to `orca agent launch --effort`; `null` leaves a role at Orca's default                                                                                                                                                                                                                                                                                                                                                                                                              | `ci-fixer`, `retro` and `reverify` low, the rest Orca's default (medium)                       |
 | `sessions.skills`                              | the project's own skills (its `.claude/skills`) a factory session may see; no other skill is ever listed ("Sessions")                                                                                                                                                                                                                                                                                                                                                                                                                      | all of the project's                                                                           |
 | `sessions.codeMode`                            | Claude Code's experimental code mode for factory sessions: each tool its REPL calls reaches the guard and the permissions as that tool, so the guard holds (measured 2026-12-04)                                                                                                                                                                                                                                                                                                                                                           | false                                                                                          |
+| `sessions.resumeTrial`                         | the resume trial: an even-numbered item's first rebuild starts fresh even when it could resume, to compare the two in the measures ("Sessions")                                                                                                                                                                                                                                                                                                                                                                                            | true                                                                                           |
 | `ci.fixRounds`                                 | how many CI fix rounds an item gets without CI passing before it is held for the coordinator as a factory problem ("Stations")                                                                                                                                                                                                                                                                                                                                                                                                             | 2                                                                                              |
 | `budget.item`                                  | what one item's sessions may cost, in list dollars, before the item is held for the coordinator ("Budget")                                                                                                                                                                                                                                                                                                                                                                                                                                 | 30                                                                                             |
 | `plan.factor`                                  | what the account pays per list dollar on its plan: the measures' token costs are list dollars × this ("Measures")                                                                                                                                                                                                                                                                                                                                                                                                                          | 0.045                                                                                          |
@@ -902,7 +903,8 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   a `product` hold (anything but `reclass`) carries `answerMs`, how long the owner took, and
   `holdsOf` gives it on each answered hold.
 
-- **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, over every item in the
+- **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, and a finished item's records
+  kept at its clean-up in `times/<item>.sessions.json`, over every item in the
   state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
   kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
   `haiku`; an advisor's turns on its own model), role, and rework or first-time work
@@ -911,7 +913,24 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   plan rates (`tokens.mjs`, `planCost`): the list rates in `PRICES` × `plan.factor` (default
   0.045, `PLAN_FACTOR`: what a subscription pays per list dollar), not the budget's list dollars.
   In `factory measures --json` as `tokens` (`total`, `byItem`, `byModel`, `byRole`, `byRework`,
-  each `{ input, cacheWrite, cacheRead, output, cost }`); the plain print has a tokens line.
+  each `{ input, cacheWrite, cacheRead, output, cost }`, and `sessions`: one
+  `{ item, role, station, sessionId, startedAt, resumed, cost }` per session found, `resumed` the
+  session it resumed or null); the plain print has a tokens line.
+- **Rebuilds, resumed against fresh** (`measures.mjs`, `rebuildTotals`, for the resume trial in
+  "Sessions"): over every item, a rebuild session is a builder session that started after an
+  earlier one of its item, `resumed` when its record names the session it resumed, else `fresh`.
+  Each row: `count`, `meanCost` (plan-rate dollars), `meanToMerge` (for rebuilds whose item
+  merged: every session of it from the rebuild on), and `bouncedAgain` (the share whose item went
+  back to its builder after the rebuild started). In `--json` as
+  `rebuilds: { resumed, fresh }`; the plain print:
+
+  ```
+  rebuilds (resumed vs fresh, at plan rates)
+    resumed  6 · mean $1.50 a rebuild · mean $1.75 to merge · bounced again 33%
+    fresh    5 · mean $3.00 a rebuild · mean $3.50 to merge · bounced again 20%
+  ```
+
+  or `rebuilds (resumed vs fresh): no rebuilds yet`.
 
 ## Commands
 
@@ -978,7 +997,13 @@ half of it the owner's own setup):
   with `--fork-session`, under Orca's new session id) if its context was under 120k tokens and it
   spoke within 55 minutes (the prompt cache's life; past it a resume rewrites the whole context at
   the hour's price). Its prompt is then only why it was called. Otherwise it starts fresh, told to
-  read `notes.md` first.
+  read `notes.md` first. **The resume trial** (`sessions.mjs`, `rebuildPath`; on unless
+  `sessions.resumeTrial: false`): on an item's first rebuild, an item whose id number is even
+  (`i152`) starts fresh even when its last session is resumable, so the measures can compare the
+  two ("Measures", rebuilds). Each rebuild adds a `rebuild` entry to the item's history, saying
+  the path and why (`builder resumes its last session`, `rebuild starts fresh: resume trial`, or
+  `rebuild starts fresh: ` and why it couldn't resume), with `resumed`, `resume` (the session, or
+  null) and `trial`; an item with one already is past its first rebuild.
 
 ## Sessions in kim
 
