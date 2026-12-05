@@ -133,6 +133,11 @@ export function checkEngine(s) {
   const was = s.engineMain;
   if (installed?.tree === tree) {
     s.engineMain = { commit: sha, tree, at: new Date().toISOString() };
+    // Installed by hand since its tests failed here: the line the failure stopped runs again.
+    if (String(s.line).startsWith(STOPPED)) {
+      s.line = "running";
+      s.lineSince = new Date().toISOString();
+    }
     return {};
   }
   // The same main whose tests already failed: nothing new to test (a new commit tests again).
@@ -140,13 +145,27 @@ export function checkEngine(s) {
   console.log(
     `origin/${P.mainBranch} (${short(sha)}) has a different engine from the installed one (${short(installed?.commit)}): running npm run test:factory there`,
   );
-  const tests = spawnSync("npm", ["run", "test:factory"], {
-    cwd: dir,
-    env: process.env,
-    encoding: "utf8",
-    timeout: 30 * 60_000,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  // The checkout's dependencies first (the project's `commands.install`, #240): main's tests
+  // run against what main's lockfile installs, not against whatever the checkout last had.
+  const setup = P.commands?.install
+    ? spawnSync("sh", ["-c", P.commands.install], {
+        cwd: dir,
+        env: process.env,
+        encoding: "utf8",
+        timeout: 15 * 60_000,
+        maxBuffer: 64 * 1024 * 1024,
+      })
+    : null;
+  const tests =
+    setup && setup.status !== 0
+      ? setup
+      : spawnSync("npm", ["run", "test:factory"], {
+          cwd: dir,
+          env: process.env,
+          encoding: "utf8",
+          timeout: 30 * 60_000,
+          maxBuffer: 64 * 1024 * 1024,
+        });
   if (tests.status !== 0) {
     s.engineMain = {
       commit: sha,
