@@ -117,3 +117,19 @@ test("verify-pass with an edited scenario holds at verify, with nothing committe
   assert.equal(p.git("status", "--porcelain"), "");
   assert.equal(p.git("show", `HEAD:${FILE}`), "edited");
 });
+
+test("verify-pass goes with an untracked file in the workspace, and the file stays out of the PR (#244)", () => {
+  const p = project("ci");
+  p.commit("app.js", "export const built = 2;\n", "build");
+  p.git("push", "-q", "origin", "HEAD");
+  const head = p.head();
+  p.factory(p.root, "event", "i86", "head-moved", "--sha", head);
+  p.save({ scenarioRun: { sha: head, passed: true } });
+  // The brief the mockup station leaves in the workspace.
+  writeFileSync(join(p.work, "brief.md"), "# brief\n");
+  p.factory(p.work, "event", "i86", "verify-pass", "--no-launch");
+  const i = p.state();
+  assert.equal(i.waiting ?? null, null, JSON.stringify(i.waiting));
+  assert.notEqual(i.station, "verify");
+  assert.throws(() => p.git("show", "HEAD:brief.md"));
+});
