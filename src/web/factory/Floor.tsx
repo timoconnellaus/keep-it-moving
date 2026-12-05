@@ -605,7 +605,8 @@ function CardWaiting({
   open: Open;
 }) {
   // A decision opens the item's sheet, where its box answers it.
-  const sheet = !!thing.gate && thing.gateType === "decision" && !thing.approval;
+  const sheet =
+    !!thing.gate && thing.gateType === "decision" && !thing.approval;
   const href = thing.approval
     ? sessionUrl(view.id, thing.approval.session)
     : thing.gate
@@ -749,7 +750,7 @@ function Board({
                   </span>
                 </span>
               </span>
-              <WaitingAction view={view} thing={thing} />
+              <WaitingAction view={view} thing={thing} open={open} />
             </div>
           ))}
         </section>

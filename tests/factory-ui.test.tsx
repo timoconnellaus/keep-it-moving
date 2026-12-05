@@ -901,7 +901,7 @@ describe("the floor", () => {
     ).toHaveAttribute("href", "/f/fac/gates/f115-mockup");
     expect(
       within(waiting).getByRole("link", { name: "Answer" }),
-    ).toHaveAttribute("href", "/f/fac?item=f114");
+    ).toHaveAttribute("href", "/f/fac?item=F-114");
     expect(within(waiting).queryByRole("link", { name: "Decide" })).toBeNull();
     expect(waiting).toHaveTextContent("Stuck after 3 bounces at verify");
     expect(
@@ -1698,7 +1698,9 @@ describe("the item page", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(UNDO_MS + 1000);
     });
-    expect(screen.queryByRole("region", { name: "Waiting for you" })).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "Waiting for you" }),
+    ).toBeNull();
   });
 });
 
@@ -2845,7 +2847,7 @@ describe("the floor's sheet, folds and cards", () => {
       within(stations).getByRole("link", {
         name: /Waiting for you\s*Stuck after 3 bounces at verify/,
       }),
-    ).toHaveAttribute("href", "/f/fac?item=f114");
+    ).toHaveAttribute("href", "/f/fac?item=F-114");
     // A card nobody waits on says nothing of the kind.
     const card = within(stations)
       .getByRole("link", { name: "Trades product: menu and words" })
