@@ -34,6 +34,8 @@ import {
   isFolded,
   itemDuration,
   itemUsage,
+  kindsText,
+  cacheHitPercent,
   readFolds,
   sheetItem,
   sheetUrl,
@@ -2514,6 +2516,56 @@ describe("an item's time and tokens", () => {
       itemUsage({ startedAt: null, finishedAt: null, tokens: null }, now),
     ).toBeNull();
   });
+
+  const kinds = {
+    input: 388,
+    cacheWrite: 600_000,
+    cacheRead: 8_500_000,
+    output: 69_000,
+  };
+
+  it("writes the tokens by kind: in, out and the share cached", () => {
+    expect(kindsText(kinds)).toBe("600k in · 69k out · 93% cached");
+    expect(
+      kindsText({
+        input: 5_000,
+        cacheWrite: 20_000,
+        cacheRead: 0,
+        output: 900,
+      }),
+    ).toBe("25k in · 900 out · 0% cached");
+  });
+
+  it("rounds the cache hit down, and is 0 with no input at all", () => {
+    expect(cacheHitPercent(kinds)).toBe(93);
+    expect(
+      cacheHitPercent({ input: 4, cacheWrite: 0, cacheRead: 996, output: 0 }),
+    ).toBe(99);
+    expect(
+      cacheHitPercent({ input: 0, cacheWrite: 0, cacheRead: 0, output: 5 }),
+    ).toBe(0);
+  });
+
+  it("shows the kinds when the engine sent them, else the single total", () => {
+    const now = Date.parse("2026-12-03T03:10:00Z");
+    const item = {
+      startedAt: "2026-12-03T00:00:00Z",
+      finishedAt: null,
+      tokens: 14_000_000,
+    };
+    expect(itemUsage({ ...item, kinds }, now)).toBe(
+      "3h 10m · 600k in · 69k out · 93% cached",
+    );
+    expect(itemUsage({ ...item, kinds: null }, now)).toBe(
+      "3h 10m · 14M tokens",
+    );
+    expect(itemUsage({ ...item, tokens: null, kinds: null }, now)).toBe(
+      "3h 10m",
+    );
+    expect(
+      itemUsage({ ...item, startedAt: null, tokens: null, kinds }, now),
+    ).toBe("600k in · 69k out · 93% cached");
+  });
 });
 
 describe("a station's fold", () => {
@@ -2717,6 +2769,7 @@ describe("the floor's sheet, folds and cards", () => {
     item.startedAt = "2026-12-03T00:00:00Z";
     item.finishedAt = "2026-12-03T03:10:00Z";
     item.tokens = 850_000;
+    item.kinds = null;
     const bare = state.items.find((known) => known.id === "F-117")!;
     bare.startedAt = bare.finishedAt = bare.tokens = null;
     view = example({ state });
@@ -2733,6 +2786,43 @@ describe("the floor's sheet, folds and cards", () => {
     const summary = await screen.findByRole("region", { name: "Summary" });
     expect(summary).toHaveTextContent("Time taken3h 10m");
     expect(summary).toHaveTextContent("Tokens850k");
+    expect(summary).not.toHaveTextContent("Cached");
+  });
+
+  it("shows a card's and the summary's tokens by kind: in, out and the share cached", async () => {
+    const state = structuredClone(EXAMPLE);
+    const item = state.items.find((known) => known.id === "F-113")!;
+    item.startedAt = "2026-12-03T00:00:00Z";
+    item.finishedAt = "2026-12-03T03:10:00Z";
+    item.tokens = 9_169_388;
+    item.kinds = {
+      input: 388,
+      cacheWrite: 600_000,
+      cacheRead: 8_500_000,
+      output: 69_000,
+    };
+    view = example({ state });
+    const stations = await board();
+    const card = within(stations)
+      .getByRole("link", { name: "Trades product: menu and words" })
+      .closest("article")!;
+    expect(card).toHaveTextContent("3h 10m · 600k in · 69k out · 93% cached");
+
+    cleanup();
+    render(<Item factory="fac" item="F-113" />);
+    const summary = await screen.findByRole("region", { name: "Summary" });
+    expect(summary).not.toHaveTextContent("Tokens");
+    const row = (term: string) =>
+      within(summary).getByText(term, { selector: "dt" }).nextElementSibling!;
+    expect(row("In")).toHaveTextContent("600k");
+    expect(row("In")).toHaveAttribute("title", "600,388");
+    expect(row("Out")).toHaveTextContent("69k");
+    expect(row("Out")).toHaveAttribute("title", "69,000");
+    expect(row("Cached")).toHaveTextContent("93%");
+    expect(row("Cached")).toHaveAttribute(
+      "title",
+      "8,500,000 of 9,100,388 input tokens from the cache",
+    );
   });
 });
 
