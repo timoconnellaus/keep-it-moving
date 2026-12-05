@@ -730,8 +730,9 @@ without one, and the item then runs on the defaults.
 Each item has a budget: what its sessions may cost, in list dollars (`budget.item`, default $30,
 about three times the median merged item on 2026-12-04: $7.56 for kim, $9.64 for Composable OS).
 The cost is read from the transcripts of every session in the item's workspace, subagents included
-(`tokens.mjs`, `workspaceCost`), priced at the published API rates in `PRICES`, cache reads
-included; it is what the work would cost at list price, not what the account pays. The
+(`tokens.mjs`, `workspaceCost`), each message (by its id) once across them, so a resumed session's
+copy of the earlier messages costs nothing again; priced at the published API rates in `PRICES`,
+cache reads included; it is what the work would cost at list price, not what the account pays. The
 measures ("Measures") price the same tokens at plan rates instead: list dollars × `plan.factor`.
 
 - **Checked on every station change** to a station with a session (`budget.mjs`; `event`, and
@@ -1111,7 +1112,9 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 
 - **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, and a finished item's records
   kept at its clean-up in `times/<item>.sessions.json`, over every item in the
-  state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
+  state, merged or not; each transcript found as `transcriptOf` finds it, and counted once; each
+  message, by its id, once per item, the sessions taken in start order, so what a resumed session
+  copied counts under the first session, its model, role and rework), by
   kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
   `haiku`; an advisor's turns on its own model), role, and rework or first-time work
   (`measures.mjs`, `isRework`: a builder after a verify or design failure, a walkthrough comment
@@ -1121,11 +1124,12 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
   In `factory measures --json` as `tokens` (`total`, `byItem`, `byModel`, `byRole`, `byRework`,
   each `{ input, cacheWrite, cacheRead, output, cost }`, and `sessions`: one
   `{ item, role, station, sessionId, startedAt, resumed, cost }` per session found, `resumed` the
-  session it resumed or null); the plain print has a tokens line.
+  session it resumed or null; a resumed session's `cost` is of its own new messages only); the
+  plain print has a tokens line.
 - **Rebuilds, resumed against fresh** (`measures.mjs`, `rebuildTotals`, for the resume trial in
   "Sessions"): over every item, a rebuild session is a builder session that started after an
   earlier one of its item, `resumed` when its record names the session it resumed, else `fresh`.
-  Each row: `count`, `meanCost` (plan-rate dollars), `meanToMerge` (for rebuilds whose item
+  Each row: `count`, `meanCost` (plan-rate dollars, a resumed session's without the copied messages), `meanToMerge` (for rebuilds whose item
   merged: every session of it from the rebuild on), and `bouncedAgain` (the share whose item went
   back to its builder after the rebuild started). In `--json` as
   `rebuilds: { resumed, fresh }`; the plain print:
@@ -1210,6 +1214,19 @@ half of it the owner's own setup):
   launches the next is stopped 90 seconds later, so its command finishes. The heartbeat's
   reconcile stops a live session whose item has finished or left the station it was started for,
   and any but the newest of the current role. `factory status <id>` shows the live session.
+- **An item never waits on a session it hasn't got** (i185). An open item at a station whose role
+  has a session (contract, mockup, build, verify, design, ci-fix), not held, with no live session
+  of that role in `sessions/<item>/`, is noted at the first beat of the heartbeat's reconcile that
+  finds it so (`noSession: { station, at }` on the item) and held at the next beat that still
+  does: a `factory` hold, "factory problem: no session at <station>", with its fix issue filed
+  (best effort: a failure to file it doesn't fail the reconcile). A live session in between, a
+  move or a hold clears the note; an item already held keeps its hold as it was. At verify, the
+  engine's own scenario run is the station's work while it runs. An item waiting on a red main
+  (`mainRed`, after `main-red`) has no session by design. While the installed engine is
+  behind main's and starts no session (i98), nothing is noted or held and earlier notes clear: a
+  refused launch is in `engine-held.json`, and the reconcile that installs the engine launches it.
+  Items the beat itself moved or launched wait for the next beat. Where `ps` can't run (a sandbox), a recorded session whose
+  process is there counts as live.
 - **A bounced builder resumes when it can.** When a builder is launched again for the same item
   (a verify or design return, CI comments, a send-back), its last session is resumed (`--resume`
   with `--fork-session`, under Orca's new session id) if its context was under 120k tokens and it
@@ -1266,8 +1283,8 @@ truth:
   and the gates. A push that fails never stops the line; it is logged.
 - **Each item's time and tokens** go with it: when it started (its first event), when it reached
   done or dropped, and the tokens its sessions used (`tokens.mjs`: the transcripts of every
-  session run in its workspace, each counted once; input, cache writes and output, not cache
-  reads, which re-read the same context every turn).
+  session run in its workspace, each message once across them; input, cache writes, cache reads
+  and output).
 - **Gates** are the factory's own: a walkthrough gate (the recording in parts, at each width,
   with its scenes and their checks) and a mockup gate (the designer's options in rounds, with
   the critic's scores and pick), and a decision gate for any other item held for the owner (why
@@ -1315,3 +1332,21 @@ Hidden scenarios and private briefs never go to kim.
 | `args.mjs`                   | the command line's flags                                                                                                                                                                  |
 
 `factory install` copies every `.mjs` here but the tests, so a new module ships with the engine.
+
+**The state file** (`state.json`) is written by many processes at once: every session's
+`factory event`, the heartbeat, the feed, kim's events. Every write takes the lock
+(`state.json.lock`, a folder made atomically, `withLock`) and reads the file again under it, so
+none is lost (i185):
+
+- **`save(state)` merges per field.** For each top-level key, and within each item for each of its
+  fields, what this process changed since its `load()` is written; every other field (an item's
+  `station`, `waiting`, `history`...) is taken from the file as it is under the lock. An item's
+  history only grows: the entries this process added go after those the file has, so two writers
+  that each added one keep both. A stale copy that changed one field of an item never moves the
+  item back or drops an event.
+- **`update(fn)` applies a change to the state as it is in the file.** `factory event` does its
+  slow steps first (the checks, GitHub, the format, the gates), then, under the lock, applies the
+  event to the item as it is in the file then: if another process changed the item since this one
+  loaded it, the event is applied again to the item as that left it (a transition it no longer
+  allows is refused, with nothing written). So two events on one item sent at once both land. The
+  heartbeat's no-session check ("Sessions") writes the same way.

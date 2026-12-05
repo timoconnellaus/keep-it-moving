@@ -1,8 +1,9 @@
 // How many tokens an item's agent sessions have used, for its card in kim (the owner's ask,
 // 2026-12-04). Every session for an item runs in its workspace, so Claude Code keeps their
 // transcripts in a projects folder named after that path: under ~/.claude, and under each Orca
-// profile's home. The same session can appear in more than one of them; it is counted once.
-// A message's usage is repeated on each of its content lines; it is counted once too.
+// profile's home. A message (`message.id`) counts once across all of one item's transcripts:
+// its usage is repeated on each of its content lines, a session can appear in more than one
+// root, and a resumed session's transcript repeats the earlier session's messages.
 // Counted: input, cache writes, cache reads and output. `countKinds` keeps them apart, by model,
 // for the measures (README.md, "Measures"); `planCost` prices them at the plan's rates.
 
@@ -47,11 +48,12 @@ const advisorTurns = (u) =>
     (it) => it?.type === "advisor_message",
   );
 
-// The tokens in one transcript's text.
-export function countTokens(text) {
-  const seen = new Set();
-  let total = 0;
-  for (const line of text.split("\n")) {
+// The messages with a usage in one transcript's text: those with an id once each (their first
+// line), by id, and those without one, every line.
+function parseMessages(text) {
+  const byId = new Map();
+  const anon = [];
+  for (const line of (text ?? "").split("\n")) {
     if (!line.includes('"usage"')) continue;
     let m;
     try {
@@ -60,45 +62,101 @@ export function countTokens(text) {
       continue;
     }
     const u = m?.usage;
-    if (!u || (m.id && seen.has(m.id))) continue;
-    if (m.id) seen.add(m.id);
-    for (const x of [u, ...advisorTurns(u)])
-      total +=
-        (x.input_tokens ?? 0) +
-        (x.cache_creation_input_tokens ?? 0) +
-        (x.cache_read_input_tokens ?? 0) +
-        (x.output_tokens ?? 0);
+    if (!u || typeof u !== "object") continue;
+    const message = { model: m.model, usage: u };
+    if (!m.id) anon.push(message);
+    else if (!byId.has(m.id)) byId.set(m.id, message);
+  }
+  return { byId, anon };
+}
+
+// A transcript's messages, kept while its size and time are unchanged, so the heartbeat rereads
+// only the sessions that moved. Callers must not change what it returns.
+const cache = new Map();
+function fileMessages(path) {
+  const { size, mtimeMs } = statSync(path);
+  const hit = cache.get(path);
+  if (hit && hit.size === size && hit.mtimeMs === mtimeMs) return hit.messages;
+  const messages = parseMessages(readFileSync(path, "utf8"));
+  cache.set(path, { size, mtimeMs, messages });
+  return messages;
+}
+
+const allOf = ({ byId, anon }) => [...byId.values(), ...anon];
+
+// Each usage in the messages with the model it ran on: the message's own, and its advisor turns.
+const turns = (messages) =>
+  messages.flatMap(({ model, usage }) => [
+    [usage, model],
+    ...advisorTurns(usage).map((a) => [a, a.model ?? model]),
+  ]);
+
+function tokensIn(messages) {
+  let total = 0;
+  for (const [x] of turns(messages))
+    total +=
+      (x.input_tokens ?? 0) +
+      (x.cache_creation_input_tokens ?? 0) +
+      (x.cache_read_input_tokens ?? 0) +
+      (x.output_tokens ?? 0);
+  return total;
+}
+
+function costIn(messages) {
+  let total = 0;
+  for (const [x, model] of turns(messages)) {
+    const p = priceOf(model);
+    total +=
+      ((x.input_tokens ?? 0) * p.input +
+        (x.cache_creation_input_tokens ?? 0) * p.write +
+        (x.cache_read_input_tokens ?? 0) * p.read +
+        (x.output_tokens ?? 0) * p.output) /
+      1e6;
   }
   return total;
 }
 
-// A transcript's count, kept while its size and time are unchanged, so the heartbeat
-// rereads only the sessions that moved.
-const cache = new Map();
-function fileTokens(path) {
-  const { size, mtimeMs } = statSync(path);
-  const hit = cache.get(path);
-  if (hit && hit.size === size && hit.mtimeMs === mtimeMs) return hit.tokens;
-  const tokens = countTokens(readFileSync(path, "utf8"));
-  cache.set(path, { size, mtimeMs, tokens });
-  return tokens;
+function kindsIn(messages) {
+  const out = {};
+  for (const [x, model] of turns(messages)) {
+    const k = (out[shortModel(model)] ??= zeroKinds());
+    k.input += x.input_tokens ?? 0;
+    k.cacheWrite += x.cache_creation_input_tokens ?? 0;
+    k.cacheRead += x.cache_read_input_tokens ?? 0;
+    k.output += x.output_tokens ?? 0;
+  }
+  return out;
 }
 
-// The tokens every session in a workspace used, or null when none is found.
-export function workspaceTokens(worktree, { roots = transcriptRoots() } = {}) {
+// The tokens in one transcript's text.
+export const countTokens = (text) => tokensIn(allOf(parseMessages(text)));
+
+// Every distinct message of a workspace's transcripts, over all roots, or null when no
+// transcript is found. A line without an id can't be matched: each counts, from the copy of its
+// file (the same name in several roots) that has the most of them.
+function workspaceMessages(worktree, roots) {
   if (!worktree) return null;
-  const byName = new Map(); // the same session in several roots: the fullest copy
+  const byId = new Map();
+  const anonByName = new Map();
   for (const root of roots) {
     const dir = join(root, projectDir(worktree));
     if (!existsSync(dir)) continue;
     for (const f of jsonl(dir)) {
+      const messages = fileMessages(f);
+      for (const [id, m] of messages.byId) if (!byId.has(id)) byId.set(id, m);
       const rel = f.slice(dir.length);
-      const tokens = fileTokens(f);
-      if ((byName.get(rel) ?? -1) < tokens) byName.set(rel, tokens);
+      if ((anonByName.get(rel)?.length ?? -1) < messages.anon.length)
+        anonByName.set(rel, messages.anon);
     }
   }
-  if (!byName.size) return null;
-  return [...byName.values()].reduce((a, b) => a + b, 0);
+  if (!anonByName.size) return null;
+  return [...byId.values(), ...[...anonByName.values()].flat()];
+}
+
+// The tokens every session in a workspace used, or null when none is found.
+export function workspaceTokens(worktree, { roots = transcriptRoots() } = {}) {
+  const messages = workspaceMessages(worktree, roots);
+  return messages && tokensIn(messages);
 }
 
 // List prices in dollars per million tokens (Anthropic's published API rates, 2026-11), by the
@@ -135,33 +193,7 @@ const zeroKinds = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
 
 // One transcript's tokens by kind, under each model that used them (short names): each message
 // once (by its id), an advisor's turns under the advisor's own model.
-export function countKinds(text) {
-  const seen = new Set();
-  const out = {};
-  for (const line of (text ?? "").split("\n")) {
-    if (!line.includes('"usage"')) continue;
-    let m;
-    try {
-      m = JSON.parse(line).message;
-    } catch {
-      continue;
-    }
-    const u = m?.usage;
-    if (!u || typeof u !== "object" || (m.id && seen.has(m.id))) continue;
-    if (m.id) seen.add(m.id);
-    for (const [x, model] of [
-      [u, m.model],
-      ...advisorTurns(u).map((a) => [a, a.model ?? m.model]),
-    ]) {
-      const k = (out[shortModel(model)] ??= zeroKinds());
-      k.input += x.input_tokens ?? 0;
-      k.cacheWrite += x.cache_creation_input_tokens ?? 0;
-      k.cacheRead += x.cache_read_input_tokens ?? 0;
-      k.output += x.output_tokens ?? 0;
-    }
-  }
-  return out;
-}
+export const countKinds = (text) => kindsIn(allOf(parseMessages(text)));
 
 // What tokens of each kind cost on the plan: the model's list rates (PRICES) × `factor`
 // (project.mjs, PLAN_FACTOR; 1 gives the list price). `model` is a short name or an id.
@@ -177,71 +209,25 @@ export function planCost(kinds, model, factor = PLAN_FACTOR) {
   );
 }
 
-// A transcript's kinds, kept while its size and time are unchanged (as fileTokens).
-const kindsCache = new Map();
-export function fileKinds(path) {
-  const { size, mtimeMs } = statSync(path);
-  const hit = kindsCache.get(path);
-  if (hit && hit.size === size && hit.mtimeMs === mtimeMs) return hit.kinds;
-  const kinds = countKinds(readFileSync(path, "utf8"));
-  kindsCache.set(path, { size, mtimeMs, kinds });
-  return kinds;
+// A transcript file's kinds (as countKinds) of the messages whose ids aren't in `seen`, which
+// takes them: one set over an item's sessions, in their start order, counts a resume's copied
+// messages once, under the earlier session.
+export function fileKinds(path, seen = new Set()) {
+  const { byId, anon } = fileMessages(path);
+  const fresh = [...anon];
+  for (const [id, m] of byId) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    fresh.push(m);
+  }
+  return kindsIn(fresh);
 }
 
 // The list dollars of one transcript's text, cache reads included (they are paid for).
-export function countCost(text) {
-  const seen = new Set();
-  let total = 0;
-  for (const line of text.split("\n")) {
-    if (!line.includes('"usage"')) continue;
-    let m;
-    try {
-      m = JSON.parse(line).message;
-    } catch {
-      continue;
-    }
-    const u = m?.usage;
-    if (!u || (m.id && seen.has(m.id))) continue;
-    if (m.id) seen.add(m.id);
-    for (const [x, model] of [
-      [u, m.model],
-      ...advisorTurns(u).map((a) => [a, a.model ?? m.model]),
-    ]) {
-      const p = priceOf(model);
-      total +=
-        ((x.input_tokens ?? 0) * p.input +
-          (x.cache_creation_input_tokens ?? 0) * p.write +
-          (x.cache_read_input_tokens ?? 0) * p.read +
-          (x.output_tokens ?? 0) * p.output) /
-        1e6;
-    }
-  }
-  return total;
-}
-
-const costCache = new Map();
-function fileCost(path) {
-  const { size, mtimeMs } = statSync(path);
-  const hit = costCache.get(path);
-  if (hit && hit.size === size && hit.mtimeMs === mtimeMs) return hit.cost;
-  const cost = countCost(readFileSync(path, "utf8"));
-  costCache.set(path, { size, mtimeMs, cost });
-  return cost;
-}
+export const countCost = (text) => costIn(allOf(parseMessages(text)));
 
 // The list dollars every session in a workspace has cost, or null when none is found.
 export function workspaceCost(worktree, { roots = transcriptRoots() } = {}) {
-  if (!worktree) return null;
-  const byName = new Map();
-  for (const root of roots) {
-    const dir = join(root, projectDir(worktree));
-    if (!existsSync(dir)) continue;
-    for (const f of jsonl(dir)) {
-      const rel = f.slice(dir.length);
-      const cost = fileCost(f);
-      if ((byName.get(rel) ?? -1) < cost) byName.set(rel, cost);
-    }
-  }
-  if (!byName.size) return null;
-  return [...byName.values()].reduce((a, b) => a + b, 0);
+  const messages = workspaceMessages(worktree, roots);
+  return messages && costIn(messages);
 }

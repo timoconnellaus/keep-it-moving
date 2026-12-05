@@ -89,7 +89,7 @@ function setup({ plan, sessions = [] } = {}) {
   );
   const configDir = join(base, "profile");
   for (const [i, s] of sessions.entries()) {
-    const cwd = join(base, "work", s.item);
+    const cwd = join(base, "work", s.cwd ?? s.item);
     const record = {
       item: s.item,
       role: s.role,
@@ -99,6 +99,7 @@ function setup({ plan, sessions = [] } = {}) {
       sessionId: s.sessionId ?? `s${i}`,
       cwd,
       configDir,
+      ...(s.resumed ? { resumed: s.resumed } : {}),
     };
     mkdirSync(join(state, "sessions", s.item), { recursive: true });
     writeFileSync(
@@ -109,6 +110,8 @@ function setup({ plan, sessions = [] } = {}) {
       const dir = join(configDir, "projects", projectDir(cwd));
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, `${record.sessionId}.jsonl`), s.lines.join("\n"));
+      if (s.unrecorded)
+        writeFileSync(join(dir, "unrecorded.jsonl"), s.unrecorded.join("\n"));
     }
   }
   mkdirSync(join(state, "sessions", "i1"), { recursive: true });
@@ -241,4 +244,65 @@ test("factory measures --json: zeros with no sessions, the factor the config set
   const r = setup({ plan: "{ factor: -1 }" })("measures", "--json");
   assert.notEqual(r.status, 0);
   assert.match(r.stderr + r.stdout, /plan\.factor/);
+});
+
+test("factory measures --json: a resumed session adds only its new messages, the copies under the first", () => {
+  const first = msg("a1", "claude-opus-5-5", usage(10));
+  const t = tokensOf(
+    setup({
+      sessions: [
+        {
+          item: "i1",
+          role: "builder",
+          startedAt: "2026-12-01T09:00:00Z",
+          sessionId: "first",
+          lines: [first],
+        },
+        {
+          item: "i1",
+          role: "ci-fixer",
+          startedAt: "2026-12-01T14:00:00Z",
+          resumed: "first",
+          lines: [first, msg("c1", "claude-sonnet-5-5", usage(1000))],
+        },
+      ],
+    })("measures", "--json"),
+  );
+  const opus = planCost(kinds(10), "opus", 0.045);
+  const sonnet = planCost(kinds(1000), "sonnet", 0.045);
+  assert.deepEqual({ ...t.total, cost: 0 }, { ...kinds(1010), cost: 0 });
+  close(t.total.cost, opus + sonnet);
+  assert.equal(t.byItem.i1.input, 1010);
+  assert.equal(t.byModel.opus.input, 10);
+  assert.equal(t.byRole.builder.input, 10);
+  assert.equal(t.byRole["ci-fixer"].input, 1000);
+  assert.equal(t.byRework.first.input, 10);
+  assert.equal(t.byRework.rework.input, 1000);
+  close(t.sessions[0].cost, opus);
+  close(t.sessions[1].cost, sonnet);
+});
+
+test("factory measures --json: items sharing a projects folder count only their own recorded sessions", () => {
+  const shared = msg("m1", "claude-opus-5-5", usage(10));
+  const session = (item, n) => ({
+    item,
+    role: "builder",
+    startedAt: `2026-12-02T0${n}:00:00Z`,
+    cwd: "same",
+    lines: [shared],
+  });
+  const t = tokensOf(
+    setup({
+      sessions: [
+        {
+          ...session("i1", 1),
+          unrecorded: [msg("z1", "claude-opus-5-5", usage(500))],
+        },
+        session("i2", 2),
+      ],
+    })("measures", "--json"),
+  );
+  assert.equal(t.total.input, 20);
+  assert.equal(t.byItem.i1.input, 10);
+  assert.equal(t.byItem.i2.input, 10);
 });

@@ -395,6 +395,7 @@ export const queueCommands = {
         (i) =>
           i.station === "queued" &&
           !plan.waits[i.id] &&
+          !f.skip?.includes(i.id) &&
           !(linkError && i.source?.issue !== undefined),
       ),
       plan.ranking,
@@ -477,6 +478,7 @@ export const queueCommands = {
       const issues = (linkError ? [] : (openIssues ?? []))
         .filter((x) => !s.items[`i${x.issue}`])
         .filter((x) => !plan.waits[`i${x.issue}`])
+        .filter((x) => !f.skip?.includes(`i${x.issue}`))
         // An engine issue that overlaps an unfinished item isn't added (issue #187), and is said.
         .filter((x) => {
           const held = heldOverlap(
@@ -529,7 +531,16 @@ export const queueCommands = {
         return console.log(`would start ${item.id}: ${item.title}`);
     }
     // With --no-gh the issue wasn't checked here, and start doesn't check it either.
-    commands.start({ _: [item.id], "no-gh": f["no-gh"] });
+    try {
+      commands.start({ _: [item.id], "no-gh": f["no-gh"] });
+    } catch (err) {
+      // An issue start refuses at intake (its examples, or a screens issue's ## Data section) is
+      // passed over with its reason, and the next is fed: one badly written issue can't stop the
+      // whole feed. It stays queued and is tried again once it is fixed.
+      if (!err?.intake) throw err;
+      console.log(`${err.message} (${item.id} not fed until it is fixed)`);
+      return commands.feed({ ...f, skip: [...(f.skip ?? []), item.id] });
+    }
   },
 
   // Moves a queued item to another factory: `factory move i300 main` (issue #173).
