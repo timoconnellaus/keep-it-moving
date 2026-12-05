@@ -370,3 +370,62 @@ test("the builder's advisor goes in as --advisor, only from the factory's launch
   assert.equal(advisorOf(run({ ...l, role: "contract" }).lean), null);
   assert.equal(advisorOf(run(l, at("verify")).lean), null);
 });
+
+test("a role's tool set from the config goes in as --tools, none of it disallowed, only from the factory's launch for that role", () => {
+  const toolsOf = (args) => {
+    const i = args.indexOf("--tools");
+    return i < 0 ? null : args[i + 1];
+  };
+  const disallowed = (args) =>
+    args
+      .find((a) => a.startsWith("--disallowedTools="))
+      .slice("--disallowedTools=".length)
+      .split(",");
+  const narrowed = leanArgs(ORCA, {
+    role: "verifier",
+    user: USER,
+    tools: ["Bash", "Read", "Grep", "Glob", "NotebookEdit"],
+  }).args;
+  assert.equal(toolsOf(narrowed), "Bash,Read,Grep,Glob,NotebookEdit");
+  assert.ok(!disallowed(narrowed).includes("NotebookEdit"));
+  // No list: the argv is today's.
+  assert.deepEqual(
+    leanArgs(ORCA, { role: "builder", user: USER, tools: null }).args,
+    leanArgs(ORCA, { role: "builder", user: USER }).args,
+  );
+  const run = (l, item = at("verify")) =>
+    sessionCommand(state(item), {
+      cwd: "/w/i694",
+      argv: ORCA,
+      real,
+      launches: () => l,
+    });
+  const l = {
+    role: "verifier",
+    station: "verify",
+    at: new Date().toISOString(),
+    tools: ["Bash", "Read", "Grep", "Glob"],
+  };
+  const r = run(l);
+  assert.equal(toolsOf(r.lean), "Bash,Read,Grep,Glob");
+  const after = r.args.slice(r.args.indexOf("--") + 1);
+  assert.equal(toolsOf(after), "Bash,Read,Grep,Glob");
+  for (const t of l.tools) assert.ok(!disallowed(r.lean).includes(t));
+  // Another role's launch, or none, gives no --tools and today's argv.
+  assert.equal(toolsOf(run(l, at("build")).lean), null);
+  assert.deepEqual(
+    run({ ...l, role: "builder", station: "build", tools: null }, at("build"))
+      .lean,
+    run(null, at("build")).lean,
+  );
+  // The retro's from its own launch.
+  const s = { ...state(at("build")), retroWorktree: "/w/retro" };
+  const retro = sessionCommand(s, {
+    cwd: "/w/retro",
+    argv: ORCA,
+    real,
+    launches: (id) =>
+      id === "retro" ? { role: "retro", tools: ["Read"] } : null,
+  });
+  assert.equal(toolsOf(retro.args), "Read");
+});

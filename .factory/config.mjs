@@ -47,7 +47,12 @@ export default {
   // What one item's sessions may cost, in list dollars, before it is held (owner, 2026-12-04).
   budget: { item: 40 },
   // Claude Code's code mode in every factory session (owner, 2026-12-04).
-  sessions: { codeMode: true },
+  // The verifier only reads, runs and judges, so it is offered only those tools: no Edit, Write,
+  // NotebookEdit or Agent, and a smaller first turn (issue #166).
+  sessions: {
+    codeMode: true,
+    tools: { verifier: ["Bash", "Read", "Grep", "Glob"] },
+  },
 
   commands: {
     install: "npm ci",

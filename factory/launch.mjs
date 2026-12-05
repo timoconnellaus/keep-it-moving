@@ -54,6 +54,7 @@ export function launchRetro(s, item) {
     at: new Date().toISOString(),
     skills: P.sessions?.skills ?? null,
     codeMode: P.sessions?.codeMode === true,
+    tools: P.sessions?.tools?.retro ?? null,
   });
   sh("orca", [
     "agent",
@@ -207,6 +208,7 @@ export function launch(item, { dryRun, mode = null } = {}) {
     resume,
     skills: P.sessions?.skills ?? null,
     codeMode: P.sessions?.codeMode === true,
+    tools: P.sessions?.tools?.[r] ?? null,
     advisor: advisorOf(item, r),
     previous: prev
       ? {

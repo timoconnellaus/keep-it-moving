@@ -155,7 +155,11 @@ time at each station${Object.entries(m.time.byStation)
         ([st, t]) =>
           `\n  ${st.padEnd(12)} working ${minutes(t.working)} · waiting for the owner ${minutes(t.owner)} · waiting for a slot ${minutes(t.slot)} · idle ${minutes(t.idle)}`,
       )
-      .join("")}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}`);
+      .join("")}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}${Object.entries(
+      m.firstTurn ?? {},
+    )
+      .map(([r, x]) => `\nfirst turn: ${r} ${(x.mean / 1000).toFixed(1)}k`)
+      .join("")}`);
   },
 
   status(f) {

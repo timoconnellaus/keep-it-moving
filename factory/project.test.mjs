@@ -513,7 +513,7 @@ test("each role's effort and the sessions' skills and code mode come from the co
     retro: "low",
     reverify: "low",
   });
-  assert.deepEqual(c.sessions, { skills: null, codeMode: false });
+  assert.deepEqual(c.sessions, { skills: null, codeMode: false, tools: {} });
   const own = validate(
     {
       name: "kim",
@@ -531,6 +531,7 @@ test("each role's effort and the sessions' skills and code mode come from the co
   assert.deepEqual(own.sessions, {
     skills: ["write-extension"],
     codeMode: true,
+    tools: {},
   });
   assert.throws(
     () =>
@@ -566,4 +567,44 @@ test("plan.factor defaults to the engine's, takes a number above 0, and refuses 
     () => v({ ...base, plan: { rate: 1 } }, { root: "/r" }),
     /plan\.rate is not a setting/,
   );
+});
+
+test("sessions.tools: each role's tool list as given, {} when unset, anything else refused by name", async () => {
+  const tools = { verifier: ["Bash", "Read", "Grep", "Glob"], retro: ["Read"] };
+  const c = validate(
+    { name: "kim", repo: "me/kim", sessions: { tools } },
+    { root: "/r/kim" },
+  );
+  assert.deepEqual(c.sessions.tools, tools);
+  for (const bad of ["Bash", [1], [], { a: 1 }, ["Bash,Read"]])
+    assert.throws(
+      () =>
+        validate(
+          {
+            name: "kim",
+            repo: "me/kim",
+            sessions: { tools: { verifier: bad } },
+          },
+          { root: "/r/kim" },
+        ),
+      (e) =>
+        e instanceof ConfigError &&
+        /sessions\.tools\.verifier must be a list of tool names/.test(
+          e.message,
+        ),
+    );
+  assert.throws(
+    () =>
+      validate(
+        { name: "kim", repo: "me/kim", sessions: { tools: ["Bash"] } },
+        { root: "/r/kim" },
+      ),
+    /sessions\.tools/,
+  );
+  // This repository's own config narrows only the verifier.
+  const own = await loadProject(join(import.meta.dirname, ".."));
+  assert.deepEqual(own.sessions.tools, {
+    verifier: ["Bash", "Read", "Grep", "Glob"],
+  });
+  assert.equal(own.sessions.codeMode, true);
 });
