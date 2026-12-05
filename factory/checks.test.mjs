@@ -179,3 +179,24 @@ test("the branch's changed files: committed since it left origin/main, uncommitt
   // No such main branch: git can't say.
   assert.equal(changedFiles(dir, { main: "trunk" }), null);
 });
+
+test("a failing check's refusal names the failed tests even when the tail is only warnings (#221)", () => {
+  const output = [
+    "✔ passes",
+    "not ok 4 - 7. Given the engine was offline",
+    "✖ 4. Given the line stopped (52000ms)",
+    " FAIL  tests/cli.test.ts > prints usage",
+    ...Array.from({ length: 120 }, (_, i) => `warning ${i}`),
+  ].join("\n");
+  const refusal = checkRefusal("fixed", {
+    check: { run: "npm test" },
+    status: 1,
+    output,
+  });
+  assert.match(
+    refusal,
+    /failing:\nnot ok 4 - 7\. Given the engine was offline\n✖ 4\. Given the line stopped/,
+  );
+  assert.match(refusal, /FAIL {2}tests\/cli\.test\.ts > prints usage/);
+  assert.doesNotMatch(refusal, /✔ passes/);
+});
