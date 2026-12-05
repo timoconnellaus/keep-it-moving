@@ -105,7 +105,8 @@ if (a[0] === "api" && a[1] === "graphql") {
   let count = 0;
   // A project on the machine. With `engine`, its repo carries the engine in `factory/` and a
   // `test:factory` script; without, it is an ordinary project with no `factory/` folder.
-  function project({ engine: withEngine = true, items = {} } = {}) {
+  // `install` is the project's `commands.install`, which the engine check runs before the tests.
+  function project({ engine: withEngine = true, items = {}, install } = {}) {
     const name = `p${++count}`;
     const dir = join(base, name);
     const origin = join(dir, "origin.git");
@@ -123,7 +124,7 @@ if (a[0] === "api" && a[1] === "graphql") {
       `export default {
   name: ${JSON.stringify(name)},
   repo: ${JSON.stringify(`me/${name}`)},
-  paths: { state: ${JSON.stringify(stateDir)}, home: ${JSON.stringify(join(dir, "hidden"))} },
+  paths: { state: ${JSON.stringify(stateDir)}, home: ${JSON.stringify(join(dir, "hidden"))} },${install ? `\n  commands: { install: ${JSON.stringify(install(testsLog))} },` : ""}
 };
 `,
     );
@@ -373,4 +374,59 @@ test("a project whose main has no factory/ folder reconciles and starts sessions
   ok(f);
   assert.equal(other.state().items.i94.station, "contract", out(f));
   assert.match(m.orcaCalls(), /factory-i94/);
+});
+
+test("the engine check installs main's dependencies with the project's install command before its tests (#240)", () => {
+  const m = machine();
+  const p = m.project({
+    install: (log) => `echo installed >> ${JSON.stringify(log)}`,
+  });
+  ok(p.install());
+  p.push(
+    "engine: a change",
+    { "factory/i98-marker.mjs": MARKER(6) },
+    { testsPass: true },
+  );
+  const r = p.factory("reconcile");
+  ok(r);
+  const ran = p.testsRan();
+  assert.equal(ran.length, 2, out(r));
+  assert.equal(ran[0], "installed");
+  assert.notEqual(ran[1], "installed");
+  assert.equal(p.state().line, "running");
+});
+
+test("an install command that fails stops the line like failing tests, and the tests don't run (#240)", () => {
+  const m = machine();
+  const p = m.project({ install: () => "exit 3" });
+  ok(p.install());
+  p.push(
+    "engine: a change",
+    { "factory/i98-marker.mjs": MARKER(7) },
+    { testsPass: true },
+  );
+  ok(p.factory("reconcile"));
+  assert.equal(p.testsRan().length, 0);
+  assert.match(
+    String(p.state().line),
+    /^stopped: the engine on main fails its tests/,
+  );
+});
+
+test("a line the engine's failure stopped runs again once main's engine is installed by hand (#240)", () => {
+  const m = machine();
+  const p = m.project();
+  ok(p.install());
+  p.push(
+    "engine: a broken change",
+    { "factory/i98-marker.mjs": MARKER(8) },
+    { testsPass: false },
+  );
+  ok(p.factory("reconcile"));
+  assert.match(String(p.state().line), /^stopped: the engine on main/);
+  // The owner installs main's engine by hand (its tests failed only in the heartbeat's checkout).
+  git(p.root, "pull", "-q", "origin", "main");
+  ok(p.install());
+  ok(p.factory("reconcile"));
+  assert.equal(p.state().line, "running");
 });
