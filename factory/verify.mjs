@@ -235,7 +235,9 @@ export function adoptScenarios(item) {
     throw new Error(
       `${item.worktree} is not at the verified commit ${item.verdict.sha}`,
     );
-  if (git("status", "--porcelain"))
+  // Tracked changes only: adoption stages the files it names, so an untracked file (the brief
+  // the mockup station leaves, #244) can't reach the PR and doesn't refuse the pass.
+  if (git("status", "--porcelain", "--untracked-files=no"))
     throw new Error(`${item.worktree} has uncommitted changes`);
   // A scenario never overwrites a file of the builder's (s39-8): refused before anything changes.
   const head = git("rev-parse", "HEAD");
@@ -293,7 +295,7 @@ export function adoptScenarios(item) {
   git("add", ...targets, ...(pkg ? ["package.json"] : []));
   const adopted = { ...item, scenarioFiles: targets };
   // Already there, as on a second verify after a CI fix: the verdict stands as it is.
-  if (!git("status", "--porcelain"))
+  if (!git("status", "--porcelain", "--untracked-files=no"))
     return {
       ...adopted,
       verdict: { ...item.verdict, scenariosAdded: true },

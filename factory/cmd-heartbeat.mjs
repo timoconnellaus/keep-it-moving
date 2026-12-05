@@ -13,6 +13,7 @@ import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
 import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
 import { apply, closeComment, role } from "./machine.mjs";
+import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
 import { dropIfClosed, specWaits, stagesFromMain } from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, peek, save, shared, update } from "./store.mjs";
@@ -25,10 +26,11 @@ import { factoryIssue } from "./bot.mjs";
 // the first beat that finds it so notes it on the item (`noSession`), and the next beat that still
 // does holds it as a factory problem, "no session at <station>", filing the fix issue (best
 // effort). A live session in between clears the note, as does a move or a hold. At verify, the
-// engine's own scenario run is the station's work while it runs. `skip` names items this beat
-// moved or launched. While the installed engine is behind main's (`sessionBar`), no session
-// starts by design: a refused launch is recorded (engine-held.json) and launched again by the
-// reconcile that installs the engine, so nothing is noted or held then, and earlier notes clear.
+// engine's own scenario run is the station's work while it runs. An item waiting on a red main
+// (`mainRed`) has no session by design. `skip` names items this beat moved or launched. While the
+// installed engine is behind main's (`sessionBar`), no session starts by design: a refused launch
+// is recorded (engine-held.json) and launched again by the reconcile that installs the engine, so
+// nothing is noted or held then, and earlier notes clear.
 // The state is changed under the lock, on the item as it is in the file.
 export function holdSessionless(skip = new Set()) {
   const barred = !!sessionBar(peek());
@@ -52,6 +54,8 @@ export function holdSessionless(skip = new Set()) {
     if (barred || !r || r === "idle" || item.waiting || skip.has(item.id))
       return false;
     if (item.station === "verify" && verifyRunning(item.id)) return false;
+    // A CI fixer that found main red has stopped by design (`main-red`, i204).
+    if (item.mainRed) return false;
     return !readRecords(shared(), item.id).some(
       (rec) => rec.role === r && running(rec),
     );
@@ -115,6 +119,8 @@ export const heartbeatCommands = {
       );
     }
     const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
+    // Each PR as read on this beat, for the merge queue after the loop.
+    const prs = {};
     for (const item of open(s).filter((i) => i.pr)) {
       const pr = JSON.parse(
         gh([
@@ -125,6 +131,7 @@ export const heartbeatCommands = {
           "state,headRefOid,statusCheckRollup,mergeCommit,mergeable,body",
         ]),
       );
+      prs[item.id] = pr;
       let next = item;
       if (pr.state === "MERGED")
         next = {
@@ -140,7 +147,11 @@ export const heartbeatCommands = {
         };
       else if (pr.state === "OPEN") {
         next = apply(next, { type: "head-moved", sha: pr.headRefOid });
+        // An item in the merge queue (verified, at ci, no hold) is the queue's: only its front is
+        // read, brought up to main and moved (merge-queue.mjs, after this loop).
+        const queued = next.station === "ci" && !next.waiting && next.verdict;
         if (
+          !queued &&
           ["ci", "merge"].includes(next.station) &&
           !next.waiting &&
           pr.mergeable === "CONFLICTING"
@@ -150,7 +161,7 @@ export const heartbeatCommands = {
             sha: pr.headRefOid,
             detail: `the PR conflicts with ${P.mainBranch}, so CI can't run: merge origin/${P.mainBranch} and resolve it`,
           });
-        else if (next.station === "ci" && !next.waiting) {
+        else if (!queued && next.station === "ci" && !next.waiting) {
           const checks = pr.statusCheckRollup ?? [];
           const done =
             checks.length > 0 &&
@@ -185,6 +196,15 @@ export const heartbeatCommands = {
         s.items[item.id] = next;
         console.log(print(next));
       }
+    }
+    // The merge queue: its front brought up to main, its CI read, the pause while main is red.
+    const main = readMain();
+    try {
+      runQueue(s, prs, main);
+    } catch (err) {
+      console.error(
+        `(couldn't run the merge queue: ${String(err.message).split("\n")[0]})`,
+      );
     }
     // A queued item whose issue was closed on GitHub is dropped before it starts (issue #115);
     // when GitHub can't be read it stays queued, and the line says why.
@@ -232,6 +252,9 @@ export const heartbeatCommands = {
     // carries on at its station by itself, and its history says so.
     // Items whose session a stale engine refused get it once the engine is up to date.
     const again = new Set(sessionBar(s) ? [] : takeHeld());
+    // An item whose CI fixer found main red waits; once main's latest run is green, its fixer
+    // runs again (once).
+    for (const id of wakeMainRed(s, main)) again.add(id);
     for (const item of open(s).filter((i) => i.waiting?.issues?.length)) {
       const { issues } = item.waiting;
       let closed;

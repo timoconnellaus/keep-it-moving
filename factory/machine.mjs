@@ -185,6 +185,92 @@ function hold(
 
 export class TransitionError extends Error {}
 
+// An item that arrives at ci joins the merge queue: the time it arrived (its move's history entry)
+// is its place in it. A move to design keeps none.
+function toCi(item) {
+  if (item.station !== "ci") return item;
+  return { ...item, queuedAt: item.history.at(-1).at, queue: null };
+}
+
+// When an item arrived at ci: `queuedAt`, or for an item from before the queue, the first entry
+// of its latest run of entries at ci.
+export function queuedAt(item) {
+  if (item.queuedAt) return item.queuedAt;
+  const h = item.history ?? [];
+  let i = h.length - 1;
+  while (i > 0 && h[i - 1]?.station === "ci") i--;
+  return h[i]?.station === "ci" ? h[i].at : (h.at(-1)?.at ?? "");
+}
+
+// The merge queue (README.md, "The merge queue"): the open items at ci with a verdict and no
+// hold, and the item at merge, which is the front until it merges. First in, first out, by when
+// each arrived at ci; items that arrived at the same moment keep the state's order.
+export function mergeQueue(items) {
+  const list = Object.values(items ?? {});
+  const atMerge = list.filter((i) => i.station === "merge" && !i.waiting);
+  const atCi = list
+    .map((item, n) => ({ item, n }))
+    .filter(({ item: i }) => i.station === "ci" && i.verdict && !i.waiting)
+    .sort(
+      (a, b) => queuedAt(a.item).localeCompare(queuedAt(b.item)) || a.n - b.n,
+    )
+    .map(({ item }) => item);
+  const byArrival = (a, b) => queuedAt(a).localeCompare(queuedAt(b));
+  return [...atMerge.sort(byArrival), ...atCi];
+}
+
+// 1 -> "1st", 2 -> "2nd", 3 -> "3rd", 4 -> "4th", 11 -> "11th", 21 -> "21st".
+export function ordinal(n) {
+  const k = Math.abs(n) % 100;
+  const suffix =
+    k >= 11 && k <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[k % 10] ?? "th");
+  return `${n}${suffix}`;
+}
+
+// Main's latest run, from GitHub's check runs on its head commit
+// (`{ total_count, check_runs: [{ name, status, conclusion }] }`): "red" when a completed run
+// failed, "green" when there are runs and all completed well, otherwise null (none, or going).
+const RED_RUN = ["failure", "timed_out", "cancelled", "action_required"];
+const GREEN_RUN = ["success", "skipped", "neutral"];
+export function mainRun(json) {
+  const runs = json?.check_runs ?? [];
+  const failing = runs
+    .filter((r) => r.status === "completed" && RED_RUN.includes(r.conclusion))
+    .map((r) => r.name);
+  if (failing.length) return { state: "red", failing };
+  if (
+    runs.length &&
+    runs.every(
+      (r) => r.status === "completed" && GREEN_RUN.includes(r.conclusion),
+    )
+  )
+    return { state: "green", failing: [] };
+  return { state: null, failing: [] };
+}
+
+// A PR's failing checks, by name, from its `statusCheckRollup`.
+const RED_CHECK = [
+  "FAILURE",
+  "TIMED_OUT",
+  "CANCELLED",
+  "ERROR",
+  "ACTION_REQUIRED",
+];
+export function failingChecks(rollup) {
+  return (rollup ?? [])
+    .filter((c) => RED_CHECK.includes(c.conclusion ?? c.state))
+    .map((c) => c.name ?? c.context);
+}
+
+// Main is red for the front: every check failing on it also fails on main's latest run.
+export function failsOnMain(front, main) {
+  return (
+    front.length > 0 &&
+    main?.state === "red" &&
+    front.every((n) => main.failing.includes(n))
+  );
+}
+
 // A check's return to the builder, counted in `count`. `e.repeat` says a finding from the check's
 // last return is still there: the builder couldn't fix it. Back unfixed twice in a row, or past
 // the check's budget, the item is held for the owner instead.
@@ -296,7 +382,10 @@ export function apply(item, e) {
     isSha(e.sha) && e.type !== "merged" && item.head !== e.sha
       ? { ...item, head: e.sha }
       : item;
-  const next = answered(item, e, transition(head, e));
+  let next = answered(item, e, transition(head, e));
+  // Waiting on main ends when the item leaves ci-fix.
+  if (next.mainRed && next.station !== "ci-fix")
+    next = { ...next, mainRed: null };
   return item.verdict?.sha && !next.verdict
     ? { ...next, verified: item.verdict.sha }
     : next;
@@ -458,15 +547,12 @@ function transition(item, e) {
         model: e.model ?? verifierModel(item),
         at: at(),
       };
-      return move(
-        item,
-        nextStation(item, "verify", e.stations),
-        "verify-pass",
-        {
+      return toCi(
+        move(item, nextStation(item, "verify", e.stations), "verify-pass", {
           verdict,
           repeats: 0,
           detail: e.sha,
-        },
+        }),
       );
     }
 
@@ -496,10 +582,12 @@ function transition(item, e) {
 
     case "walkthrough-approve":
       expect(item, "walkthrough");
-      return move(
-        item,
-        nextStation(item, "walkthrough", e.stations),
-        "walkthrough-approve",
+      return toCi(
+        move(
+          item,
+          nextStation(item, "walkthrough", e.stations),
+          "walkthrough-approve",
+        ),
       );
 
     case "walkthrough-comment":
@@ -527,6 +615,46 @@ function transition(item, e) {
         detail: e.sha,
       });
 
+    // The merge queue brought the front up to main (cmd-heartbeat.mjs, reconcile): it merged
+    // origin/<main> into the branch and pushed it. The verdict carries to that commit, so the
+    // queue's own merge of main isn't a new commit to verify; `from` is the commit before it.
+    case "brought-up": {
+      expect(item, "ci");
+      needSha(e);
+      if (!item.verdict) throw new TransitionError(`${item.id} has no verdict`);
+      return {
+        ...item,
+        verdict: { ...item.verdict, sha: e.sha, from: item.verdict.sha },
+        queue: { ...(item.queue ?? {}), main: e.main ?? null },
+        history: log(
+          item,
+          "brought-up",
+          e.detail ?? `brought up to ${e.main ?? "main"}`,
+        ),
+      };
+    }
+
+    // The CI fixer found the item's failures on main's latest run too: main is red, not the item.
+    // It waits at ci-fix without a hold (nothing for the owner); the heartbeat sends `main-green`
+    // once main's latest run is green, and relaunches the fixer.
+    case "main-red":
+      expect(item, "ci-fix");
+      return {
+        ...item,
+        mainRed: { since: at(), detail: e.detail ?? null },
+        history: log(item, "main-red", e.detail),
+      };
+
+    case "main-green":
+      expect(item, "ci-fix");
+      if (!item.mainRed)
+        throw new TransitionError(`${item.id} isn't waiting on main`);
+      return {
+        ...item,
+        mainRed: null,
+        history: log(item, "main-green", e.detail ?? "main's CI is green"),
+      };
+
     // A CI failure starts a fix round. `ciRounds` counts the rounds since CI last passed
     // (`ciFixes`, all of them, for the retro); past the limit (`e.fixRounds`, the config's
     // `ci.fixRounds`) no third fixer starts: the coordinator looks.
@@ -549,6 +677,7 @@ function transition(item, e) {
           },
         );
       return move(item, "ci-fix", "ci-failed", {
+        queue: null,
         ciFixes,
         ciRounds,
         detail: e.detail,
@@ -592,9 +721,11 @@ function transition(item, e) {
       expect(item, "ci-fix");
       // A re-run with no new commit keeps the verdict: the commit is the one verified.
       if (e.sha && item.verdict?.sha === e.sha)
-        return move(item, "ci", "fixed", {
-          detail: `a re-run of ${e.sha}, no new commit`,
-        });
+        return toCi(
+          move(item, "ci", "fixed", {
+            detail: `a re-run of ${e.sha}, no new commit`,
+          }),
+        );
       return move(item, "verify", "fixed", {
         verdict: null,
         detail: e.sha,
@@ -604,6 +735,8 @@ function transition(item, e) {
     case "head-moved":
       // Reconcile saw a new commit on the PR that the verdict doesn't cover.
       if (!item.verdict || item.verdict.sha === e.sha) return item;
+      // GitHub still reports the commit before the queue's bring-up: not a new commit.
+      if (item.verdict.from && item.verdict.from === e.sha) return item;
       if (!["ci", "merge", "design", "walkthrough"].includes(item.station))
         return item;
       return move(item, "verify", "head-moved", {
@@ -655,7 +788,8 @@ function transition(item, e) {
       // A session that can't finish its station says why, and what kind of hold it is: the
       // factory's fault (it waits on the factory-fix issues in `issues`), a spec defect (it waits
       // on the coordinator), or a product choice (the owner decides).
-      const cls = classOf(e);
+      // A hold whose cause is main (its CI red) is the factory's, for the coordinator.
+      const cls = item.mainRed ? (classOf(e), "factory") : classOf(e);
       const issues =
         cls === "factory"
           ? [...new Set((e.issues ?? []).map(Number).filter((n) => n > 0))]
