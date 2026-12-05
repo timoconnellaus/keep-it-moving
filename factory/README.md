@@ -57,6 +57,15 @@ hidden scenarios (merged, they are regression tests in the repo). Its brief, wal
 session transcripts stay for the retro. In a project with a deploy (its config's `deploy`), a
 merged item then waits at Deployable for the owner's Deploy ("Deploys").
 
+**Issues close at the merge.** When an item that came from an issue merges, the heartbeat's
+reconcile closes that issue with the comment `Built by #<pr> (factory item <id>).` (`gh issue
+close --comment`), unless it is already closed (a `Closes #n` in the PR, say), when it adds no
+comment. A PR whose body has a line `Part of #n` built only part of its issue: the issue stays
+open and the item's history says `issue #n left open: part of it`. A close that fails (no
+network) never undoes the merge: it stays pending on the item (`issueClose`) and every later
+reconcile retries it, done and deployable items too, until it is made. Stage steps and briefs
+have no issue to close.
+
 Everything else happens on its own: each station's session starts when the item reaches it, in
 the item's Orca workspace. `factory merge <id>` merges once the verdict and green CI are for the
 same commit.

@@ -487,7 +487,7 @@ test(
         assert.ok(!f.text.includes(SECRET), `${f.file} holds the deploy's log`);
     assert.ok(!JSON.stringify(p.snapshot()).includes(SECRET));
     assert.ok(
-      !p.log("gh.log").some((a) => a[0] === "issue"),
+      !p.log("gh.log").some((a) => a[0] === "issue" && a[1] === "create"),
       "no issue is filed",
     );
 
