@@ -252,7 +252,8 @@ export function apply(item, e) {
 // hold's entry to it.
 function answered(item, e, next) {
   const w = item.waiting;
-  if (!w || e.type === "reclass" || next.waiting === w) return next;
+  if (!w || ["reclass", "spec-waits"].includes(e.type) || next.waiting === w)
+    return next;
   if ((w.class ?? "product") !== "product") return next;
   const n = item.history?.length ?? 0;
   const entry = next.history?.[n];
@@ -662,6 +663,17 @@ function transition(item, e) {
 
     case "drop":
       return move(item, "dropped", "drop", { detail: e.detail });
+
+    // A stage step whose spec now needs a step not yet built (issue #43): back to queued (or kept
+    // there) with no hold, so it neither asks the owner nor takes a place on the line; the plan
+    // says what it waits on, and feed starts it once that is built. Only before anything is
+    // built for it: at the contract with no PR, or queued.
+    case "spec-waits":
+      if (!["queued", "contract"].includes(item.station) || item.pr)
+        throw new TransitionError(
+          `${item.id} is at ${item.station}${item.pr ? ` with PR #${item.pr}` : ""}: only a queued item, or one at the contract with no PR, goes back to wait`,
+        );
+      return move(item, "queued", "spec-waits", { detail: e.detail });
 
     default:
       throw new TransitionError(`unknown event ${e.type}`);

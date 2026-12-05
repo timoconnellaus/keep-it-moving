@@ -28,6 +28,7 @@ import {
   issueNeeds,
   needsStages,
   screensDataProblem,
+  specWaits,
 } from "./queue.mjs";
 import {
   interfaceProblem,
@@ -96,6 +97,15 @@ export const itemCommands = {
         const problem = screensDataProblem(item.source.issue, body);
         if (problem) throw new TransitionError(problem);
       }
+    }
+    // A stage step whose spec needs a step not yet built waits for it (issue #43), as an issue
+    // with a Needs: line does.
+    if (item.station === "queued" && item.source?.stage !== undefined) {
+      const waits = specWaits(item);
+      if (waits)
+        throw new TransitionError(
+          `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
+        );
     }
     const branch = `factory/${item.id}`;
     let worktree = f.worktree;
