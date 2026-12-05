@@ -131,7 +131,9 @@ export function sessionIdOf(argv) {
 // `skills` is skillOverrides' answer. `resume`, a builder's earlier session id, continues that conversation under Orca's new id
 // (--resume with --fork-session), so Orca still knows the chat by the id it gave it. `advisor`
 // is the model id of the builder's advisor (Claude Code's advisor tool, `--advisor`; models.mjs),
-// or null: only the factory chooses it, never the owner's own `advisorModel`.
+// or null: only the factory chooses it, never the owner's own `advisorModel`. `tools`, the role's
+// list from the config's `sessions.tools` (issue #166), or null: the session is offered only
+// those (`--tools`), and none of them is disallowed.
 export function leanArgs(
   argv,
   {
@@ -144,6 +146,7 @@ export function leanArgs(
     configDir = null,
     codeMode = false,
     advisor = null,
+    tools = null,
   } = {},
 ) {
   let orca = {};
@@ -205,6 +208,7 @@ export function leanArgs(
         }
       : {}),
   };
+  const toolSet = Array.isArray(tools) ? tools : [];
   const resuming =
     resume &&
     hasFlag(argv, "--session-id") &&
@@ -218,7 +222,8 @@ export function leanArgs(
       "--exclude-dynamic-system-prompt-sections",
       "--autocompact",
       COMPACT_WINDOW,
-      `--disallowedTools=${UNUSED_TOOLS.join(",")}`,
+      `--disallowedTools=${UNUSED_TOOLS.filter((t) => !toolSet.includes(t)).join(",")}`,
+      ...(toolSet.length ? ["--tools", toolSet.join(",")] : []),
       ...(resuming ? [`--resume=${resume}`, "--fork-session"] : []),
       ...(advisor ? ["--advisor", advisor] : []),
       "--settings",
@@ -271,6 +276,7 @@ export function sessionCommand(
       configDir,
       skills: skillOverrides(projectSkills, launches("retro")?.skills ?? null),
       codeMode: launches("retro")?.codeMode === true,
+      tools: launches("retro")?.tools ?? null,
     });
     return {
       command: real,
@@ -301,6 +307,7 @@ export function sessionCommand(
     skills: skillOverrides(projectSkills, l?.skills ?? null),
     codeMode: l?.codeMode === true,
     advisor: l?.role === r ? (l?.advisor ?? null) : null,
+    tools: l?.role === r ? (l?.tools ?? null) : null,
   });
   const record = {
     item: item.id,

@@ -1,15 +1,20 @@
 // The heartbeat's commands: reconcile, watch, deploy, merge, and kim (the floor's link, push and
 // events).
 
+import { stationsOf } from "./factories.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gh, P, ROOT, sh } from "./context.mjs";
 import { deploy } from "./deploy.mjs";
+import { checkEngine, sessionBar, takeHeld } from "./engine-fresh.mjs";
+import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
-import { launchMoved, noRoom, open, print } from "./line.mjs";
-import { apply } from "./machine.mjs";
+import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
+import { apply, closeComment } from "./machine.mjs";
+import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
+import { dropIfClosed, specWaits, stagesFromMain } from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, save, shared } from "./store.mjs";
 
@@ -19,6 +24,10 @@ const WAIT_MS = 30 * 60_000;
 export const heartbeatCommands = {
   reconcile() {
     const s = load();
+    // The engine first (issue #98): main's factory/ against the installed one, reinstalled when
+    // its tests pass there; failing, the line stops and no session starts.
+    checkEngine(s);
+    save(s);
     try {
       sweepSessions(s);
     } catch (err) {
@@ -27,6 +36,8 @@ export const heartbeatCommands = {
       );
     }
     const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
+    // Each PR as read on this beat, for the merge queue after the loop.
+    const prs = {};
     for (const item of open(s).filter((i) => i.pr)) {
       const pr = JSON.parse(
         gh([
@@ -34,29 +45,40 @@ export const heartbeatCommands = {
           "view",
           String(item.pr),
           "--json",
-          "state,headRefOid,statusCheckRollup,mergeCommit,mergeable",
+          "state,headRefOid,statusCheckRollup,mergeCommit,mergeable,body",
         ]),
       );
+      prs[item.id] = pr;
       let next = item;
       if (pr.state === "MERGED")
         next = {
           ...apply(
             { ...item, station: "merge" },
-            { type: "merged", sha: pr.mergeCommit?.oid, deploy: !!P.deploy },
+            {
+              type: "merged",
+              sha: pr.mergeCommit?.oid,
+              deploy: !!P.deploy,
+              body: pr.body,
+            },
           ),
         };
       else if (pr.state === "OPEN") {
         next = apply(next, { type: "head-moved", sha: pr.headRefOid });
+        // An item in the merge queue (verified, at ci, no hold) is the queue's: only its front is
+        // read, brought up to main and moved (merge-queue.mjs, after this loop).
+        const queued = next.station === "ci" && !next.waiting && next.verdict;
         if (
+          !queued &&
           ["ci", "merge"].includes(next.station) &&
           !next.waiting &&
           pr.mergeable === "CONFLICTING"
         )
           next = apply(next, {
             type: "conflict",
+            sha: pr.headRefOid,
             detail: `the PR conflicts with ${P.mainBranch}, so CI can't run: merge origin/${P.mainBranch} and resolve it`,
           });
-        else if (next.station === "ci" && !next.waiting) {
+        else if (!queued && next.station === "ci" && !next.waiting) {
           const checks = pr.statusCheckRollup ?? [];
           const done =
             checks.length > 0 &&
@@ -80,7 +102,11 @@ export const heartbeatCommands = {
               fixRounds: P.ci.fixRounds,
             });
           else if (done)
-            next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
+            next = apply(next, {
+              type: "ci-passed",
+              sha: pr.headRefOid,
+              stations: stationsOf(P, next),
+            });
         }
       }
       if (next !== item) {
@@ -88,9 +114,64 @@ export const heartbeatCommands = {
         console.log(print(next));
       }
     }
+    // The merge queue: its front brought up to main, its CI read, the pause while main is red.
+    const main = readMain();
+    try {
+      runQueue(s, prs, main);
+    } catch (err) {
+      console.error(
+        `(couldn't run the merge queue: ${String(err.message).split("\n")[0]})`,
+      );
+    }
+    // A queued item whose issue was closed on GitHub is dropped before it starts (issue #115);
+    // when GitHub can't be read it stays queued, and the line says why.
+    for (const item of open(s).filter(
+      (i) => i.station === "queued" && i.source?.issue !== undefined,
+    )) {
+      const { item: next, error } = dropIfClosed(item);
+      if (error) console.error(error);
+      if (next !== item) {
+        s.items[item.id] = next;
+        console.log(print(next));
+      }
+    }
+    // A stage step whose spec now needs a step not yet built (issue #43) goes back to queued, or
+    // stays there, with no hold: nothing for the owner to decide, no place on the line, and its
+    // decision gate (if one is open) closed. Only before anything is built for it (queued, or at
+    // the contract with no PR), and only when the stages were read: a failed fetch moves nothing.
+    if (P.stages && !stagesFromMain().error) {
+      for (const item of open(s).filter(
+        (i) =>
+          i.source?.stage !== undefined &&
+          (i.station === "queued" || (i.station === "contract" && !i.pr)),
+      )) {
+        const waits = specWaits(item);
+        if (!waits) continue;
+        const last = item.history?.at(-1);
+        if (
+          item.station === "queued" &&
+          !item.waiting &&
+          last?.event === "spec-waits" &&
+          last.detail === waits
+        )
+          continue; // already says so
+        let next = apply(item, { type: "spec-waits", detail: waits });
+        const gate = s.gates?.[item.gate];
+        if (gate?.status === "open") {
+          s.gates[gate.id] = closeGate(gate, new Date().toISOString());
+          next = { ...next, gate: null };
+        }
+        s.items[item.id] = next;
+        console.log(print(next, waits));
+      }
+    }
     // A factory fault waits on its fix: when every issue it is linked to is closed, the item
     // carries on at its station by itself, and its history says so.
-    const again = new Set();
+    // Items whose session a stale engine refused get it once the engine is up to date.
+    const again = new Set(sessionBar(s) ? [] : takeHeld());
+    // An item whose CI fixer found main red waits; once main's latest run is green, its fixer
+    // runs again (once).
+    for (const id of wakeMainRed(s, main)) again.add(id);
     for (const item of open(s).filter((i) => i.waiting?.issues?.length)) {
       const { issues } = item.waiting;
       let closed;
@@ -115,6 +196,30 @@ export const heartbeatCommands = {
       });
       again.add(item.id);
       console.log(print(s.items[item.id]));
+    }
+    // An issue item's issue closes at its merge: a close left pending (the merge just now, or
+    // one that failed before, with no network say) is made here, done and deployable items too,
+    // until it succeeds. A failed close never loses the merge: the state is saved either way.
+    for (const item of Object.values(s.items).filter(
+      (i) => i.issueClose?.pending,
+    )) {
+      const n = String(item.issueClose.issue);
+      try {
+        const { state } = JSON.parse(
+          gh(["issue", "view", n, "--json", "state"]),
+        );
+        let detail = `issue #${n} was already closed`;
+        if (state !== "CLOSED") {
+          gh(["issue", "close", n, "--comment", closeComment(item)]);
+          detail = `closed issue #${n}`;
+        }
+        s.items[item.id] = apply(item, { type: "issue-closed", detail });
+        console.log(`${item.id}: ${detail}`);
+      } catch (err) {
+        console.error(
+          `(couldn't close #${n}: ${String(err.message).split("\n")[0]})`,
+        );
+      }
     }
     save(s);
     // An item that moved to a station with a session (a CI fix, a build after the owner's
@@ -156,7 +261,12 @@ export const heartbeatCommands = {
         for (let room = 0; room < 100; room++) {
           const s = load();
           const busy = open(s).filter((i) => i.station !== "queued").length;
-          if (s.line !== "running" || noRoom(s)) break;
+          const full = s.line === "running" ? noRoom(s) : null;
+          if (s.line !== "running" || full) {
+            // The next item's wait for room is its time waiting for a slot (times.mjs).
+            waitForRoom(s, full);
+            break;
+          }
           const before = Object.keys(s.items).length;
           step("feed");
           const after = load();

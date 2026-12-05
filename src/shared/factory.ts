@@ -173,6 +173,8 @@ function schemas(text: Text) {
     title: text(300),
     kind: text(50),
     station: FactoryIdSchema,
+    /** The factory (of the project's definition) the item runs in. */
+    factory: FactoryIdSchema.default("main"),
     /** What is happening to it now, e.g. "Walkthrough recorded in 3 parts". */
     activity: text(500).nullable().default(null),
     updatedAt: IsoSchema,
@@ -386,6 +388,23 @@ function schemas(text: Text) {
         });
     });
   const snapshot = z.object({
+    /**
+     * The project's factories in definition order; `working` counts the
+     * factory's items neither queued nor finished. An older engine sends
+     * none.
+     */
+    factories: z
+      .array(
+        z.object({
+          id: FactoryIdSchema,
+          name: text(100),
+          stations: z.array(FactoryIdSchema).max(30).default([]),
+          parallel: z.number().int().min(0).max(100).default(1),
+          working: z.number().int().min(0).max(1_000).default(0),
+        }),
+      )
+      .max(30)
+      .default([]),
     stations: z
       .array(
         z.object({
@@ -402,6 +421,8 @@ function schemas(text: Text) {
       reason: text(2_000).nullable().default(null),
       since: IsoSchema.nullable().default(null),
       parallel: z.number().int().min(0).max(100).default(1),
+      /** When the engine's number was last set, or null. */
+      parallelSince: IsoSchema.nullable().default(null),
       /** Agent sessions working now. */
       working: z.number().int().min(0).max(1_000).nullable().default(null),
     }),
@@ -464,17 +485,38 @@ function schemas(text: Text) {
         z.object({
           issue: z.number().int().positive().nullable().default(null),
           title: text(300),
-          kind: z.enum(["bug", "factory", "change", "step"]),
+          // Sealed with the text in a sealed factory (`kind` isn't a plain key).
+          kind: word(["bug", "factory", "change", "step"]),
           screens: z.boolean().default(false),
           mockupAgreed: z.boolean().default(false),
           // What it waits on, as the engine words it ("waits on 89.5").
           waits: text(300).nullable().default(null),
           url: text(2_000).nullable().default(null),
           stage: FactoryIdSchema.nullable().default(null),
-          step: FactoryIdSchema.nullable().default(null),
+          // An id, but `step` isn't a plain key: sealed in a sealed factory.
+          step: (sealedMode ? text(60) : FactoryIdSchema)
+            .nullable()
+            .default(null),
         }),
       )
       .max(500)
+      .default([]),
+    /**
+     * The open issues waiting on others by GitHub's blocked-by links: the
+     * issue, its item if it is one, the issues blocking it (this repository's)
+     * and whether its links go round in a cycle.
+     */
+    waiting: z
+      .array(
+        z.object({
+          issue: z.number().int().positive(),
+          item: FactoryIdSchema.nullable().default(null),
+          title: text(300),
+          blockedBy: z.array(z.number().int().positive()).max(50).default([]),
+          cycle: z.boolean().default(false),
+        }),
+      )
+      .max(200)
       .default([]),
     gates: z.array(gate).max(200).default([]),
     /**
@@ -514,6 +556,7 @@ export type FactoryStage = FactorySnapshot["stages"][number];
 export type FactoryBacklogEntry = FactorySnapshot["backlog"][number];
 export type FactoryGate = FactorySnapshot["gates"][number];
 export type FactoryChange = FactorySnapshot["changes"][number];
+export type FactoryLineFactory = FactorySnapshot["factories"][number];
 export type FactoryRetro = NonNullable<FactoryItem["retro"]>;
 export const FactoryGateSchema = plain.gate;
 
@@ -664,6 +707,8 @@ export interface FactorySummary {
     reason: string | null;
     at: string;
   } | null;
+  /** The owner's last number at a time, which the engine may not have taken yet. */
+  ownerParallel: { to: number; at: string } | null;
   /** The first stage in progress, in the owner's order. */
   current: { id: string; title: string; built: number; total: number } | null;
   /** `byStation` has every station, in floor order. */

@@ -70,20 +70,20 @@ The code is at https://github.com/timoconnellaus/keep-it-moving. Sign in at http
 
 It's open source (see [License](#license)), so run your own copy for yourself or your company, for free.
 
-You need a Cloudflare account with a domain on it, and a Google Cloud project for the sign-in.
+You need a Cloudflare account with a domain on it, a Google Cloud project for the sign-in, Node.js 22.13 or newer, and [bun](https://bun.sh), which installs the dependencies (Node runs everything).
 
 1. In `wrangler.jsonc`, set `account_id` to yours, `routes` to your domain, and `PUBLIC_URL` to its origin. Create a KV namespace (`npx wrangler kv namespace create OAUTH_KV`) and put its id in `kv_namespaces`.
 2. Create the Google OAuth client and set its secrets, as in [Sign-in and secrets](#sign-in-and-secrets). Leave `OWNER_EMAIL` out.
 3. For phone notifications, generate a VAPID key pair: put the public key in `VAPID_PUBLIC_KEY` and the private JWK in the `VAPID_PRIVATE_JWK` secret. Without them, notifications are off.
 4. For factories' files (walkthrough videos and mockups), create the R2 bucket `wrangler.jsonc` names: `npx wrangler r2 bucket create keep-it-moving-blobs`. Without it, uploads are refused and everything else works.
-5. `npm install && npm run deploy`.
+5. `bun install && bun run deploy`.
 
 Your deployment serves its own CLI at `<your origin>/cli.tgz`. The CLI talks to keep-it-moving.zerobsai.com unless told otherwise, so set `KEEP_IT_MOVING_URL=<your origin>` in your shell profile before `kim login`.
 
 ## Develop
 
 ```sh
-npm install
+bun install             # bun installs the dependencies (bun.lock); Node runs everything
 npm run link:dev        # builds the CLI and links the `interviewer` executable
 npm run link:skill      # links the skill to this checkout
 kim login       # browser sign-in: Google, then OAuth back to the CLI
@@ -614,7 +614,7 @@ npm run test:e2e
 - **Projects.** `desktop` (1280×900) runs every spec; `phone` (390×844, touch) runs only tests tagged `@phone`, unless `FACTORY_VIDEO` or `FACTORY_CHECKS` is set. Tag a test when its layout really differs on a phone (a sheet from the bottom, a list in place of a board), not by default.
 - **Scenes and screen checks.** Write a journey's steps as scenes: `await scene(page, "The owner opens the floor", async () => { … })` (`e2e/factory-scene.ts`). Normally a scene is a plain `test.step`. In a walkthrough it is captioned in the video, and in a walkthrough or with `FACTORY_CHECKS=1` each scene is then checked (`e2e/factory-checks.ts`): words that came from the machine (keys, ids, raw dates, JSON, empty values, catch-all errors: `e2e/machinery-text.ts`), accessibility (axe, WCAG 2.2 AA), layout (sideways scroll, cut-off text, text over other text, text spilling out of its box, targets under 24px; sticky and fixed docks, open dialogs and menus are drawn over content on purpose and left out) and console errors. Each scene leaves `scene-<n>-<width>.png` (and `-b.png`… for a long page), `.txt` (its words) and `.json` (`{ example, width, findings, known }`) in `test-results/<test>-<project>/`, and a finding fails the scene, naming it. Problems already on `main` are listed in `e2e/factory-known.json` (each with why), so they don't fail every journey; fix one and take it off the list. Only a factory item changes these files (`.factory/config.mjs`, `screens.checks`).
 
-To write a journey, add one `e2e/<journey>.spec.ts` per thing a person does from start to end (answering an interview, working the factory floor), not one per screen. Make what it needs as the agent would, with `interview(title, questions)` or `kim(...args)` from `e2e/helpers.ts`, so each test starts from its own data; open the page by its path (`page.goto(path)`, or `factoryPath(...)` for the example factory); find things by role and accessible name; and check what the person sees, then that it was kept (reload, or ask the CLI). A test that sets its own HTML (to try the screen checks on a fixture, say) calls `setFixture(page, html)` from `e2e/fixture.ts` rather than `page.setContent`: it embeds the one committed test font (`e2e/fonts/`, Inter under the SIL Open Font License) and waits for it to load, so a layout measures the same on macOS and on CI's Linux. A generic family (`sans-serif`, `serif`, `monospace`, `system-ui`) is a different font on each, so `npm run lint` fails an `e2e/*.spec.ts` that names one. Run one with `npx playwright test e2e/<journey>.spec.ts`, and add `--project desktop` to skip the phone.
+To write a journey, add one `e2e/<journey>.spec.ts` per thing a person does from start to end (answering an interview, working the factory floor), not one per screen. Make what it needs as the agent would, with `interview(title, questions)` or `kim(...args)` from `e2e/helpers.ts`, so each test starts from its own data; open the page by its path (`page.goto(path)`, or `factoryPath(...)` for the example factory); find things by role and accessible name; and check what the person sees, then that it was kept (reload, or ask the CLI). A test that sets its own HTML (to try the screen checks on a fixture, say) calls `setFixture(page, html)` from `e2e/fixture.ts` rather than `page.setContent`: it embeds the one committed test font (`e2e/fonts/`, Inter under the SIL Open Font License) and waits for it to load, so a layout measures the same on macOS and on CI's Linux. A generic family (`sans-serif`, `serif`, `monospace`, `system-ui`) is a different font on each, so `npm run lint` fails an `e2e/*.spec.ts` that names one. To check how two elements sit (one below another, one inside another), use `below` and `inside` from `e2e/measure.ts`: they read both rectangles in one frame, so a page that scrolls between two separate reads can't fail them. Run one with `npx playwright test e2e/<journey>.spec.ts`, and add `--project desktop` to skip the phone.
 
 ## Current limitations
 

@@ -23,10 +23,18 @@ rules there are the factory's. If they conflict with anything in your memory, th
 2. **Interview the owner** with the interviewer skill (kim). Keep it short, and don't ask what best
    practice or the repo already settles. Its output is **5 to 15 plain-language examples** ("given,
    when, then"), plus, for screens, a mockup drawn by a Fable subagent. The owner agrees the
-   examples, not a long spec.
+   examples, not a long spec. Each example names every new config setting, command, flag and
+   event by its **exact name** and shape (`factory add issue <n> --screens`, the event
+   `verify-pass`, the setting `ci.fixRounds`), never "a new setting" or "a flag": the hidden
+   scenarios call them by those names. Write each as one list item or heading that begins
+   "Given" and has a "when" and a "then": `1. Given a party of 3, when they open the invoice,
+then it shows 3 lines.` `factory add issue` and `factory start` refuse an issue without 5 to
+   15 examples in this format (other lists, such as a fix's steps, aren't counted).
 3. Turn the agreed examples into an item:
    - **A small change:** a GitHub issue labelled `factory`, with the examples in its body. Then
-     `factory add issue <n>`, with `--screens` if it changes a screen.
+     `factory add issue <n>`, with `--screens` if it changes a screen. It refuses an issue with
+     fewer than 5 examples, more than 15 (split it), or one without its "when" or "then", naming
+     the example; a private brief isn't checked.
    - **A bug:** first trace it with `git log -S` and `gh pr list --search`, to find the PR that
      built it. The issue is labelled `factory` and `bug`, and its body has the expected behaviour,
      a regression example and `Reworks: #N`. Then add it with `--kind bug`, and run
@@ -38,6 +46,14 @@ rules there are the factory's. If they conflict with anything in your memory, th
      comma-separated; `Needs: stage 89` for a whole stage). The factory holds it until those
      steps are built and feeds it then, so never drop and re-add it by hand. `factory add issue`
      refuses a step no spec has, and a Needs: line it can't read.
+   - **A `screens` issue** has a `## Data` section: one list item per piece of data its page
+     shows, each ending `on main: <repo path>` (where main records it) or `Needs: #<n>` (the
+     issue that will record it): `- station time — on main: factory/measures.mjs`,
+     `- tokens by kind: Needs: #133`. Check main before writing `on main:`; data main doesn't
+     record yet is filed as its own item first, and the line names it. `factory add issue` (and
+     `start`) refuses a screens issue with no section, a line with neither ending, a path not on
+     origin/main, or a `Needs:` naming no issue or the issue itself. It proves the file exists,
+     not that it records the value.
 
 ## Running the line
 

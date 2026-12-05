@@ -1,6 +1,13 @@
 // The records' commands: rework, action, retro, measures, status.
 
 import {
+  factoriesOf,
+  factoryId,
+  factoryOf,
+  parallelOf,
+  workingIn,
+} from "./factories.mjs";
+import {
   changeLine,
   listChanges,
   parseAction,
@@ -8,6 +15,7 @@ import {
 } from "./changes.mjs";
 import { P } from "./context.mjs";
 import { deployRunning } from "./deploy.mjs";
+import { engineLine } from "./engine-fresh.mjs";
 import { gatherMeasures } from "./floor.mjs";
 import {
   deployable,
@@ -17,11 +25,14 @@ import {
   poolLine,
   print,
 } from "./line.mjs";
-import { HOLD_CLASSES, order } from "./machine.mjs";
+import { HOLD_CLASSES, order, STATIONS } from "./machine.mjs";
 import { refreshNeeds, stagePlan } from "./queue.mjs";
 import { isLive, readRecords, sessionLine } from "./sessions.mjs";
 import { poolStatus } from "./slots.mjs";
 import { load, paths, poolSize, save, sessionsCap, shared } from "./store.mjs";
+
+// Whole minutes, for the time at each station in `factory measures`.
+const minutes = (ms) => `${Math.round((ms ?? 0) / 60_000)}m`;
 
 export const recordCommands = {
   rework(f) {
@@ -125,6 +136,18 @@ export const recordCommands = {
         )
         .join("")}`;
     };
+    // Resumed against fresh rebuilds (measures.mjs, rebuildTotals).
+    const rebuildLines = (r) => {
+      if (!r.resumed.count && !r.fresh.count)
+        return "rebuilds (resumed vs fresh): no rebuilds yet";
+      const usd = (c) => (c === null ? "-" : `$${c.toFixed(2)}`);
+      return `rebuilds (resumed vs fresh, at plan rates)${["resumed", "fresh"]
+        .map(
+          (k) =>
+            `\n  ${k.padEnd(7)}  ${r[k].count} · mean ${usd(r[k].meanCost)} a rebuild · mean ${usd(r[k].meanToMerge)} to merge · bounced again ${r[k].bouncedAgain}`,
+        )
+        .join("")}`;
+    };
     const m = gatherMeasures(load());
     if (f.json) return console.log(JSON.stringify(m, null, 2));
     console.log(`Last ${m.window} merged items
@@ -145,7 +168,20 @@ holds ${m.holds.total} (${HOLD_CLASSES.map((c) => `${m.holds.byClass[c] ?? 0} ${
       .join("")}
 returns ${m.returns.total}${Object.entries(m.returns.byStation)
       .map(([st, n]) => `\n  ${st.padEnd(12)} ${n}`)
-      .join("")}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}`);
+      .join("")}
+time at each station${Object.entries(m.time.byStation)
+      .sort(([a], [b]) => STATIONS.indexOf(a) - STATIONS.indexOf(b))
+      .map(
+        ([st, t]) =>
+          `\n  ${st.padEnd(12)} working ${minutes(t.working)} · waiting for the owner ${minutes(t.owner)} · waiting for a slot ${minutes(t.slot)} · idle ${minutes(t.idle)}`,
+      )
+      .join(
+        "",
+      )}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}${m.rebuilds ? `\n${rebuildLines(m.rebuilds)}` : ""}${Object.entries(
+      m.firstTurn ?? {},
+    )
+      .map(([r, x]) => `\nfirst turn: ${r} ${(x.mean / 1000).toFixed(1)}k`)
+      .join("")}`);
   },
 
   status(f) {
@@ -159,6 +195,7 @@ returns ${m.returns.total}${Object.entries(m.returns.byStation)
       const item = s.items[f._[0]];
       if (!item) throw new Error(`no item ${f._[0]}`);
       console.log(print(item, stagePlan(s).waits[item.id]));
+      console.log(`factory: ${factoryId(item)}`);
       if (item.waiting) console.log(holdLines(s, item).join("\n"));
       const live = readRecords(shared(), item.id).filter((r) => isLive(r));
       console.log(
@@ -175,24 +212,53 @@ returns ${m.returns.total}${Object.entries(m.returns.byStation)
       }
       return;
     }
+    const factories = factoriesOf(P);
+    const main = factories.find((x) => x.id === "main") ?? factories[0];
     console.log(
-      `line ${s.line} · ${s.parallel} at a time · browsers ${poolSize("browser", s)} at a time · ranking ${s.ranking.join(", ") || "none"}`,
+      `line ${s.line} · ${parallelOf(s, main)} at a time · browsers ${poolSize("browser", s)} at a time · ranking ${s.ranking.join(", ") || "none"}`,
     );
     const m = machineNow(s);
     console.log(
       `machine: sessions ${m.busy} of ${sessionsCap()} · ${poolStatus(s).map(poolLine).join(" · ")}`,
     );
+    console.log(engineLine(s));
     refreshNeeds(s);
     const plan = stagePlan(s);
-    const items = order(open(s), plan.ranking, plan.pulls);
-    // The open issues feed doesn't add yet, as feed or queue last read them.
-    const held = (s.issueNeeds ?? []).filter(
-      (x) => !s.items[`i${x.issue}`] && plan.waits[`i${x.issue}`],
-    );
+    const items = order(open(s), plan.ranking, plan.pulls, plan.unblocks);
+    // The open issues feed doesn't add yet, as feed or queue last read them: those waiting on a
+    // step (`issueNeeds`) or on another issue (`issueBlocks`, issue #70).
+    const held = [
+      ...(s.issueNeeds ?? []),
+      ...Object.entries(s.issueBlocks?.issues ?? {})
+        .filter(
+          ([n]) => !(s.issueNeeds ?? []).some((x) => x.issue === Number(n)),
+        )
+        .map(([n, x]) => ({ issue: Number(n), title: x.title })),
+    ].filter((x) => !s.items[`i${x.issue}`] && plan.waits[`i${x.issue}`]);
     if (!items.length && !held.length) console.log("No open items.");
-    for (const i of items) {
-      console.log(print(i, plan.waits[i.id]));
-      if (i.waiting) console.log(holdLines(s, i).join("\n"));
+    const itemLines = (list) => {
+      for (const i of list) {
+        console.log(print(i, plan.waits[i.id]));
+        if (i.waiting) console.log(holdLines(s, i).join("\n"));
+      }
+    };
+    // With a factories.ts, each factory in its order: a heading, then its open items (factories.mjs).
+    if (!P.factoriesFile) itemLines(items);
+    else {
+      const groups = new Map(
+        factories.map((x) => [x.id, { factory: x, items: [] }]),
+      );
+      for (const i of items) {
+        const x = factoryOf(P, i);
+        if (!groups.has(x.id)) groups.set(x.id, { factory: x, items: [] });
+        groups.get(x.id).items.push(i);
+      }
+      for (const { factory, items: list } of groups.values()) {
+        console.log(
+          `factory ${factory.id} (${factory.name}): ${parallelOf(s, factory)} at a time, ${workingIn(s, P, factory).length} working`,
+        );
+        itemLines(list);
+      }
     }
     for (const x of held)
       console.log(

@@ -116,7 +116,7 @@ export function Floor({ factory }: { factory: string }) {
   };
 
   return (
-    <Shell page={page} title="Factory" crumbs={[{ label: "Factory" }]} full>
+    <Shell page={page} title="Factory" crumbs={[{ label: "Factory" }]}>
       {(view) => {
         const opened = view.state?.items.find((item) => item.id === sheet);
         const mine = waitingCount(view);

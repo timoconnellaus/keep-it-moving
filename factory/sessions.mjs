@@ -191,6 +191,29 @@ export function lastContext(file) {
   return null;
 }
 
+// A session's first-turn context (issue #166): the first assistant message's input, cache reads
+// and cache writes, what the session started with before it did anything. Null with no transcript
+// or no assistant message with usage.
+export function firstContext(file) {
+  if (!file || !existsSync(file)) return null;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const u = m?.message?.usage;
+    if (m?.type !== "assistant" || !u) continue;
+    return (
+      (u.input_tokens ?? 0) +
+      (u.cache_read_input_tokens ?? 0) +
+      (u.cache_creation_input_tokens ?? 0)
+    );
+  }
+  return null;
+}
+
 // When a builder is launched again for the same item (a bounce, CI comments), its last session
 // is resumed if it ended small and recently: under RESUME_UNDER tokens of context, and spoke
 // within RESUME_WITHIN (the prompt cache lives an hour; past it, a resume writes the whole context
@@ -203,6 +226,37 @@ export function resumable(context, { now = Date.now() } = {}) {
     context.tokens < RESUME_UNDER &&
     now - Date.parse(context.at) < RESUME_WITHIN
   );
+}
+
+// How a rebuild (a builder launched again for an item with a builder session already) starts
+// (README.md, "A bounced builder resumes when it can"). The resume trial: on an item's first
+// rebuild (no `rebuild` entry in its history yet), an item whose id number is even starts fresh
+// from notes.md even when its last session is resumable, so the measures can compare resumed
+// and fresh rebuilds. Otherwise it resumes when `resumable`, else starts fresh. `why` says the
+// path, for the item's history.
+export const REBUILD_EVENT = "rebuild";
+export function idNumber(id) {
+  const digits = String(id ?? "").replace(/\D/g, "");
+  return digits ? Number(digits) : null;
+}
+export function rebuildPath(
+  item,
+  context,
+  { trial = true, now = Date.now() } = {},
+) {
+  const first = !(item?.history ?? []).some((h) => h.event === REBUILD_EVENT);
+  const n = idNumber(item?.id);
+  if (trial && first && n !== null && n % 2 === 0)
+    return { resume: false, why: "resume trial", trial: true };
+  if (resumable(context, { now }))
+    return { resume: true, why: "resumable", trial: false };
+  const k = (t) => `${Math.round(t / 1000)}k`;
+  const why = !context
+    ? "no transcript of its last session"
+    : context.tokens >= RESUME_UNDER
+      ? `its last session is too big (${k(context.tokens)} of context, over ${k(RESUME_UNDER)})`
+      : `its last session last spoke too long ago (${context.at})`;
+  return { resume: false, why, trial: false };
 }
 
 // A record's line in `factory status <id>`.

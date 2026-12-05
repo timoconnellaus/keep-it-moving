@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { scene } from "./factory-scene.js";
 import { CLI, KIM_HOME, REPO, kim, kimEnv } from "./helpers.js";
+import { below, inside } from "./measure.js";
 
 // Issue #24: a session's page reads like a chat. A real `kim factory relay` runs a stand-in
 // Claude (e2e/stand-in-claude.mjs); the test plays Orca, telling the stand-in what Claude prints
@@ -74,22 +75,6 @@ const typed = (text: string): Line => ({
 
 // The element sits in the bottom of the window: wholly on screen, its bottom edge below 60% of
 // the height. toBeInViewport passes a box that is only partly on screen.
-// One element sits wholly below another (a call's output under its command).
-async function below(upper: Locator, lower: Locator) {
-  const top = (await upper.boundingBox())!;
-  const under = (await lower.boundingBox())!;
-  expect(under.y).toBeGreaterThanOrEqual(top.y + top.height - 1);
-}
-
-// One element sits inside another's box (a checklist's last item inside its step).
-async function inside(inner: Locator, outer: Locator) {
-  const box = (await inner.boundingBox())!;
-  const frame = (await outer.boundingBox())!;
-  expect(box.y).toBeGreaterThanOrEqual(frame.y);
-  expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
-  expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
-}
-
 async function docked(page: Page, element: Locator) {
   await expect(async () => {
     const box = (await element.boundingBox())!;

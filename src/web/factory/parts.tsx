@@ -19,7 +19,10 @@ import {
   itemUrl,
   itemUsage,
   lineView,
+  parallelPreview,
+  parallelView,
   safeHref,
+  type ParallelView,
   stageLists,
   stagesUrl,
   stepsBuiltWords,
@@ -128,8 +131,6 @@ export function Shell({
   page,
   title,
   crumbs,
-  wide = false,
-  full = false,
   children,
 }: {
   page: FactoryPage;
@@ -137,9 +138,6 @@ export function Shell({
   title: string;
   /** After the project: the last one is this page. */
   crumbs: Crumb[];
-  wide?: boolean;
-  /** The page fills the window: no centred card (the floor). */
-  full?: boolean;
   children: (view: FactoryView) => ReactNode;
 }) {
   const { view, problem, gone } = page;
@@ -150,7 +148,8 @@ export function Shell({
   const name = view ? (view.project?.name ?? view.title) : "";
   return (
     <div
-      className={`home-page${wide ? " factory-wide" : ""}${full ? " factory-full" : ""}`}
+      // Every factory page fills the window, as the floor does (owner, 2026-12-05).
+      className="home-page factory-full"
     >
       <header className="top-bar has-crumbs">
         <a href="/" className="top-bar-brand" aria-label="Keep it moving: home">
@@ -329,6 +328,232 @@ export function DeployBanner({ view }: { view: FactoryView }) {
   );
 }
 
+/**
+ * The number of items the factory works at once, in the line row: a field
+ * with − and + (Enter or Set saves it, 1 to 10), what saving would do, what
+ * the factory hasn't taken yet, and while more run than the number, how many
+ * must finish before a new one starts.
+ */
+function ParallelControl({
+  view,
+  lineRunning,
+}: {
+  view: FactoryView;
+  lineRunning: boolean;
+}) {
+  const parallel = parallelView(view);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [sent, setSent] = useState<number | null>(null);
+  const [refused, setRefused] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fieldId = useId();
+  const ownerAt = view.ownerParallel?.at ?? null;
+  const wanted = parallel?.wanted ?? null;
+  // The view caught up with what was sent: the field shows the view again.
+  useEffect(() => setSent(null), [ownerAt, wanted]);
+  if (!parallel) return null;
+
+  // Sent, but the view hasn't brought it back yet.
+  const unseen = sent !== null && view.ownerParallel?.to !== sent ? sent : null;
+  const base = unseen ?? parallel.wanted;
+  const shown = draft ?? String(base);
+  const typed = /^\s*\d+\s*$/.test(shown) ? Number(shown) : null;
+  const valid = typed !== null && typed >= 1 && typed <= 10;
+  const dirty = draft !== null && draft.trim() !== String(base);
+  const reset = () => {
+    setDraft(null);
+    setRefused(false);
+    setError("");
+  };
+  const save = async () => {
+    if (!dirty) return reset();
+    if (!valid) return setRefused(true);
+    setRefused(false);
+    setError("");
+    setBusy(true);
+    try {
+      await send(view.id, "POST", "parallel", { to: typed });
+      setSent(typed);
+      setDraft(null);
+    } catch (failure) {
+      const message =
+        failure instanceof Error ? failure.message : String(failure);
+      setError(
+        /^Can't reach|^HTTP 5/.test(message)
+          ? `kim couldn't be reached, so the number is still ${parallel.wanted}. Try again.`
+          : message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const step = (by: number) => {
+    const from = typed ?? parallel.wanted;
+    const to = Math.min(10, Math.max(1, from + by));
+    setRefused(false);
+    setDraft(String(to));
+  };
+  const preview =
+    dirty && valid && !refused
+      ? parallelPreview(parallel, typed!, lineRunning)
+      : null;
+  const waitingFor = unseen === null ? parallel.pending : null;
+
+  return (
+    <>
+      <span className="par">
+        <label htmlFor={fieldId}>At a time</label>
+        <span className={`stepper${refused ? " bad" : ""}`}>
+          <button
+            type="button"
+            aria-label="One fewer"
+            disabled={busy || (typed !== null && typed <= 1)}
+            onClick={() => step(-1)}
+          >
+            −
+          </button>
+          <input
+            id={fieldId}
+            inputMode="numeric"
+            autoComplete="off"
+            value={shown}
+            maxLength={4}
+            aria-invalid={refused || undefined}
+            aria-describedby={refused ? `${fieldId}-refused` : undefined}
+            onChange={(event) => {
+              setRefused(false);
+              setDraft(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void save();
+              } else if (event.key === "Escape") reset();
+            }}
+          />
+          <button
+            type="button"
+            aria-label="One more"
+            disabled={busy || (typed !== null && typed >= 10)}
+            onClick={() => step(1)}
+          >
+            +
+          </button>
+        </span>
+        {refused && (
+          <span className="par-err" id={`${fieldId}-refused`} role="alert">
+            1 to 10
+          </span>
+        )}
+        {dirty ? (
+          <span className="par-act">
+            <button
+              type="button"
+              className="pbtn on"
+              disabled={busy}
+              onClick={() => void save()}
+            >
+              Set
+            </button>
+            <button type="button" className="skip" onClick={reset}>
+              Cancel
+            </button>
+          </span>
+        ) : (
+          waitingFor !== null && (
+            <span className="par-wait" role="status">
+              <span
+                className={`agent-dot${lineRunning ? " busy" : ""}`}
+                aria-hidden="true"
+              />
+              <span>
+                <b>
+                  {parallel.now} → {waitingFor}
+                </b>
+                , waiting for the factory
+              </span>
+            </span>
+          )
+        )}
+      </span>
+      {preview ? (
+        <p className="line-note" role="status">
+          <span>
+            <b>{preview.lead}</b>
+            {preview.rest}
+          </span>
+        </p>
+      ) : (
+        <ParallelNotes
+          parallel={parallel}
+          waitingFor={dirty ? null : waitingFor}
+          lineRunning={lineRunning}
+        />
+      )}
+      {error && (
+        <span className="line-error" role="alert">
+          {error}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** What the factory does about the number: draining, waiting, or held by the machine. */
+function ParallelNotes({
+  parallel,
+  waitingFor,
+  lineRunning,
+}: {
+  parallel: ParallelView;
+  waitingFor: number | null;
+  lineRunning: boolean;
+}) {
+  const notes: ReactNode[] = [];
+  if (parallel.draining !== null)
+    notes.push(
+      <>
+        <b>
+          {parallel.running} running, {parallel.now} at a time:
+        </b>{" "}
+        no new items until {parallel.draining} finish. Nothing is stopped.
+      </>,
+    );
+  else if (waitingFor !== null && !lineRunning)
+    notes.push(
+      <>
+        Nothing starts while the line is stopped. It fills to {waitingFor} when
+        it runs again.
+      </>,
+    );
+  else if (waitingFor !== null && waitingFor < parallel.running)
+    notes.push(
+      <>
+        <b>Nothing is stopped.</b> The {parallel.running} running carry on.
+      </>,
+    );
+  if (parallel.machineCap !== null)
+    notes.push(
+      <>
+        <b>
+          This machine allows {parallel.machineCap} session
+          {parallel.machineCap === 1 ? "" : "s"} at once,
+        </b>{" "}
+        so {parallel.machineCap} run at a time, not {parallel.wanted}.
+      </>,
+    );
+  return (
+    <>
+      {notes.map((note, index) => (
+        <p key={index} className="line-note" role="status">
+          <span>{note}</span>
+        </p>
+      ))}
+    </>
+  );
+}
+
 export function LineBar({ view }: { view: FactoryView }) {
   const line = lineView(view);
   const [asking, setAsking] = useState(false);
@@ -366,8 +591,9 @@ export function LineBar({ view }: { view: FactoryView }) {
   const waiting = view.waiting.length;
   const working = view.line.working;
   const stopped = line.state === "stopped" || line.pending === "stopped";
+  const pendingParallel = parallelView(view)?.pending ?? null;
   const detail = [
-    `${view.line.parallel} at a time`,
+    pendingParallel === null ? `${view.line.parallel} at a time` : null,
     working === null
       ? null
       : working === 0
@@ -391,6 +617,7 @@ export function LineBar({ view }: { view: FactoryView }) {
         />
         {line.word}
       </span>
+      <ParallelControl view={view} lineRunning={line.wanted === "running"} />
       <span className="line-detail">{detail}</span>
       {machine && <span className="line-machine">{machine}</span>}
       {line.reason && <span className="line-reason">{line.reason}</span>}

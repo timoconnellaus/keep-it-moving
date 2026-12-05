@@ -11,6 +11,8 @@
 // that waits on something outside the specs (the owner's agreement, a client) is blocked, and so
 // is every step that needs it: nothing is pulled for a blocked step.
 
+import { issueOrder } from "./blockers.mjs";
+
 const key = (stage, step) => `${stage}.${step}`;
 
 // The ranking with started stages first. `started` is a set of stage numbers.
@@ -171,7 +173,9 @@ function needsIn(text) {
 // An engine item's title set against the unfinished items' (issue #130): work another item is
 // already doing shows in a shared word, and the filer says they checked by naming its issue.
 const STOP_WORDS = new Set(
-  "factory item session issue when only with that from into".split(" "),
+  "factory item session issue main station when only with that from into".split(
+    " ",
+  ),
 );
 
 // The singulars a word may be the plural of, itself included.
@@ -246,6 +250,80 @@ export function parseNeeds(body) {
   return [...out.values()];
 }
 
+// A screens issue's `## Data` section (issue #136): one list item per piece of data its page
+// shows, each ending in where main has it (`on main: <repo path>`, bare or in backticks) or the
+// issue that will record it (`Needs: #<n>`). The section runs from its heading to the next `## `
+// (or `# `) heading. Returns null when there is no section, else its list items as
+// { text, onMain? , needs? }. A list item's `Needs: #<n>` ends the line, so it is never read as a
+// stage `Needs:` line (parseNeeds reads only lines that start with it).
+const DATA_HEADING = /^\s{0,3}##\s+data\s*#*\s*$/i;
+const SECTION_END = /^\s{0,3}#{1,2}\s/;
+const DATA_ITEM = /^\s*[-*]\s+(.*\S)\s*$/;
+const ON_MAIN = /\bon main:\s*(`?)(?:\.\/)?([^\s`]+?)\1\s*[.,;]?\s*$/i;
+const DATA_NEEDS = /\bneeds:\s*#(\d+)\s*[.,;]?\s*$/i;
+export function parseData(body) {
+  const lines = String(body ?? "").split(/\r?\n/);
+  const at = lines.findIndex((l) => DATA_HEADING.test(l));
+  if (at < 0) return null;
+  const out = [];
+  for (const line of lines.slice(at + 1)) {
+    if (SECTION_END.test(line)) break;
+    const li = DATA_ITEM.exec(line);
+    if (!li) continue;
+    const text = li[1];
+    const main = ON_MAIN.exec(text);
+    const needs = DATA_NEEDS.exec(text);
+    out.push({
+      text,
+      ...(main
+        ? { onMain: main[2] }
+        : needs
+          ? { needs: Number(needs[1]) }
+          : {}),
+    });
+  }
+  return out;
+}
+
+// Why a screens issue can't be added or started for its `## Data` section, or null when every line
+// says where its data is. `onMain(path)` says whether the path is a file on origin/<main> (it
+// throws when main can't be read); `issueExists(n)` whether issue n exists. Proves each piece of
+// data was accounted for and the named file exists, not that the file records the value.
+export function dataProblem(
+  issue,
+  body,
+  { onMain, issueExists, mainBranch = "main" },
+) {
+  const lines = parseData(body);
+  if (!lines?.length)
+    return `issue ${issue} is a screens issue with ${lines ? "an empty" : "no"} ## Data section: add a ## Data section to the issue, one list item per piece of data its page shows, each ending "on main: <repo path>" (check main has it first) or "Needs: #<n>" (the issue that will record it)`;
+  const problems = [];
+  for (const l of lines) {
+    if (l.onMain !== undefined) {
+      let has;
+      try {
+        has = onMain(l.onMain);
+      } catch (err) {
+        return `issue ${issue}'s ## Data section can't be checked yet: origin/${mainBranch} wasn't read (${err.message}). Try again once it can be read`;
+      }
+      if (!has)
+        problems.push(
+          `"${l.text}": ${l.onMain} is not a file on origin/${mainBranch}`,
+        );
+    } else if (l.needs !== undefined) {
+      if (l.needs === Number(issue))
+        problems.push(`"${l.text}": #${l.needs} is this issue itself`);
+      else if (!issueExists(l.needs))
+        problems.push(`"${l.text}": #${l.needs} is not an issue`);
+    } else
+      problems.push(
+        `"${l.text}": it ends in neither "on main: <path>" nor "Needs: #<n>"`,
+      );
+  }
+  if (!problems.length) return null;
+  return `issue ${issue}'s ## Data section doesn't say where each piece of data its page shows is:\n${problems.map((p) => `  - ${p}`).join("\n")}\nFile the work that records the data as its own item first, then end the line "Needs: #<n>" with its issue (or "on main: <path>" once main has it).`;
+}
+
 // Which of an issue's needs aren't built yet (`waits`), which name a step or stage no spec has
 // (`unknown`), and which are lines that can't be read (`unreadable`), against the stages as
 // `stages.read` reports them on the main branch. A whole stage waits while any step of it is
@@ -304,6 +382,27 @@ export function waitsOn(needs, stages) {
   );
 }
 
+// A stage step's spec as the stages report it (`stages.read`), or null: the step `step` of stage
+// `stage`.
+export function stepOf(stages, stage, step) {
+  return (
+    (stages ?? [])
+      .find((x) => x.stage === Number(stage))
+      ?.steps?.find((x) => String(x.id) === String(step)) ?? null
+  );
+}
+
+// A stage step's needs (its spec's `needs`), each with the words the owner reads ("39.4") when
+// the reader gave none.
+export function stepNeeds(stages, stage, step) {
+  return (stepOf(stages, stage, step)?.needs ?? []).map((n) => ({
+    ...n,
+    raw:
+      n.raw ??
+      (n.step === undefined ? `stage ${n.stage}` : `${n.stage}.${n.step}`),
+  }));
+}
+
 // The factory's plan (issue #48 adds the waits): which queued items and open issues wait on a
 // step not yet built (`waits`, by item id, in words), and the pulls with the steps they wait on
 // pulled forward for them. `issues` are the open factory issues not yet items, as
@@ -321,11 +420,17 @@ export function planOf(
   const queued = Object.values(state.items ?? {}).filter(
     (i) => i.station === "queued",
   );
+  // A queued stage step waits on what its spec needs now (issue #43), as an issue waits on its
+  // Needs: line; when the stages weren't read there is nothing to check it against.
   for (const x of [
     ...queued.map((i) => ({
       id: i.id,
       issue: i.source?.issue,
-      needs: i.needs,
+      step: i.source?.stage !== undefined,
+      needs:
+        i.source?.stage !== undefined
+          ? stepNeeds(stages, i.source.stage, i.source.step)
+          : i.needs,
     })),
     ...issues
       .filter((x) => !state.items?.[`i${x.issue}`])
@@ -334,12 +439,106 @@ export function planOf(
     const w = waitsOn(x.needs, stages);
     if (!w) continue;
     waits[x.id] = w;
-    waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
+    // A step's own stage pulls what it needs (pulls, by the ranking); only issues are pulled for.
+    if (!x.step) waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
   }
+  // An issue with an open blocker on GitHub waits too (blockers.mjs, issue #70): a queued item
+  // from it, or the open issue not yet an item.
+  const links = issueOrder({
+    ...(state.issueBlocks ?? {}),
+    items: state.items,
+  });
+  const both = (a, b) => (a ? `${a}; ${b}` : b);
+  for (const i of queued)
+    if (i.source?.issue !== undefined && links.waits[i.source.issue])
+      waits[i.id] = both(waits[i.id], links.waits[i.source.issue]);
+  for (const [n, w] of Object.entries(links.waits))
+    if (!state.items?.[`i${n}`]) waits[`i${n}`] = both(waits[`i${n}`], w);
   const read = stages ?? [];
-  return { stages: read, ranking, pulls: pulls(read, ranking, waiting), waits };
+  return {
+    stages: read,
+    ranking,
+    pulls: pulls(read, ranking, waiting),
+    waits,
+    blockedBy: links.blockedBy,
+    cycles: links.cycles,
+    unblocks: links.unblocks,
+  };
 }
 
 // Who a step is pulled forward for, in words: a stage (a number) or an issue ("#720").
 export const pulledForLabel = (v) =>
   typeof v === "number" ? `stage ${v}` : `issue ${v}`;
+
+// An issue's examples (issue #47): the list items (`- `, `* `, `+ `, `1. `, `1) `) and headings
+// (`#` to `######`) whose text, after the bullet or number and any `**`, begins with "Given". Each
+// is { n, text }: n its place among the examples (the first is 1), text its
+// line plus the continuation lines up to the next list item, heading or blank line. Lines inside
+// a fenced code block are skipped.
+const EXAMPLE_START =
+  /^\s{0,3}(?:(#{1,6})\s+|([-*+])\s+|(\d{1,9})[.)]\s+)(.*)$/;
+const IS_GIVEN = /^(?:[*_]{1,3}\s*)?given\b/i;
+
+export function parseExamples(body) {
+  const lines = String(body ?? "").split(/\r?\n/);
+  const out = [];
+  let fence = null;
+  let current = null;
+  const close = () => {
+    if (current) out.push(current);
+    current = null;
+  };
+  for (const line of lines) {
+    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length)
+        fence = null;
+      continue;
+    }
+    if (f) {
+      close();
+      fence = f[1];
+      continue;
+    }
+    if (!line.trim()) {
+      close();
+      continue;
+    }
+    const m = EXAMPLE_START.exec(line);
+    if (m) {
+      close();
+      const text = m[4].replace(/\s#+\s*$/, "");
+      if (IS_GIVEN.test(text.trim()))
+        current = { n: out.length + 1, text: text.trim() };
+      continue;
+    }
+    if (current) current.text += ` ${line.trim()}`;
+  }
+  close();
+  return out;
+}
+
+// Why an issue's examples don't pass (issue #47): fewer than 5, more than 15, or one without a
+// "when" or a "then" after its "Given". null when they pass.
+export function examplesProblem(issue, body) {
+  const examples = parseExamples(body);
+  const k = examples.length;
+  if (k < 5)
+    return `issue ${issue} has ${k} examples; 5 to 15 are needed, each a list item or heading with a given, a when and a then: agree them with the owner at intake (the coordinator's brief, Intake)`;
+  if (k > 15)
+    return `issue ${issue} has ${k} examples, too many for one item: split it into items of 5 to 15`;
+  const bad = [];
+  for (const e of examples) {
+    const after = e.text.replace(IS_GIVEN, "");
+    const lacks = ["when", "then"].filter(
+      (w) => !new RegExp(`\\b${w}\\b`, "i").test(after),
+    );
+    if (lacks.length)
+      bad.push(
+        `example ${e.n} has no ${lacks.map((w) => `"${w}"`).join(" and no ")}`,
+      );
+  }
+  if (bad.length)
+    return `issue ${issue}'s ${bad.join("; ")}: write each as "Given …, when …, then …"`;
+  return null;
+}

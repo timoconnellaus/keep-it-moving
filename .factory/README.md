@@ -27,11 +27,31 @@ private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hi
 `~/.keep-it-moving-factory/`, and the heartbeat runs as the launchd agent
 `dev.factory.keep-it-moving`. The role briefs are in [`roles/`](roles/).
 
+bun installs the dependencies (`bun.lock`, issue #219) and Node runs everything. An item's
+workspace is made with `orca worktree create --setup run`, which runs `orca.yaml`'s setup:
+`bun install --frozen-lockfile`, cloned from bun's one global cache. A scenario run's clean
+checkout installs the same way (`commands.install`). Add or change a dependency with `bun add`, and
+commit `bun.lock`.
+
 ## What done means here
 
 - **Before a builder or CI fixer finishes:** `npm run typecheck`, `npm run lint`,
-  `npm run format:check`, `npm test` and `npm run build` pass. These are CI's checks
-  (`.github/workflows/ci.yml`). Format what you change with `npx prettier --write <files>`.
+  `npm run format:check`, `npm test` and `npm run build` pass. A session runs the test files it
+  works on, in the foreground with a timeout, and leaves the rest to the check before `built`;
+  it never polls a background run (issue #209). These are CI's checks
+  (`.github/workflows/ci.yml`), on the Node major in `.nvmrc` (both CI jobs read it): run them on
+  that Node, as your prompt says (`PATH=<its bin>:$PATH npm test`); the scenario runs and the
+  checks before `built` use it too. Format what you change with `npx prettier --write <files>`.
+- **The factory's check before `built`** (`checks.built` in the config, issue #100) runs
+  `npm run typecheck` and `npm run lint` every time, then `npm test`'s two halves, each in a heavy
+  slot and only when the branch changes what it covers (#215, #218): `npm run test:factory` for
+  `factory/`, `.factory/`, `.github/`, `.nvmrc` and package.json, and `npx vitest run` (which
+  starts Chrome) for anything else but Markdown outside `skills/`. A change to the engine alone
+  never starts Chrome; the vitest tests that read the engine are left to CI. They run in the
+  item's workspace, under the factory's checks sandbox, where the CLI tests can run. In a session's own sandbox they can't (tsx
+  can't make its IPC pipe), so failures there are expected and settle nothing: the check is the
+  authority, and its refusal is a real failure to fix. `factory/kim-built-checks.test.mjs` tests
+  it; `KIM_CHECKS_SUITE=1` runs its slow part, the whole suite on a clean checkout.
 - **A change a person sees in the web app** has an e2e journey (README, "End-to-end tests"): one
   `e2e/<journey>.spec.ts` per thing a person does, tagged `@phone` only where the phone layout
   differs. Run it with `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`; Chromium can't start in a session's sandbox. Each run gets its own `E2E_PORT`.
@@ -59,17 +79,20 @@ An item may change the engine itself (`factory/`). Take care:
 - **One engine serves every project on the machine**, Composable OS included. A change to
   `factory/` must keep every project's config working, and `factory/project.mjs` validates them.
 - **The live factory runs from this repository.** The engine runs from the copy `factory install`
-  made from the main checkout, so a merged engine change takes effect when that is run again. The
-  config and role briefs are read from the installed checkout, so they apply as soon as it pulls
-  `main`. A broken engine stops every project's line: test it (`npm run test:factory`) and say in
-  the PR what the owner must reinstall.
+  made, and the heartbeat keeps it on `main`'s: a merged engine change is installed by the next
+  reconcile once `npm run test:factory` passes on `main` (the engine's README, "The engine stays
+  on main's"). If they fail, nothing is installed, the line stops and no session starts until a
+  fixed `main` passes. The config and role briefs are read from the installed checkout, so they
+  apply as soon as it pulls `main`. Test an engine change (`npm run test:factory`), and say in the
+  PR whether the owner must still run `factory install` (a change to the launchd agent, which the
+  heartbeat's reinstall leaves alone).
 
 ## Deploys
 
 Merging does not deploy. A merged item waits for a deploy the owner presses, and no session deploys
 on its own. The engine can hold merged items at its Deployable station and run the deploy itself
 when the owner presses Deploy on kim's floor (the engine's README, "Deploys"), once the config says
-how: `deploy: { run: "npm ci && npm run deploy" }` (build, then `wrangler deploy`, from a clean
+how: `deploy: { run: "bun install --frozen-lockfile && npm run deploy" }` (build, then `wrangler deploy`, from a clean
 checkout of `main`). The config doesn't set it yet: an engine from before Deployable refuses a
 config with `deploy`, so add it only after `factory install` has run with that engine. Until then,
 once the owner says go, the coordinator runs `npm run deploy` from an up-to-date `main`.

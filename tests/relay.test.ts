@@ -567,7 +567,8 @@ describe("kim factory relay", () => {
       socket.messages().filter((message) => message.type === "lines");
     expect(lines()).toEqual([]);
     r.user("again");
-    await until(() => r.out().includes("You said: again"));
+    // The turn's result line, the last of the lines the snapshot is to catch.
+    await until(() => r.out().includes('"result":"You said: again"'));
     // The owner's snapshot ends at line 4: the next turn's lines come first.
     socket.tell({ type: "watch", on: true, from: 4 });
     await until(() => lines().length > 0);
@@ -591,7 +592,7 @@ describe("kim factory relay", () => {
     socket.tell({ type: "watch", on: false });
     const count = lines().length;
     r.user("fourth");
-    await until(() => r.out().includes("You said: fourth"));
+    await until(() => r.out().includes('"result":"You said: fourth"'));
     await new Promise((done) => setTimeout(done, 30));
     expect(lines().length).toBe(count);
     r.stdin.end();

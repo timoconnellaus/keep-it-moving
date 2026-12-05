@@ -301,6 +301,48 @@ describe("the owner's inputs", () => {
     });
   });
 
+  it("sends the owner's number at a time to the engine, and refuses one outside 1 to 10", async () => {
+    const { call, create, pushExample } = setup();
+    const id = await create();
+    await pushExample(id);
+    const before = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(before.ownerParallel).toBeNull();
+    expect(before.line.parallelSince).toBeNull();
+    for (const to of [0, 11, "5", 2.5, undefined]) {
+      const refused = await call(
+        "POST",
+        `/api/browser/factories/${id}/parallel`,
+        to === undefined ? {} : { to },
+      );
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toEqual({ error: "1 to 10" });
+    }
+    expect(
+      (await call("GET", `/api/sessions/factories/${id}/events`)).json().events,
+    ).toEqual([]);
+    const first = await call("POST", `/api/browser/factories/${id}/parallel`, {
+      to: 4,
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ to: 4 });
+    expect(Date.parse(first.json().at)).not.toBeNaN();
+    await call("POST", `/api/browser/factories/${id}/parallel`, { to: 6 });
+    const { events } = (
+      await call("GET", `/api/sessions/factories/${id}/events`)
+    ).json();
+    expect(
+      events.map((event: { type: string; payload: unknown }) => [
+        event.type,
+        event.payload,
+      ]),
+    ).toEqual([
+      ["parallel.changed", { to: 4 }],
+      ["parallel.changed", { to: 6 }],
+    ]);
+    const view = (await call("GET", `/api/browser/factories/${id}`)).json();
+    expect(view.ownerParallel).toMatchObject({ to: 6 });
+  });
+
   it("collects walkthrough comments into one decision the owner can undo", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const { call, create, pushExample } = setup();
@@ -1022,6 +1064,32 @@ describe("an encrypted factory", () => {
     for (const gate of state.gates)
       for (const round of gate.mockup?.rounds ?? [])
         for (const option of round.options) option.blob = blob;
+    // The Backlog: an open issue and a stages project's ready step, whose
+    // kind and step id are sealed with the text.
+    state.backlog = [
+      {
+        issue: 61,
+        title: "Backlog rows wrap their long titles",
+        kind: "bug",
+        screens: true,
+        mockupAgreed: false,
+        waits: "waits on #70",
+        url: "https://github.com/example/app/issues/61",
+        stage: null,
+        step: null,
+      },
+      {
+        issue: null,
+        title: "Seed the demo catalogue",
+        kind: "step",
+        screens: false,
+        mockupAgreed: false,
+        waits: null,
+        url: null,
+        stage: "s2",
+        step: "s2-catalogue",
+      },
+    ];
     const sealed = await mapText(state, (text) => seal(key, text));
     const pushed = await call(
       "PUT",
@@ -1032,6 +1100,8 @@ describe("an encrypted factory", () => {
     const rows = JSON.stringify(sql.all("SELECT * FROM factories"));
     expect(rows).not.toContain("Quote templates");
     expect(rows).not.toContain("Composable OS");
+    expect(rows).not.toContain("Backlog rows wrap");
+    expect(rows).not.toContain("s2-catalogue");
     expect(rows).not.toContain("Send back to build");
     expect(rows).toContain("send-back");
     // A decision's comment is sealed too.

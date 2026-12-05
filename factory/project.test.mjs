@@ -183,8 +183,13 @@ test("checks.built: a list of { run, fix }, none by default, each problem named 
       },
     }).checks.built,
     [
-      { run: "vitest run api.test.ts", fix: "npm run api" },
-      { run: "npm run lint", fix: null },
+      {
+        run: "vitest run api.test.ts",
+        fix: "npm run api",
+        slot: null,
+        paths: null,
+      },
+      { run: "npm run lint", fix: null, slot: null, paths: null },
     ],
   );
   const err = (checks) => {
@@ -206,6 +211,58 @@ test("checks.built: a list of { run, fix }, none by default, each problem named 
   assert.match(many, /checks\.built\[0\]\.run must be a shell command/);
   assert.match(many, /checks\.built\[1\]\.fix must be a shell command/);
   assert.match(many, /checks\.built\[1\]\.when is not a setting/);
+});
+
+test("checks.built: a check may name its pool (one the machine or the config's run knows) and the paths it covers", () => {
+  const engine = process.env.FACTORY_ENGINE_HOME;
+  process.env.FACTORY_ENGINE_HOME = tmp("checks-pools");
+  try {
+    const base = {
+      name: "a",
+      repo: "me/a",
+      paths: { state: "/s", home: "/h" },
+    };
+    const [unit, gpu] = validate({
+      ...base,
+      run: { train: { run: ["npm", "run", "train"], slot: "gpu" } },
+      checks: {
+        built: [
+          { run: "npm test", slot: "heavy", paths: /^src\//g },
+          { run: "npm run train", slot: "gpu" },
+        ],
+      },
+    }).checks.built;
+    assert.equal(unit.slot, "heavy");
+    // A global flag would make test() remember where it stopped: it is dropped.
+    assert.equal(unit.paths.flags, "");
+    assert.ok(unit.paths.test("src/a.ts") && unit.paths.test("src/a.ts"));
+    assert.equal(gpu.slot, "gpu");
+    assert.equal(gpu.paths, null);
+    const err = (built) => {
+      try {
+        validate({ ...base, checks: { built } });
+      } catch (e) {
+        assert.ok(e instanceof ConfigError);
+        return e.message;
+      }
+      assert.fail("expected a ConfigError");
+    };
+    assert.match(
+      err([{ run: "npm test", slot: "hevy" }]),
+      /checks\.built\[0\]\.slot must name a pool \(pools: browser, heavy; got "hevy"\)/,
+    );
+    assert.match(
+      err([{ run: "npm test", slot: 3 }]),
+      /checks\.built\[0\]\.slot must name a pool/,
+    );
+    assert.match(
+      err([{ run: "npm test", paths: ["src/"] }]),
+      /checks\.built\[0\]\.paths must be a regular expression/,
+    );
+  } finally {
+    if (engine === undefined) delete process.env.FACTORY_ENGINE_HOME;
+    else process.env.FACTORY_ENGINE_HOME = engine;
+  }
 });
 
 test("loading: no config, a config that fails, and one with no default export each say so", async () => {
@@ -513,7 +570,12 @@ test("each role's effort and the sessions' skills and code mode come from the co
     retro: "low",
     reverify: "low",
   });
-  assert.deepEqual(c.sessions, { skills: null, codeMode: false });
+  assert.deepEqual(c.sessions, {
+    skills: null,
+    codeMode: false,
+    tools: {},
+    resumeTrial: true,
+  });
   const own = validate(
     {
       name: "kim",
@@ -531,6 +593,8 @@ test("each role's effort and the sessions' skills and code mode come from the co
   assert.deepEqual(own.sessions, {
     skills: ["write-extension"],
     codeMode: true,
+    tools: {},
+    resumeTrial: true,
   });
   assert.throws(
     () =>
@@ -566,4 +630,44 @@ test("plan.factor defaults to the engine's, takes a number above 0, and refuses 
     () => v({ ...base, plan: { rate: 1 } }, { root: "/r" }),
     /plan\.rate is not a setting/,
   );
+});
+
+test("sessions.tools: each role's tool list as given, {} when unset, anything else refused by name", async () => {
+  const tools = { verifier: ["Bash", "Read", "Grep", "Glob"], retro: ["Read"] };
+  const c = validate(
+    { name: "kim", repo: "me/kim", sessions: { tools } },
+    { root: "/r/kim" },
+  );
+  assert.deepEqual(c.sessions.tools, tools);
+  for (const bad of ["Bash", [1], [], { a: 1 }, ["Bash,Read"]])
+    assert.throws(
+      () =>
+        validate(
+          {
+            name: "kim",
+            repo: "me/kim",
+            sessions: { tools: { verifier: bad } },
+          },
+          { root: "/r/kim" },
+        ),
+      (e) =>
+        e instanceof ConfigError &&
+        /sessions\.tools\.verifier must be a list of tool names/.test(
+          e.message,
+        ),
+    );
+  assert.throws(
+    () =>
+      validate(
+        { name: "kim", repo: "me/kim", sessions: { tools: ["Bash"] } },
+        { root: "/r/kim" },
+      ),
+    /sessions\.tools/,
+  );
+  // This repository's own config narrows only the verifier.
+  const own = await loadProject(join(import.meta.dirname, ".."));
+  assert.deepEqual(own.sessions.tools, {
+    verifier: ["Bash", "Read", "Grep", "Glob"],
+  });
+  assert.equal(own.sessions.codeMode, true);
 });

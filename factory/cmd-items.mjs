@@ -1,14 +1,23 @@
 // The commands that move an item: start, launch, event.
 
+import { stationsOf } from "./factories.mjs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { factoryIssue, watchCi } from "./bot.mjs";
+import {
+  addBlocker,
+  keepBlockers,
+  linkWaits,
+  readBlockers,
+} from "./blockers.mjs";
 import { checkRefusal, runChecks } from "./checks.mjs";
-import { P, sh } from "./context.mjs";
+import { gh, P, sh } from "./context.mjs";
+import { EngineBehind, sessionBar } from "./engine-fresh.mjs";
 import {
   mockupRoundOf,
   openMockupGate,
   openWalkthroughGate,
+  pushKim,
 } from "./floor.mjs";
 import { launch, ROLE_EVENTS, ROLE_MODEL } from "./launch.mjs";
 import { budgetHold, print } from "./line.mjs";
@@ -21,26 +30,72 @@ import {
   TransitionError,
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
-import { waitsOn } from "./plan.mjs";
-import { issueNeeds, needsStages } from "./queue.mjs";
+import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
 import {
+  behindMain,
+  behindRefusal,
+  checkPr,
+  mergedMainSince,
+} from "./pr-check.mjs";
+import { examplesProblem, waitsOn } from "./plan.mjs";
+import {
+  dropIfClosed,
+  issueNeeds,
+  needsStages,
+  screensDataProblem,
+  specWaits,
+} from "./queue.mjs";
+import {
+  changedScenarioRefusal,
+  changedScenarios,
   interfaceProblem,
+  mapProblem,
+  overwrites,
   readManifest,
+  reservedRefusal,
   targetProblem,
   walkthroughProblem,
 } from "./scenarios.mjs";
-import { home, itemAt, load, paths, save } from "./store.mjs";
-import { adoptScenarios } from "./verify.mjs";
-import { findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
+import { home, itemAt, load, paths, save, shared } from "./store.mjs";
+import { takePoolSlot } from "./slots.mjs";
+import { recordAtStation } from "./times.mjs";
+import {
+  adoptScenarios,
+  ChangedScenarioError,
+  FormatError,
+  formatStoredScenarios,
+} from "./verify.mjs";
+import { cleanUp, findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
 
 export const itemCommands = {
   start(f) {
     const s = load();
     const item = s.items[f._[0]];
     if (!item) throw new Error(`no item ${f._[0]}`);
+    // No session on an engine main has moved past (issue #98): the item stays where it is, with
+    // no workspace.
+    const bar = f["dry-run"] ? null : sessionBar(s);
+    if (bar) throw new TransitionError(`${item.id} ${bar}`);
     // An issue that needs a step not yet built waits for it (issue #48): its needs are read
     // again from the issue, so an edited Needs: line counts.
     if (item.station === "queued" && item.source?.issue !== undefined) {
+      // An issue closed since it was queued has nothing left to build (issue #115): the item is
+      // dropped, with no workspace; when GitHub can't be read it isn't started.
+      // (Not with --no-gh: feed --no-gh passes it on.)
+      const { item: checked, error } = f["no-gh"]
+        ? { item }
+        : dropIfClosed(item);
+      if (error) throw new TransitionError(error);
+      if (checked !== item) {
+        const why = checked.history.at(-1).detail;
+        if (f["dry-run"])
+          return console.log(`would drop ${item.id}, not start it: ${why}`);
+        s.items[item.id] = checked;
+        save(s);
+        return console.log(
+          `${print(checked)}\n${item.id} isn't started: ${why}, so it is dropped`,
+        );
+      }
       const needs = issueNeeds(item.source.issue);
       if (needs) item.needs = needs;
       const waits = waitsOn(item.needs, needsStages());
@@ -48,6 +103,64 @@ export const itemCommands = {
         throw new TransitionError(
           `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
         );
+      // An issue blocked by another on GitHub waits for it to close (issue #70), from the links
+      // feed last read; --force starts it anyway.
+      const linked = linkWaits(s, item);
+      if (linked && !f.force)
+        throw new TransitionError(
+          `${item.id} ${linked}: it starts once they close (factory feed starts it then; --force starts it now)`,
+        );
+      // Its examples (issue #47), and a screens issue's ## Data section (issue #136), are read
+      // again from the issue, so a body edited since it was added counts. (With --no-gh, feed
+      // --no-gh, only a screens issue's body is read.)
+      if (!f["no-gh"] || item.screens) {
+        let body;
+        try {
+          ({ body } = JSON.parse(
+            gh([
+              "issue",
+              "view",
+              String(item.source.issue),
+              "--json",
+              "title,labels,body",
+            ]),
+          ));
+        } catch (err) {
+          throw new TransitionError(
+            `${item.id} can't start: issue ${item.source.issue} wasn't read, so its examples${item.screens ? " and ## Data section" : ""} can't be checked (${String(err.message).split("\n")[0]})`,
+          );
+        }
+        const examples = examplesProblem(item.source.issue, body);
+        if (examples) throw new TransitionError(examples);
+        const problem =
+          item.screens && screensDataProblem(item.source.issue, body);
+        if (problem) throw new TransitionError(problem);
+      }
+    }
+    // A stage step whose spec needs a step not yet built waits for it (issue #43), as an issue
+    // with a Needs: line does.
+    if (item.station === "queued" && item.source?.stage !== undefined) {
+      const waits = specWaits(item);
+      if (waits)
+        throw new TransitionError(
+          `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
+        );
+    }
+    // An item sent back to wait (needs-issue) whose workspace wasn't cleaned up yet loses it now,
+    // so it starts again from main.
+    if (
+      item.station === "queued" &&
+      item.worktree &&
+      !item.worktree.startsWith("<") &&
+      !f["dry-run"]
+    ) {
+      const cleaned = cleanUp(item);
+      if (cleaned.worktree)
+        throw new TransitionError(
+          `${item.id} can't start: its old workspace ${item.worktree} couldn't be removed`,
+        );
+      Object.assign(item, cleaned);
+      s.items[item.id] = item;
     }
     const branch = `factory/${item.id}`;
     let worktree = f.worktree;
@@ -82,6 +195,7 @@ export const itemCommands = {
     }
     s.items[item.id] = apply(item, {
       type: "start",
+      stations: stationsOf(P, item),
       branch,
       worktree: worktree ?? `<worktree for ${item.id}>`,
     });
@@ -140,6 +254,75 @@ export const itemCommands = {
       } catch {
         // Not a checkout: the hold keeps the item's last known commit.
       }
+    // A build with its own file at a scenario's target is refused while its session can still
+    // rename it: the scenario run would refuse it later, as a hold. So `--skip-checks` doesn't
+    // skip this.
+    if (
+      ["built", "fixed"].includes(type) &&
+      existsSync(join(paths.scenarios(id), "manifest.json"))
+    ) {
+      const taken = overwrites({
+        manifest: readManifest(id),
+        id,
+        sha:
+          f.sha ??
+          sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim(),
+        cwd: item.worktree,
+        own: item.scenarioFiles ?? [],
+      });
+      if (taken.length)
+        throw new TransitionError(reservedRefusal(id, type, taken));
+    }
+    // An adopted scenario file changes only through the contract (i186): the next verdict's
+    // adoption would copy the stored scenario over the branch's change. Refused, nothing saved.
+    if (
+      ["resolve", "built", "fixed"].includes(type) &&
+      item.scenarioFiles?.length
+    ) {
+      let sha = f.sha;
+      if (!sha && item.worktree && existsSync(item.worktree))
+        sha = sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
+      const changed = changedScenarios({
+        id,
+        scenarioFiles: item.scenarioFiles,
+        sha,
+        cwd: item.worktree,
+      });
+      if (changed.length)
+        throw new TransitionError(changedScenarioRefusal(id, type, changed));
+    }
+    // A build is of the main branch as it is now (i75): `built` is refused while origin/<main>
+    // has commits the built commit hasn't, with the count and the fix.
+    if (type === "built" && item.worktree && existsSync(item.worktree)) {
+      const sha =
+        f.sha ??
+        sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
+      const n = behindMain({ cwd: item.worktree, sha, main: P.mainBranch });
+      if (n)
+        throw new TransitionError(behindRefusal({ id, n, main: P.mainBranch }));
+    }
+    // The PR's body ends with the item's trailer and its head is the event's commit (issues
+    // #101, #110), or the event is refused while its session can still put it right.
+    const prNumber = f.pr ? Number(f.pr) : item.pr;
+    if (["built", "fixed"].includes(type) && prNumber) {
+      let sha = f.sha;
+      if (!sha && item.worktree && existsSync(item.worktree))
+        sha = sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
+      const problem = checkPr({ id, type, pr: prNumber, sha });
+      if (problem) throw new TransitionError(problem);
+    }
+    // A fix that merged main since the PR conflicted starts the conflict count again (#112).
+    const mergedMain =
+      type === "fixed" &&
+      !!item.conflictSha &&
+      !!item.worktree &&
+      existsSync(item.worktree) &&
+      mergedMainSince({
+        cwd: item.worktree,
+        from: item.conflictSha,
+        to: f.sha ?? "HEAD",
+        main: P.mainBranch,
+      });
     // Every scenario's file is the item's own (factory-<id>), so it never lands on the builder's.
     if (type === "contract-ok") {
       const m = existsSync(join(paths.scenarios(id), "manifest.json"))
@@ -157,6 +340,9 @@ export const itemCommands = {
       // The interface the examples assume goes to the builder and the verifier (i63).
       const missing = interfaceProblem(id);
       if (missing) throw new TransitionError(`not yet: ${missing}`);
+      // Nor may the map of the work weaken it (i161).
+      const weakened = mapProblem(id);
+      if (weakened) throw new TransitionError(`not yet: ${weakened}`);
     }
     // The contract tags the work (models.mjs): needed from its session the first time, optional
     // on a return from scenarios-wrong (the tag stands unless it gives a new one) and from the
@@ -172,6 +358,12 @@ export const itemCommands = {
           );
         work = { kind: f.kind, size: f.size };
       }
+      // The stored scenarios are formatted now, so the adopted copy is tidy (issue #123).
+      const failed = formatStoredScenarios(item);
+      if (failed)
+        throw new TransitionError(
+          `not yet: the format step failed on the scenario files (${P.commands.format}), so nothing was stored: fix what it reports in the scenarios and send contract-ok again.\n${failed}`,
+        );
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
@@ -220,6 +412,48 @@ export const itemCommands = {
         if (filed) issues = [filed];
       }
     }
+    // An issue that turns out to need another first (issue #70): the other is linked on GitHub as
+    // blocking it, and the item goes back to wait, re-fed once that closes. Nothing changes when
+    // the link can't be made.
+    let detail = words(f.detail);
+    if (type === "needs-issue") {
+      const raw = f._[2] ?? [f.issue ?? []].flat()[0];
+      const m = Number(String(raw ?? "").replace(/^#/, ""));
+      if (!Number.isInteger(m) || m <= 0)
+        throw new TransitionError(
+          "needs-issue needs the issue it waits on: factory event <id> needs-issue <n> [--detail ...] (file it first with gh issue create if it isn't an issue yet)",
+        );
+      const n = item.source?.issue;
+      if (m === n)
+        throw new TransitionError(`${id} can't wait on its own issue #${n}`);
+      apply(item, { type }); // refused here, before GitHub is touched, if it can't go back
+      try {
+        addBlocker(P.repo, n, m);
+      } catch (err) {
+        throw new TransitionError(
+          `#${m} couldn't be linked on GitHub as blocking #${n}, so ${id} stays at the contract: ${
+            String(err.stderr || err.message)
+              .trim()
+              .split("\n")[0]
+          }`,
+        );
+      }
+      const read = readBlockers(P.repo, n);
+      const was = s.issueBlocks?.issues?.[n];
+      keepBlockers(
+        s,
+        P.repo,
+        n,
+        read.entry ?? {
+          title: was?.title ?? item.title,
+          blockedBy: [
+            ...(was?.blockedBy ?? []).filter((b) => b.number !== m),
+            { number: m, state: "OPEN", repo: P.repo },
+          ],
+        },
+      );
+      detail = `waits on #${m}${detail ? `: ${detail}` : ""}`;
+    }
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
     let next = apply(item, {
       type,
@@ -231,7 +465,7 @@ export const itemCommands = {
             : ROLE_MODEL(item, "verifier"),
       sha: f.sha,
       pr: f.pr ? Number(f.pr) : undefined,
-      detail: words(f.detail),
+      detail,
       summary,
       repeat: f.repeat === true,
       class: cls,
@@ -240,6 +474,8 @@ export const itemCommands = {
       deploy: !!P.deploy,
       work,
       fixRounds: P.ci.fixRounds,
+      stations: stationsOf(P, item),
+      mergedMain,
     });
     // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
     if (work) {
@@ -266,6 +502,38 @@ export const itemCommands = {
       const failed = runChecks(P.checks.built, {
         cwd: item.worktree,
         home: home(),
+        main: P.mainBranch,
+        // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
+        // who waits, and the wait is the item's time at its station (times.mjs).
+        take: (pool, check) => {
+          const show = () => {
+            try {
+              pushKim(load());
+            } catch {
+              // pushKim logs its own failures.
+            }
+          };
+          const slot = takePoolSlot(pool, {
+            label: `${P.name} ${item.id} ${type} check: ${check.run}`,
+            state: load(),
+            waiting: show,
+          });
+          if (slot.waited) {
+            show();
+            recordAtStation(
+              shared(),
+              item.id,
+              "slot",
+              slot.waitedFrom,
+              slot.at,
+              {
+                pool,
+                run: check.run,
+              },
+            );
+          }
+          return slot;
+        },
       });
       if (failed) throw new TransitionError(checkRefusal(type, failed));
     }
@@ -278,7 +546,57 @@ export const itemCommands = {
       factory: type === "blocked" && cls === "factory" ? true : null,
       issue: issues[0] ?? null,
     });
-    if (type === "verify-pass") next = adoptScenarios(next);
+    // A format that fails on the adopted scenarios holds the item at verify, as a factory
+    // problem, with nothing committed (issue #123).
+    if (type === "verify-pass")
+      try {
+        next = adoptScenarios(next);
+      } catch (err) {
+        if (err instanceof ChangedScenarioError)
+          next = apply(item, {
+            type: "blocked",
+            class: "spec",
+            summary: err.message.slice(0, 500),
+            detail: err.output,
+            prevent:
+              "an adopted scenario file changed only through the contract (scenarios-wrong), the cause fixed elsewhere",
+          });
+        else if (!(err instanceof FormatError)) throw err;
+        else
+          next = apply(item, {
+            type: "blocked",
+            class: "factory",
+            summary: err.message.slice(0, 500),
+            detail: err.output,
+            prevent:
+              "the stored scenarios formatted at contract-ok, in a workspace whose format command runs",
+          });
+      }
+    // Other open PRs on the item's files (open-prs.mjs): one deleting or moving a file it changes
+    // holds it for the owner at verify; one only editing them is named in the verifier's prompt.
+    // gh failing doesn't refuse the event.
+    if (checked && next.station === "verify" && !next.waiting) {
+      const found = item.worktree
+        ? readOpenPrOverlaps(next, f.pr ? Number(f.pr) : (next.pr ?? null))
+        : { holds: [], edits: [] };
+      if (found.error) {
+        console.error(`(couldn't check the open PRs: ${found.error})`);
+        next = { ...next, openOverlaps: null };
+      } else {
+        next = {
+          ...next,
+          openOverlaps: found.edits.length ? found.edits : null,
+        };
+        if (found.holds.length)
+          next = apply(next, {
+            type: "open-pr-overlap",
+            reason: overlapReason(found.holds),
+            detail: found.holds
+              .map((h) => `#${h.pr} ${h.verb} ${h.files.join(", ")}`)
+              .join("; "),
+          });
+      }
+    }
     // The owner's gates open in kim; the push after this command shows them.
     if (next.waiting?.reason === "watch the walkthrough")
       next = { ...next, gate: openWalkthroughGate(s, next) };
@@ -302,8 +620,14 @@ export const itemCommands = {
       !["idle", null].includes(role(next)) &&
       !f["no-launch"]
     ) {
-      const l = launch(next);
-      console.log(`launched ${l.role} on ${l.model}`);
+      try {
+        const l = launch(next);
+        console.log(`launched ${l.role} on ${l.model}`);
+      } catch (err) {
+        // The event stands; its session starts once the engine is up to date (issue #98).
+        if (!(err instanceof EngineBehind)) throw err;
+        console.log(err.message);
+      }
     }
     if (next.station === "ci" && item.station !== "ci" && !f["no-launch"])
       watchCi(next);

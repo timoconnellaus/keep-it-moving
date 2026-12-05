@@ -198,6 +198,21 @@ test("factory and gh must be called plainly, so they run outside the sandbox", (
   );
   assert.match(compoundCall("gh pr checks 5 | grep fail"), /plain command/);
   assert.match(compoundCall("echo $(factory status)"), /plain command/);
+  // #242: a backtick or $( even inside quotes runs the call sandboxed.
+  assert.match(
+    compoundCall('factory event x verify-fail --detail "the \\`kind\\` enum"'),
+    /without backticks/,
+  );
+  assert.match(
+    compoundCall('factory event x blocked --detail "see $(date)"'),
+    /without backticks/,
+  );
+  assert.equal(
+    compoundCall(
+      "factory event x blocked --detail \"the 'kind' enum (line 467)\"",
+    ),
+    null,
+  );
   assert.match(compoundCall("factory status > out.txt"), /plain command/);
 });
 

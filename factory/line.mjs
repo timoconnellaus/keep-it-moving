@@ -2,19 +2,22 @@
 // checked as items move, launching the sessions of items that moved, and an item's status lines.
 
 import { overBudget } from "./budget.mjs";
+import { factoriesOf, factoryOf, parallelOf, workingIn } from "./factories.mjs";
 import { P } from "./context.mjs";
 import { launch } from "./launch.mjs";
 import {
   apply,
   behindLine,
   FINISHED,
+  order,
   role,
   waitingBehind,
 } from "./machine.mjs";
 import { workLine } from "./models.mjs";
 import { machineBusy } from "./project.mjs";
-import { readStages } from "./queue.mjs";
+import { readStages, stagePlan } from "./queue.mjs";
 import { save, sessionsCap, shared } from "./store.mjs";
+import { noteNoRoom } from "./times.mjs";
 import { workspaceCost } from "./tokens.mjs";
 
 // The items on the line: not yet merged or dropped. One merged and waiting to deploy is off it.
@@ -35,11 +38,35 @@ export const machineNow = (s) =>
     state: s,
   });
 
-// Why the line has no room for another item, or null when it has.
-export function noRoom(s) {
-  const busy = open(s).filter((i) => i.station !== "queued");
-  if (busy.length >= s.parallel)
-    return `At capacity (${busy.length}/${s.parallel}): ${busy.map((i) => i.id).join(", ")}`;
+// Why a factory has no room for another item (its working items, not queued and not finished,
+// are as many as its number at a time), or null when it has. A project with no factories.ts has
+// one, main, and says it as it always has: "At capacity (3/3): i1, i2, i3".
+export function factoryFull(s, factory) {
+  const busy = workingIn(s, P, factory);
+  const n = parallelOf(s, factory);
+  if (busy.length < n) return null;
+  const where = P?.factoriesFile ? ` in ${factory.id}` : "";
+  return `At capacity (${busy.length}/${n})${where}: ${busy.map((i) => i.id).join(", ")}`;
+}
+
+// Why an item can't start for its factory's room, or null when its factory has room.
+export const fullFor = (s, item) => factoryFull(s, factoryOf(P, item));
+
+// Why the line has no room for another item, or null when it has: every factory full (the one
+// named is the first queued item's, else the first factory), or the machine at its sessions.
+export function noRoom(s, plan = null) {
+  const factories = factoriesOf(P);
+  const full = factories.map((f) => factoryFull(s, f));
+  if (full.every(Boolean)) {
+    if (factories.length === 1) return full[0];
+    let first = null;
+    try {
+      first = nextQueued(s, plan ?? stagePlan(s));
+    } catch {
+      // No plan to read: the first factory is named.
+    }
+    return (first && fullFor(s, first)) ?? full[0];
+  }
   const cap = sessionsCap();
   const m = machineNow(s);
   if (m.busy >= cap)
@@ -50,6 +77,29 @@ export function noRoom(s) {
       .map(([name, n]) => `${name} ${n}`)
       .join(", ")}). factory sessions <n> changes it.`;
   return null;
+}
+
+// The item that would start next: the first in order among the queued items the stage plan
+// doesn't hold back, or null.
+export function nextQueued(s, plan = stagePlan(s)) {
+  const queued = open(s).filter(
+    (i) => i.station === "queued" && !plan.waits[i.id],
+  );
+  return order(queued, plan.ranking, plan.pulls, plan.unblocks)[0] ?? null;
+}
+
+// Keeps the time the next item waits for room (times.mjs, noteNoRoom): `full` is noRoom's reason,
+// or null when there is room (the wait, if any, ends now). Best effort: never stops the line.
+export function waitForRoom(s, full, plan = null) {
+  try {
+    const next =
+      full && s.line === "running"
+        ? (nextQueued(s, plan ?? stagePlan(s))?.id ?? null)
+        : null;
+    noteNoRoom(shared(), next, { reason: full ?? undefined });
+  } catch {
+    // A time that can't be kept never stops the line.
+  }
 }
 
 // A pool as the status line and `factory slots` print it: "heavy: 3 running, 1 waiting (3 at a time)".

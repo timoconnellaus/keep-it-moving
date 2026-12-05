@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
@@ -29,7 +30,7 @@ const skip = sandboxed ? false : "sandbox-exec can't run here";
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "checks-")));
 
-function setup({ station = "build", checks, extra = {} } = {}) {
+function setup({ station = "build", checks, source, extra = {} } = {}) {
   const base = tmp();
   const root = join(base, "repo");
   const hidden = join(base, "hidden");
@@ -43,6 +44,7 @@ function setup({ station = "build", checks, extra = {} } = {}) {
   repo: "me/checked",
   paths: { state: ${JSON.stringify(join(base, "state"))}, home: ${JSON.stringify(hidden)} },
   ${checks ? `checks: { built: ${JSON.stringify(checks)} },` : ""}
+  ${source ? `checks: { built: ${source} },` : ""}
 };
 `,
   );
@@ -195,3 +197,51 @@ test("the factory's hidden folder is closed to the checks", { skip }, () => {
   assert.doesNotMatch(r.stderr, /the hidden scenario/);
   assert.equal(p.state().station, "build");
 });
+
+test(
+  "a check takes its slot, and one whose paths the branch doesn't change is skipped, before built and fixed alike",
+  { skip },
+  () => {
+    for (const [station, event, extra] of [
+      ["build", ["built", "--pr", "5"], {}],
+      ["ci-fix", ["fixed"], { pr: 5, ciFixes: 1 }],
+    ]) {
+      const p = setup({
+        station,
+        extra,
+        source: `[
+          { run: "touch engine-ran", slot: "heavy", paths: /^factory\\// },
+          { run: "touch vitest-ran", slot: "heavy", paths: /^src\\// },
+          { run: "touch lint-ran" },
+        ]`,
+      });
+      const git = (...a) =>
+        execFileSync(
+          "git",
+          ["-c", "user.email=f@x", "-c", "user.name=f", ...a],
+          { cwd: p.worktree, stdio: "ignore" },
+        );
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      mkdirSync(join(p.worktree, "factory"));
+      writeFileSync(join(p.worktree, "factory", "engine.mjs"), "\n");
+      git("add", ".");
+      git("commit", "-qm", "engine only");
+      const r = p.factory(p.worktree, "event", "c1", ...event);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(
+        r.stdout,
+        /skipped check touch vitest-ran: the branch changes no file it covers/,
+      );
+      assert.ok(existsSync(join(p.worktree, "engine-ran")), station);
+      assert.ok(existsSync(join(p.worktree, "lint-ran")), station);
+      assert.ok(!existsSync(join(p.worktree, "vitest-ran")), station);
+      // The heavy slot it took is free again.
+      const slots = join(p.base, "engine", "heavy-slots");
+      assert.ok(existsSync(slots), "the check took a heavy slot");
+      assert.deepEqual(
+        readdirSync(slots).filter((f) => f.startsWith("slot-")),
+        [],
+      );
+    }
+  },
+);

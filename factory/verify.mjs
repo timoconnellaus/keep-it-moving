@@ -9,12 +9,15 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { P, ROOT, sh } from "./context.mjs";
 import { TransitionError } from "./machine.mjs";
 import {
+  changedScenarioRefusal,
+  changedScenarios,
   failureReport,
   overwriteRefusal,
   overwrites,
@@ -135,6 +138,77 @@ export const tail = (text, n = 40) =>
     .slice(-n)
     .join("\n");
 
+// The project's `commands.format` on `files` in `cwd`: null when it passed (or there is none),
+// else its output's tail.
+export function formatFiles(cwd, files) {
+  if (!P.commands.format || !files.length) return null;
+  try {
+    sh("sh", ["-c", `${P.commands.format} "$@"`, "format", ...files], { cwd });
+    return null;
+  } catch (err) {
+    return (
+      tail(`${err.stdout ?? ""}${err.stderr ?? ""}`, 20) ||
+      String(err.message).split("\n")[0]
+    );
+  }
+}
+
+// Adopting the scenarios stopped because the format step failed: the item is held for it.
+export class FormatError extends Error {
+  constructor(output) {
+    super(`the format step failed: ${output}`);
+    this.output = output;
+  }
+}
+
+// Adopting the scenarios stopped because the branch changed an adopted scenario file, which the
+// adoption would copy over (i186): the item is held at verify with the files named.
+export class ChangedScenarioError extends Error {
+  constructor(id, files) {
+    super(
+      `the branch changed ${files.length > 1 ? "agreed scenario files" : "an agreed scenario file"} (${files.join(", ")}), which adopting the scenarios would overwrite`,
+    );
+    this.files = files;
+    this.output = changedScenarioRefusal(id, "resolve", files);
+  }
+}
+
+// The stored scenarios formatted as the repo formats, when the contract stores them (contract-ok,
+// issue #123), so the copy adopted later is already tidy. Each file is formatted at its place in
+// the item's workspace, which has the project's config and dependencies, and that place is put
+// back as it was. Returns the format's output when it failed, else null.
+export function formatStoredScenarios(item) {
+  const dir = paths.scenarios(item.id);
+  if (
+    !P.commands.format ||
+    !item.worktree ||
+    !existsSync(item.worktree) ||
+    !existsSync(join(dir, "manifest.json"))
+  )
+    return null;
+  const placed = readManifest(item.id).files.map((f) => {
+    const at = join(item.worktree, f.to);
+    return { f, at, was: existsSync(at) ? readFileSync(at) : null };
+  });
+  try {
+    for (const { f, at } of placed) {
+      mkdirSync(dirname(at), { recursive: true });
+      copyFileSync(join(dir, f.from), at);
+    }
+    const failed = formatFiles(
+      item.worktree,
+      placed.map((p) => p.f.to),
+    );
+    if (failed) return failed;
+    for (const { f, at } of placed) copyFileSync(at, join(dir, f.from));
+    return null;
+  } finally {
+    for (const { at, was } of placed)
+      if (was === null) rmSync(at, { force: true });
+      else writeFileSync(at, was);
+  }
+}
+
 // After the verdict, the verified scenarios join the PR as regression tests. That commit adds only
 // the scenario files, exactly as run, so the verdict moves to it; anything else means verifying again.
 // A second adoption (the contract fixed the scenarios after they joined the PR, on scenarios-wrong)
@@ -164,6 +238,15 @@ export function adoptScenarios(item) {
   });
   if (over.length)
     throw new TransitionError(overwriteRefusal(item.id, head, over));
+  // Nor does it copy over an adopted scenario the branch changed (i186): the backstop for a
+  // change that came without resolve, built or fixed. Nothing is written, committed or pushed.
+  const edited = changedScenarios({
+    id: item.id,
+    scenarioFiles: item.scenarioFiles,
+    sha: head,
+    cwd: item.worktree,
+  });
+  if (edited.length) throw new ChangedScenarioError(item.id, edited);
   for (const f of m.files) {
     mkdirSync(dirname(join(item.worktree, f.to)), { recursive: true });
     copyFileSync(
@@ -189,15 +272,14 @@ export function adoptScenarios(item) {
   }
   if (pkg) writeFileSync(pkgFile, pkg);
   // Formatted as the repo formats (its `commands.format`), so the copy matches what the builder
-  // formatted.
-  if (P.commands.format)
-    try {
-      sh("sh", ["-c", `${P.commands.format} "$@"`, "format", ...targets], {
-        cwd: item.worktree,
-      });
-    } catch {
-      // A file the formatter doesn't format stays as it is.
-    }
+  // formatted. A format that fails or can't run (no node_modules, s58-5) stops the adoption with
+  // the workspace as it was, rather than committing unformatted files (issue #123).
+  const failed = formatFiles(item.worktree, targets);
+  if (failed) {
+    git("reset", "-q", "--hard", "HEAD");
+    git("clean", "-fdq", "--", ...targets);
+    throw new FormatError(failed);
+  }
   git("add", ...targets, ...(pkg ? ["package.json"] : []));
   const adopted = { ...item, scenarioFiles: targets };
   // Already there, as on a second verify after a CI fix: the verdict stands as it is.

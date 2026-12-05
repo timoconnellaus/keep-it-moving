@@ -65,6 +65,102 @@ export function lineView(
   };
 }
 
+// ---------------------------------------------------------- the number at a time
+
+export interface ParallelView {
+  /** The engine's number at a time. */
+  now: number;
+  /** The owner's number the engine hasn't taken yet, or null. */
+  pending: number | null;
+  /** What the owner wants: their pending number, or else the engine's. */
+  wanted: number;
+  /** Items running: not at a terminal station and not queued. */
+  running: number;
+  /** Items in the backlog (queued). */
+  backlog: number;
+  /** How many must finish before a new item starts, when more run than the number; else null. */
+  draining: number | null;
+  /** The machine's cap on sessions, when it is lower than the number wanted; else null. */
+  machineCap: number | null;
+}
+
+/**
+ * The number at a time as the floor shows it. The owner's number is pending
+ * while it differs from the engine's and is newer than when the engine's was
+ * set (the machine's own `factory parallel`, newer, wins).
+ */
+export function parallelView(
+  view: Pick<FactoryView, "line" | "state"> & {
+    ownerParallel?: FactorySummary["ownerParallel"];
+  },
+): ParallelView | null {
+  const { line } = view;
+  if (!line) return null;
+  const owner = view.ownerParallel ?? null;
+  const since = line.parallelSince ?? null;
+  const pending =
+    owner &&
+    owner.to !== line.parallel &&
+    (!since || Date.parse(owner.at) > Date.parse(since))
+      ? owner.to
+      : null;
+  const wanted = pending ?? line.parallel;
+  const terminal = new Set(
+    (view.state?.stations ?? [])
+      .filter((station) => station.terminal)
+      .map((station) => station.id),
+  );
+  const items = view.state?.items ?? [];
+  const running = items.filter(
+    (item) => !terminal.has(item.station) && item.station !== "queued",
+  ).length;
+  const backlog = items.filter((item) => item.station === "queued").length;
+  const cap = view.state?.machine?.sessions?.max ?? null;
+  return {
+    now: line.parallel,
+    pending,
+    wanted,
+    running,
+    backlog,
+    draining: running > line.parallel ? running - line.parallel : null,
+    machineCap: cap !== null && cap > 0 && cap < wanted ? cap : null,
+  };
+}
+
+/**
+ * What saving `to` would do, said before the owner saves it: items starting
+ * from the backlog, or the running ones carrying on. Null when nothing to say.
+ */
+export function parallelPreview(
+  parallel: ParallelView,
+  to: number,
+  lineRunning: boolean,
+): { lead: string; rest: string } | null {
+  if (to === parallel.wanted) return null;
+  if (!lineRunning)
+    return {
+      lead: "Nothing starts while the line is stopped.",
+      rest: ` It fills to ${to} when it runs again.`,
+    };
+  if (to < parallel.running)
+    return {
+      lead: "Nothing is stopped.",
+      rest: ` The ${parallel.running} running carry on; no new items start until ${parallel.running - to} finish.`,
+    };
+  const start = Math.min(to - parallel.running, parallel.backlog);
+  if (start > 0)
+    return {
+      lead: `${start} more item${start === 1 ? "" : "s"} start${start === 1 ? "s" : ""} right away,`,
+      rest: ` from the ${parallel.backlog} in the backlog.`,
+    };
+  if (to > parallel.running && parallel.backlog === 0)
+    return {
+      lead: "Nothing waits in the backlog,",
+      rest: " so nothing new starts yet.",
+    };
+  return null;
+}
+
 // -------------------------------------------------------------------- deploy
 
 export interface DeployView {
