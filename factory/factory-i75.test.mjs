@@ -35,7 +35,8 @@ writeFileSync(
 );
 writeFileSync(
   join(bin, "gh"),
-  "#!/bin/sh\necho 'gh: no network' >&2\nexit 1\n",
+  // Only an issue's labels can be read (its `factory` label: on the feed, issue #193).
+  `#!/bin/sh\ncase "$*" in *labels*) echo '{"labels":[{"name":"factory"}]}'; exit 0;; esac\necho 'gh: no network' >&2\nexit 1\n`,
 );
 chmodSync(join(bin, "orca"), 0o755);
 chmodSync(join(bin, "gh"), 0o755);

@@ -596,3 +596,37 @@ test("spec-waits sends a stage step back to queued with no hold, from queued or 
     TransitionError,
   );
 });
+
+test("off-feed holds an item at its station once; on-feed ends the hold; neither is a trouble or a return", () => {
+  const built = toVerify();
+  const off = apply(built, { type: "off-feed" });
+  assert.equal(off.station, "verify");
+  assert.equal(
+    off.waiting.reason,
+    "Taken off the feed: nothing runs until it is put back or dropped.",
+  );
+  assert.equal(off.waiting.class, "spec");
+  assert.equal(off.history.at(-1).event, "off-feed");
+  // Recorded once: an item already held so is left as it is.
+  assert.equal(apply(off, { type: "off-feed" }), off);
+  const on = apply(off, { type: "on-feed" });
+  assert.equal(on.station, "verify");
+  assert.equal(on.waiting, null);
+  assert.equal(on.history.at(-1).event, "on-feed");
+  assert.equal(on.bounces, built.bounces);
+  assert.deepEqual(troubles(on), []);
+  assert.throws(() => apply(on, { type: "on-feed" }), TransitionError);
+  // Dropped while held, as any item.
+  assert.equal(apply(off, { type: "drop", detail: "no" }).station, "dropped");
+});
+
+test("a hold the item had before off-feed comes back with on-feed", () => {
+  const held = apply(toVerify(), {
+    type: "blocked",
+    class: "product",
+    summary: "which colour",
+    detail: "red or blue",
+  });
+  const back = apply(apply(held, { type: "off-feed" }), { type: "on-feed" });
+  assert.deepEqual(back.waiting, held.waiting);
+});
