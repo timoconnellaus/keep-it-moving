@@ -20,11 +20,14 @@ import {
   issueItem,
   needsStages,
   readySteps,
+  readStages,
   refreshNeeds,
+  sameSpec,
   screensDataProblem,
   stagePlan,
   stagesFromMain,
   stepId,
+  stepSpec,
 } from "./queue.mjs";
 import { load, paths, save, sessionsCap } from "./store.mjs";
 
@@ -177,8 +180,16 @@ export const queueCommands = {
         builderModel: f.builder ?? P.models.roles.builder,
         builderPinned: typeof f.builder === "string",
       });
+      // The step's spec as it is now, so feed can tell when a dropped step's spec has changed
+      // (issue #43).
+      item.spec = stepSpec(readStages(), stage, step);
     }
-    if (s.items[item.id]) throw new Error(`${item.id} is already an item`);
+    const old = s.items[item.id];
+    // A dropped stage step that is ready again is added afresh, its old record kept under
+    // `previous` (issue #43); any other item already there is refused.
+    if (old && !(old.station === "dropped" && item.source?.stage !== undefined))
+      throw new Error(`${item.id} is already an item`);
+    if (old) item.previous = old;
     item.urgent = !!f.urgent;
     s.items[item.id] = item;
     save(s);
@@ -268,8 +279,19 @@ export const queueCommands = {
     }
     if (!item) {
       const ranked = new Set(plan.ranking);
+      // A step not yet an item, or a dropped one whose spec (its words or needs) has changed
+      // since it was added (issue #43): that is added afresh, its old record kept under
+      // `previous`. A dropped step whose spec is the same, or wasn't recorded, stays dropped.
+      const changedDrop = (x) => {
+        const old = s.items[stepId(x.stage, x.step)];
+        return (
+          old?.station === "dropped" &&
+          !!old.spec &&
+          !sameSpec(old.spec, stepSpec(plan.stages, x.stage, x.step))
+        );
+      };
       const candidates = plan.ready
-        .filter((x) => !s.items[stepId(x.stage, x.step)])
+        .filter((x) => !s.items[stepId(x.stage, x.step)] || changedDrop(x))
         .filter(
           (x) =>
             ranked.has(x.stage) ||
@@ -288,7 +310,15 @@ export const queueCommands = {
             source: { stage: x.stage, step: x.step },
             builderModel: P.models.roles.builder,
           }),
-        );
+        )
+        .map((item) => {
+          const old = s.items[item.id];
+          return {
+            ...item,
+            spec: stepSpec(plan.stages, item.source.stage, item.source.step),
+            ...(old ? { previous: old } : {}),
+          };
+        });
       const issues = (openIssues ?? [])
         .filter((x) => !s.items[`i${x.issue}`])
         .filter((x) => !plan.waits[`i${x.issue}`])

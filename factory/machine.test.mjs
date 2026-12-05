@@ -561,3 +561,35 @@ test("an item dropped before it started has no troubles; one dropped after it st
     String(troubles(blocked)),
   );
 });
+
+test("spec-waits sends a stage step back to queued with no hold, from queued or from the contract without a PR", () => {
+  const detail = "waits on 39.4";
+  const queued = run(step(), { type: "spec-waits", detail });
+  assert.equal(queued.station, "queued");
+  assert.equal(queued.waiting, null);
+  assert.equal(queued.history.at(-1).event, "spec-waits");
+  assert.equal(queued.history.at(-1).detail, detail);
+  const held = run(step(), "start", {
+    type: "blocked",
+    class: "product",
+    detail: "which one?",
+    summary: "which one?",
+  });
+  assert.ok(held.waiting);
+  const back = run(held, { type: "spec-waits", detail });
+  assert.equal(back.station, "queued");
+  assert.equal(back.waiting, null);
+  assert.equal(back.history.at(-1).detail, detail);
+  assert.equal(back.history.at(-1).answerMs, undefined);
+  assert.throws(
+    () =>
+      run({ ...run(step(), "start"), pr: 12 }, { type: "spec-waits", detail }),
+    TransitionError,
+  );
+  const atBuild = run(step(), "start", { type: "contract-ok" });
+  assert.equal(atBuild.station, "build");
+  assert.throws(
+    () => run(atBuild, { type: "spec-waits", detail }),
+    TransitionError,
+  );
+});

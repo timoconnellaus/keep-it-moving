@@ -22,12 +22,14 @@ import {
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
 import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
+import { checkPr, mergedMainSince } from "./pr-check.mjs";
 import { examplesProblem, waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
   issueNeeds,
   needsStages,
   screensDataProblem,
+  specWaits,
 } from "./queue.mjs";
 import {
   interfaceProblem,
@@ -39,7 +41,11 @@ import {
   walkthroughProblem,
 } from "./scenarios.mjs";
 import { home, itemAt, load, paths, save } from "./store.mjs";
-import { adoptScenarios } from "./verify.mjs";
+import {
+  adoptScenarios,
+  FormatError,
+  formatStoredScenarios,
+} from "./verify.mjs";
 import { findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
 
 export const itemCommands = {
@@ -100,6 +106,15 @@ export const itemCommands = {
           item.screens && screensDataProblem(item.source.issue, body);
         if (problem) throw new TransitionError(problem);
       }
+    }
+    // A stage step whose spec needs a step not yet built waits for it (issue #43), as an issue
+    // with a Needs: line does.
+    if (item.station === "queued" && item.source?.stage !== undefined) {
+      const waits = specWaits(item);
+      if (waits)
+        throw new TransitionError(
+          `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
+        );
     }
     const branch = `factory/${item.id}`;
     let worktree = f.worktree;
@@ -211,6 +226,28 @@ export const itemCommands = {
       if (taken.length)
         throw new TransitionError(reservedRefusal(id, type, taken));
     }
+    // The PR's body ends with the item's trailer and its head is the event's commit (issues
+    // #101, #110), or the event is refused while its session can still put it right.
+    const prNumber = f.pr ? Number(f.pr) : item.pr;
+    if (["built", "fixed"].includes(type) && prNumber) {
+      let sha = f.sha;
+      if (!sha && item.worktree && existsSync(item.worktree))
+        sha = sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
+      const problem = checkPr({ id, type, pr: prNumber, sha });
+      if (problem) throw new TransitionError(problem);
+    }
+    // A fix that merged main since the PR conflicted starts the conflict count again (#112).
+    const mergedMain =
+      type === "fixed" &&
+      !!item.conflictSha &&
+      !!item.worktree &&
+      existsSync(item.worktree) &&
+      mergedMainSince({
+        cwd: item.worktree,
+        from: item.conflictSha,
+        to: f.sha ?? "HEAD",
+        main: P.mainBranch,
+      });
     // Every scenario's file is the item's own (factory-<id>), so it never lands on the builder's.
     if (type === "contract-ok") {
       const m = existsSync(join(paths.scenarios(id), "manifest.json"))
@@ -246,6 +283,12 @@ export const itemCommands = {
           );
         work = { kind: f.kind, size: f.size };
       }
+      // The stored scenarios are formatted now, so the adopted copy is tidy (issue #123).
+      const failed = formatStoredScenarios(item);
+      if (failed)
+        throw new TransitionError(
+          `not yet: the format step failed on the scenario files (${P.commands.format}), so nothing was stored: fix what it reports in the scenarios and send contract-ok again.\n${failed}`,
+        );
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
@@ -314,6 +357,7 @@ export const itemCommands = {
       deploy: !!P.deploy,
       work,
       fixRounds: P.ci.fixRounds,
+      mergedMain,
     });
     // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
     if (work) {
@@ -352,7 +396,22 @@ export const itemCommands = {
       factory: type === "blocked" && cls === "factory" ? true : null,
       issue: issues[0] ?? null,
     });
-    if (type === "verify-pass") next = adoptScenarios(next);
+    // A format that fails on the adopted scenarios holds the item at verify, as a factory
+    // problem, with nothing committed (issue #123).
+    if (type === "verify-pass")
+      try {
+        next = adoptScenarios(next);
+      } catch (err) {
+        if (!(err instanceof FormatError)) throw err;
+        next = apply(item, {
+          type: "blocked",
+          class: "factory",
+          summary: err.message.slice(0, 500),
+          detail: err.output,
+          prevent:
+            "the stored scenarios formatted at contract-ok, in a workspace whose format command runs",
+        });
+      }
     // Other open PRs on the item's files (open-prs.mjs): one deleting or moving a file it changes
     // holds it for the owner at verify; one only editing them is named in the verifier's prompt.
     // gh failing doesn't refuse the event.

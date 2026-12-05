@@ -378,6 +378,27 @@ export function waitsOn(needs, stages) {
   );
 }
 
+// A stage step's spec as the stages report it (`stages.read`), or null: the step `step` of stage
+// `stage`.
+export function stepOf(stages, stage, step) {
+  return (
+    (stages ?? [])
+      .find((x) => x.stage === Number(stage))
+      ?.steps?.find((x) => String(x.id) === String(step)) ?? null
+  );
+}
+
+// A stage step's needs (its spec's `needs`), each with the words the owner reads ("39.4") when
+// the reader gave none.
+export function stepNeeds(stages, stage, step) {
+  return (stepOf(stages, stage, step)?.needs ?? []).map((n) => ({
+    ...n,
+    raw:
+      n.raw ??
+      (n.step === undefined ? `stage ${n.stage}` : `${n.stage}.${n.step}`),
+  }));
+}
+
 // The factory's plan (issue #48 adds the waits): which queued items and open issues wait on a
 // step not yet built (`waits`, by item id, in words), and the pulls with the steps they wait on
 // pulled forward for them. `issues` are the open factory issues not yet items, as
@@ -395,11 +416,17 @@ export function planOf(
   const queued = Object.values(state.items ?? {}).filter(
     (i) => i.station === "queued",
   );
+  // A queued stage step waits on what its spec needs now (issue #43), as an issue waits on its
+  // Needs: line; when the stages weren't read there is nothing to check it against.
   for (const x of [
     ...queued.map((i) => ({
       id: i.id,
       issue: i.source?.issue,
-      needs: i.needs,
+      step: i.source?.stage !== undefined,
+      needs:
+        i.source?.stage !== undefined
+          ? stepNeeds(stages, i.source.stage, i.source.step)
+          : i.needs,
     })),
     ...issues
       .filter((x) => !state.items?.[`i${x.issue}`])
@@ -408,7 +435,8 @@ export function planOf(
     const w = waitsOn(x.needs, stages);
     if (!w) continue;
     waits[x.id] = w;
-    waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
+    // A step's own stage pulls what it needs (pulls, by the ranking); only issues are pulled for.
+    if (!x.step) waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
   }
   const read = stages ?? [];
   return { stages: read, ranking, pulls: pulls(read, ranking, waiting), waits };

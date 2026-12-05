@@ -35,7 +35,8 @@ export default defineConfig({
     : [["list"]],
   globalSetup: "./e2e/global-setup.ts",
   expect: { timeout: 10_000 },
-  timeout: 60_000,
+  // A walkthrough slows every step and pauses on each caption, so it gets four times the limit (#175).
+  timeout: walkthrough ? 240_000 : 60_000,
   use: {
     baseURL,
     trace: "retain-on-failure",
