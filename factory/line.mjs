@@ -85,7 +85,7 @@ export function nextQueued(s, plan = stagePlan(s)) {
   const queued = open(s).filter(
     (i) => i.station === "queued" && !plan.waits[i.id],
   );
-  return order(queued, plan.ranking, plan.pulls)[0] ?? null;
+  return order(queued, plan.ranking, plan.pulls, plan.unblocks)[0] ?? null;
 }
 
 // Keeps the time the next item waits for room (times.mjs, noteNoRoom): `full` is noRoom's reason,

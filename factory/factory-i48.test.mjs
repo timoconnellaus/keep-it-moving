@@ -158,6 +158,7 @@ export default {
     `#!${process.execPath}
 const fs = require("node:fs");
 const a = process.argv.slice(2);
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 fs.appendFileSync(${JSON.stringify(ghLog)}, a.join(" ") + "\\n");
 const issues = JSON.parse(fs.readFileSync(${JSON.stringify(issuesFile)}, "utf8"));
 if (a[0] === "issue" && a[1] === "list") {

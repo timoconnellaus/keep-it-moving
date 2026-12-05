@@ -475,6 +475,23 @@ function schemas(text: Text) {
     changes: z.array(change).max(500).default([]),
     items: z.array(item).max(500).default([]),
     stages: z.array(stage).max(200).default([]),
+    /**
+     * The open issues waiting on others by GitHub's blocked-by links: the
+     * issue, its item if it is one, the issues blocking it (this repository's)
+     * and whether its links go round in a cycle.
+     */
+    waiting: z
+      .array(
+        z.object({
+          issue: z.number().int().positive(),
+          item: FactoryIdSchema.nullable().default(null),
+          title: text(300),
+          blockedBy: z.array(z.number().int().positive()).max(50).default([]),
+          cycle: z.boolean().default(false),
+        }),
+      )
+      .max(200)
+      .default([]),
     gates: z.array(gate).max(200).default([]),
     /**
      * The owner's Deploy: the items merged and waiting for it, whether one

@@ -153,6 +153,7 @@ function setup({ issues = [], items = {} } = {}) {
   writeFileSync(
     join(bin, "gh"),
     `#!${process.execPath}
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 const fs = require("node:fs");
 const a = process.argv.slice(2);
 const issues = JSON.parse(fs.readFileSync(${JSON.stringify(join(base, "issues.json"))}, "utf8"));

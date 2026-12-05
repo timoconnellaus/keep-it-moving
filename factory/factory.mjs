@@ -2,10 +2,13 @@
 // The factory's control (README.md). Run `factory <command>` (on the PATH after `factory install`),
 // in a project's checkout or with `--project <dir>`.
 //
-//   queue                 ready stage steps and factory issues not yet items, in order
+//   queue                 ready stage steps and factory issues not yet items, in order; then the
+//                         issues waiting on others (GitHub's blocked-by links) and any cycle
 //   add <stage>.<step> | issue <n> | brief <id> --title <t> --file <md>   [--kind bug|change|factory] [--screens] [--mockup-agreed] [--builder opus|fable] [--urgent]
+//                         an issue with an open blocker is refused unless --force
 //   next                  the item to start next (respects the stopped line and parallelism)
-//   start <id>            create the item's Orca workspace and launch its contract session
+//   start <id> [--force]  create the item's Orca workspace and launch its contract session
+//                         (--force starts an issue still blocked by another)
 //   launch <id> [--mode review|judge|reverify]   launch the session for the item's current
 //                         station; at verify, the engine's scenario run first (verify-run)
 //   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
@@ -13,7 +16,8 @@
 //                         --size small|normal|large (models.mjs picks each station's model)
 //                         built and fixed run the project's checks first ([--skip-checks], not
 //                         from an item's workspace), and refuse a build with its own file at a
-//                         scenario's target
+//                         scenario's target; needs-issue <n> (the contract) links the item's
+//                         issue as blocked by #n on GitHub and sends it back to wait for it
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
 //   verify-run <id> [--sha <sha>]   the engine's own scenario run at verify, before any verifier
 //                         session (launch starts it in the background; README, "Verify")
@@ -168,9 +172,15 @@ try {
   const before = JSON.stringify(load());
   commands[cmd](flags(rest));
   const after = load();
+  // A finished item's workspace goes, and so does that of one sent back to wait on an issue
+  // (needs-issue, issue #70), which gets no retro: it isn't finished.
   const finished = Object.values(after.items).filter(
     (i) =>
-      FINISHED.includes(i.station) && i.worktree && !i.worktree.startsWith("<"),
+      (FINISHED.includes(i.station) ||
+        (i.station === "queued" &&
+          i.history?.at(-1)?.event === "needs-issue")) &&
+      i.worktree &&
+      !i.worktree.startsWith("<"),
   );
   if (finished.length && !caller && !inRetro) {
     for (const i of finished) {

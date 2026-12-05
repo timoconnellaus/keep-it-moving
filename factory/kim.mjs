@@ -79,6 +79,7 @@ const EVENTS = {
   resolve: ["Dealt with", "owner"],
   drop: ["Dropped", "owner"],
   "spec-waits": ["Waits for a step its spec needs", "engine"],
+  "needs-issue": ["Waits for an issue it needs", "agent"],
 };
 
 const MAX_HISTORY = 200;
@@ -704,6 +705,7 @@ export function toSnapshot(
     items.filter((i) => !TERMINAL.has(i.station)),
     plan.ranking,
     pulls,
+    plan.unblocks ?? {},
   );
   const last = (i) => i.history?.at(-1)?.at ?? "";
   const finished = items
@@ -749,12 +751,39 @@ export function toSnapshot(
       repo,
       mainBranch,
     }),
+    waiting: toWaiting(state, plan, items),
     gates: Object.values(gates)
       .filter((g) => ids.has(g.item))
       .sort((a, b) => a.openedAt.localeCompare(b.openedAt))
       .slice(-200),
     deploy: toDeploy(state, kept),
   };
+}
+
+// The open issues waiting on others by their blocked-by links (blockers.mjs), lowest first: each
+// with its item (an unfinished one from the issue) if it has one, and its blockers.
+function toWaiting(state, plan, items) {
+  const inCycle = new Set((plan.cycles ?? []).flat());
+  const issues = state.issueBlocks?.issues ?? {};
+  return Object.entries(plan.blockedBy ?? {})
+    .map(([k, blockedBy]) => {
+      const n = Number(k);
+      const item = items.find(
+        (i) => i.source?.issue === n && !TERMINAL.has(i.station),
+      );
+      return {
+        issue: n,
+        item: item?.id ?? null,
+        title: cut(String(issues[n]?.title || item?.title || `#${n}`), 300),
+        blockedBy: blockedBy
+          .filter((b) => Number.isInteger(b) && b > 0)
+          .slice(0, 50),
+        cycle: inCycle.has(n),
+      };
+    })
+    .filter((w) => Number.isInteger(w.issue) && w.issue > 0)
+    .sort((a, b) => a.issue - b.issue)
+    .slice(0, 200);
 }
 
 // The machine's change log and this project's (changes.mjs), oldest first, as kim keeps it.
