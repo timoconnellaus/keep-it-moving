@@ -58,19 +58,23 @@ const turnChunks = (chunks: Chunk[]) =>
 const kinds = (c: Chunk) => c.lines.map((l) => String(l.type));
 
 describe("the fake Claude", () => {
-  it("writes a turn's stream_event, assistant and result lines as separate chunks, each at least 25 ms apart, by default", async () => {
+  // Timing is checked only where a busy machine can't break it (#206): a pipe may hand over two
+  // lines written 25 ms apart as one chunk, and a blocked reader squeezes the gaps it sees, but
+  // the whole turn can't arrive sooner than its gaps add up to. Upper bounds are loose for the
+  // same reason.
+  it("writes a turn's stream_event, assistant and result lines in order, at least 25 ms apart, by default", async () => {
     const f = start();
     await f.until(f.has("system"));
+    const from = performance.now();
     f.user("hello");
     await f.until(f.has("result"));
     const turn = turnChunks(f.chunks);
-    expect(turn.map(kinds)).toEqual([
-      ["stream_event"],
-      ["assistant"],
-      ["result"],
+    expect(turn.flatMap(kinds)).toEqual([
+      "stream_event",
+      "assistant",
+      "result",
     ]);
-    for (let n = 1; n < turn.length; n++)
-      expect(turn[n].at - turn[n - 1].at).toBeGreaterThanOrEqual(20);
+    expect(turn.at(-1)!.at - from).toBeGreaterThanOrEqual(2 * 20);
   });
 
   it("writes them in one tick with FAKE_LINE_GAP_MS=0", async () => {
@@ -84,51 +88,52 @@ describe("the fake Claude", () => {
       "assistant",
       "result",
     ]);
-    expect(turn.at(-1)!.at - turn[0].at).toBeLessThan(20);
+    expect(turn.at(-1)!.at - turn[0].at).toBeLessThan(500);
   });
 
   it("waits FAKE_LINE_GAP_MS=60 before the result line", async () => {
     const f = start(60);
     await f.until(f.has("system"));
+    const from = performance.now();
     f.user("hello");
     await f.until(f.has("result"));
     const turn = turnChunks(f.chunks);
-    expect(turn.map(kinds).slice(-2)).toEqual([["assistant"], ["result"]]);
-    expect(turn.at(-1)!.at - turn.at(-2)!.at).toBeGreaterThanOrEqual(55);
+    expect(turn.flatMap(kinds).slice(-2)).toEqual(["assistant", "result"]);
+    expect(turn.at(-1)!.at - from).toBeGreaterThanOrEqual(2 * 55);
   });
 
-  it("sends a permission request's tool_use and control_request apart, and the answer's tool_result, Done line and result apart, in order", async () => {
+  it("sends a permission request's tool_use and control_request, then the answer's tool_result, Done line and result after their gaps, in order", async () => {
     const f = start();
     await f.until(f.has("system"));
     f.user("approve-me");
     await f.until(f.has("control_request"));
-    expect(turnChunks(f.chunks).map(kinds)).toEqual([
-      ["assistant"],
-      ["control_request"],
+    expect(turnChunks(f.chunks).flatMap(kinds)).toEqual([
+      "assistant",
+      "control_request",
     ]);
     const asked = f.chunks.length;
+    const answered = performance.now();
     f.send({
       type: "control_response",
       response: { response: { behavior: "allow" } },
     });
     await f.until(f.has("result"));
     const answer = f.chunks.slice(asked);
-    expect(answer.map(kinds)).toEqual([["user"], ["assistant"], ["result"]]);
-    for (let n = 1; n < answer.length; n++)
-      expect(answer[n].at - answer[n - 1].at).toBeGreaterThanOrEqual(20);
+    expect(answer.flatMap(kinds)).toEqual(["user", "assistant", "result"]);
+    expect(answer.at(-1)!.at - answered).toBeGreaterThanOrEqual(2 * 20);
   });
 
-  it("sends the bulk turn's 300 lines with no gap, under 1 s, and its result after a gap", async () => {
+  it("sends the bulk turn's 300 lines with no gap, and its result after a gap", async () => {
     const f = start();
     await f.until(f.has("system"));
     const from = performance.now();
     f.user("many");
     await f.until(f.has("result"));
-    expect(performance.now() - from).toBeLessThan(1_000);
-    const turn = turnChunks(f.chunks);
-    const bulk = turn.filter((c) => kinds(c).includes("assistant"));
-    expect(bulk.flatMap(kinds)).toHaveLength(300);
-    expect(kinds(turn.at(-1)!)).toEqual(["result"]);
-    expect(turn.at(-1)!.at - bulk.at(-1)!.at).toBeGreaterThanOrEqual(20);
+    // 300 lines 25 ms apart would take 7.5 s; with no gap they take a few ms.
+    expect(performance.now() - from).toBeLessThan(3_000);
+    const all = turnChunks(f.chunks).flatMap(kinds);
+    expect(all.filter((k) => k === "assistant")).toHaveLength(300);
+    expect(all.at(-1)).toBe("result");
+    expect(f.chunks.at(-1)!.at - from).toBeGreaterThanOrEqual(20);
   });
 });

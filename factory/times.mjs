@@ -63,7 +63,8 @@ export function readTimes(stateDir, id) {
 
 // A finished item's session records go when it is cleaned up (workspace.mjs, cleanUp), but its
 // sessions' time stays: `keepSessions` copies what `stationTimes` needs (station, startedAt,
-// endedAt) to `times/<item>.sessions.json` first, and `sessionsFor` reads those back with the
+// endedAt), and what finds the session's transcript for the tokens, to
+// `times/<item>.sessions.json` first, and `sessionsFor` reads those back with the
 // records still there, each session once.
 export const keptFile = (stateDir, id) =>
   join(stateDir, "times", `${id}.sessions.json`);
@@ -97,6 +98,12 @@ export function keepSessions(stateDir, id, records, { now = Date.now() } = {}) {
       startedAt: r.startedAt,
       endedAt: r.endedAt ?? iso(ms(now) ?? Date.now()),
       ...(r.pid ? { pid: r.pid } : {}),
+      // What finds its transcript and its resume, for the tokens (floor.mjs, sessionTokens).
+      ...Object.fromEntries(
+        ["item", "sessionId", "configDir", "cwd", "resumed"]
+          .filter((k) => r[k] !== undefined)
+          .map((k) => [k, r[k]]),
+      ),
     }));
     mkdirSync(join(stateDir, "times"), { recursive: true });
     writeFileSync(keptFile(stateDir, id), JSON.stringify(kept, null, 2));

@@ -5,9 +5,13 @@
   your prompt (from the contract's `interface.md`), names and shapes as written.
 - `factory event <id> built --pr <N>` takes your commit from HEAD. It first runs the project's
   checks (`checks.built`) in your workspace and refuses the event if one fails, naming the check,
-  its fix and its output: run the fix, commit, send `built` again. Only the coordinator may skip
+  its fix and its output. That check is the authority: tests failing in your own sandbox are
+  expected, but a refusal from it is a real failure to fix: run the fix, commit, send `built` again. Only the coordinator may skip
   them. The checks, and the scenario runs, use CI's Node (the project's `.nvmrc`): run your tests
   on it too, as your prompt says.
+- Run the test files you're working on in the foreground, with a timeout. Never start a run in
+  the background and poll it (sleeps, loops, re-reading its output): each poll re-reads your whole
+  context. Don't run the whole suite yourself: `built`'s checks run what your change can affect.
 - Tests: name your tests after what they test, never `factory-<id>` (those names are reserved for the factory's scenarios).
   `built` and `fixed` refuse a build with a file at one of them.
 - On a bounce the findings are in the item's history (`factory status <id>`) and in your prompt.

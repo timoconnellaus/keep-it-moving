@@ -1,11 +1,13 @@
 // The heartbeat's commands: reconcile, watch, deploy, merge, and kim (the floor's link, push and
 // events).
 
+import { stationsOf } from "./factories.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gh, P, ROOT, sh } from "./context.mjs";
 import { deploy } from "./deploy.mjs";
+import { checkEngine, sessionBar, takeHeld } from "./engine-fresh.mjs";
 import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
@@ -21,6 +23,10 @@ const WAIT_MS = 30 * 60_000;
 export const heartbeatCommands = {
   reconcile() {
     const s = load();
+    // The engine first (issue #98): main's factory/ against the installed one, reinstalled when
+    // its tests pass there; failing, the line stops and no session starts.
+    checkEngine(s);
+    save(s);
     try {
       sweepSessions(s);
     } catch (err) {
@@ -88,7 +94,11 @@ export const heartbeatCommands = {
               fixRounds: P.ci.fixRounds,
             });
           else if (done)
-            next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
+            next = apply(next, {
+              type: "ci-passed",
+              sha: pr.headRefOid,
+              stations: stationsOf(P, next),
+            });
         }
       }
       if (next !== item) {
@@ -140,7 +150,8 @@ export const heartbeatCommands = {
     }
     // A factory fault waits on its fix: when every issue it is linked to is closed, the item
     // carries on at its station by itself, and its history says so.
-    const again = new Set();
+    // Items whose session a stale engine refused get it once the engine is up to date.
+    const again = new Set(sessionBar(s) ? [] : takeHeld());
     for (const item of open(s).filter((i) => i.waiting?.issues?.length)) {
       const { issues } = item.waiting;
       let closed;

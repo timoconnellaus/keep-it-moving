@@ -19,6 +19,12 @@ export async function serveHarness(
       resolve(started),
     );
   });
+  // Node closes an idle connection after 5 s, and the CLI's fetch keeps its
+  // socket for the next request. A CLI step that blocks longer than that
+  // between requests (git, slow to start on a loaded Mac or in the factory's
+  // checks sandbox) then sends on a socket the server is closing, and gets
+  // ECONNRESET ("fetch failed"). A deployed Worker keeps it far longer.
+  server.keepAliveTimeout = 60_000;
   const sockets = new WebSocketServer({ noServer: true });
   server.on(
     "upgrade",
