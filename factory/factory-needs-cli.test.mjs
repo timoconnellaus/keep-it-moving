@@ -124,6 +124,7 @@ export default {
 const issues = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(issuesFile)}, "utf8"));
 require("node:fs").appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(" ") + "\\n");
 const [a, b, ...rest] = process.argv.slice(2);
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 const n = rest.find((x) => /^\\d+$/.test(x));
 if (a === "issue" && b === "list") console.log(JSON.stringify(issues));
 else if (a === "issue" && b === "view") console.log(JSON.stringify(issues.find((i) => i.number === Number(n))));
