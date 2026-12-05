@@ -7,7 +7,7 @@
 // behind the front are never pushed to, read or moved, however often main moves.
 
 import { existsSync } from "node:fs";
-import { P, ROOT, sh } from "./context.mjs";
+import { identity, P, ROOT, sh } from "./context.mjs";
 import { print } from "./line.mjs";
 import {
   apply,
@@ -62,16 +62,6 @@ export function readMain() {
 }
 
 const git = (cwd, ...args) => sh("git", args, { cwd }).trim();
-
-// A merge commit needs a name: the workspace's own, or the factory's when it has none.
-function identity(cwd) {
-  try {
-    if (git(cwd, "config", "user.email")) return [];
-  } catch {
-    // Not set.
-  }
-  return ["-c", "user.name=factory", "-c", "user.email=factory@localhost"];
-}
 
 // Brings the front's branch up to main in its workspace. Returns { upToDate, main },
 // { pushed, from, main }, { conflict, main }, or { error } when the workspace can't do it (no

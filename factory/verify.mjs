@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { P, ROOT, sh } from "./context.mjs";
+import { identity, P, ROOT, sh } from "./context.mjs";
 import { TransitionError } from "./machine.mjs";
 import {
   changedScenarioRefusal,
@@ -313,6 +313,7 @@ export function adoptScenarios(item) {
   if (other.length)
     throw new Error(`the scenario commit would change ${other.join(", ")}`);
   git(
+    ...identity(item.worktree),
     "commit",
     "-m",
     `Factory ${item.id}: the agreed scenarios as regression tests`,
