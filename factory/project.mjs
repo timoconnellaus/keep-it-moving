@@ -121,7 +121,7 @@ const KNOWN = {
   checks: ["built"],
   budget: ["item"],
   plan: ["factor"],
-  sessions: ["skills", "codeMode", "resumeTrial"],
+  sessions: ["skills", "codeMode", "tools", "resumeTrial"],
 };
 
 const isObj = (v) =>
@@ -600,6 +600,20 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   }
   if (sessions.codeMode !== undefined && typeof sessions.codeMode !== "boolean")
     bad("sessions.codeMode", "must be true or false");
+  // `tools`: a role's own tool set (Claude Code's --tools), by role name (issue #166). A role
+  // without an entry gets Claude Code's default set.
+  const tools = {};
+  for (const [r, list] of Object.entries(
+    section("sessions.tools", sessions.tools),
+  )) {
+    if (
+      !Array.isArray(list) ||
+      !list.length ||
+      !list.every((n) => isStr(n) && /^[^,\s]+$/.test(n))
+    )
+      bad(`sessions.tools.${r}`, "must be a list of tool names");
+    else tools[r] = [...list];
+  }
   // A rebuild's resume trial (sessions.mjs, rebuildPath): on by default.
   if (
     sessions.resumeTrial !== undefined &&
@@ -609,6 +623,7 @@ export function validate(raw, { root, file = CONFIG } = {}) {
   config.sessions = {
     skills,
     codeMode: sessions.codeMode === true,
+    tools,
     resumeTrial: sessions.resumeTrial !== false,
   };
   if (problems.length)

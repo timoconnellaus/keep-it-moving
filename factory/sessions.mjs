@@ -191,6 +191,29 @@ export function lastContext(file) {
   return null;
 }
 
+// A session's first-turn context (issue #166): the first assistant message's input, cache reads
+// and cache writes, what the session started with before it did anything. Null with no transcript
+// or no assistant message with usage.
+export function firstContext(file) {
+  if (!file || !existsSync(file)) return null;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const u = m?.message?.usage;
+    if (m?.type !== "assistant" || !u) continue;
+    return (
+      (u.input_tokens ?? 0) +
+      (u.cache_read_input_tokens ?? 0) +
+      (u.cache_creation_input_tokens ?? 0)
+    );
+  }
+  return null;
+}
+
 // When a builder is launched again for the same item (a bounce, CI comments), its last session
 // is resumed if it ended small and recently: under RESUME_UNDER tokens of context, and spoke
 // within RESUME_WITHIN (the prompt cache lives an hour; past it, a resume writes the whole context

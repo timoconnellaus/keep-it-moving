@@ -213,6 +213,7 @@ export default {
 | `models.effort`                                | each role's reasoning effort (`low` to `max`), passed to `orca agent launch --effort`; `null` leaves a role at Orca's default                                                                                                                                                                                                                                                                                                                                                                                                              | `ci-fixer`, `retro` and `reverify` low, the rest Orca's default (medium)                       |
 | `sessions.skills`                              | the project's own skills (its `.claude/skills`) a factory session may see; no other skill is ever listed ("Sessions")                                                                                                                                                                                                                                                                                                                                                                                                                      | all of the project's                                                                           |
 | `sessions.codeMode`                            | Claude Code's experimental code mode for factory sessions: each tool its REPL calls reaches the guard and the permissions as that tool, so the guard holds (measured 2026-12-04)                                                                                                                                                                                                                                                                                                                                                           | false                                                                                          |
+| `sessions.tools`                               | a role's own tool set, by role name (`verifier`, `builder`, `retro`, ...): its sessions are offered only those Claude Code tools (`--tools`, none of them disallowed), e.g. `{ verifier: ["Bash", "Read", "Grep", "Glob"] }`; a role without an entry gets Claude Code's default set ("Sessions", issue #166)                                                                                                                                                                                                                              | none: every role the default set                                                               |
 | `sessions.resumeTrial`                         | the resume trial: an even-numbered item's first rebuild starts fresh even when it could resume, to compare the two in the measures ("Sessions")                                                                                                                                                                                                                                                                                                                                                                                            | true                                                                                           |
 | `ci.fixRounds`                                 | how many CI fix rounds an item gets without CI passing before it is held for the coordinator as a factory problem ("Stations")                                                                                                                                                                                                                                                                                                                                                                                                             | 2                                                                                              |
 | `budget.item`                                  | what one item's sessions may cost, in list dollars, before the item is held for the coordinator ("Budget")                                                                                                                                                                                                                                                                                                                                                                                                                                 | 30                                                                                             |
@@ -1078,6 +1079,15 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 
   or `rebuilds (resumed vs fresh): no rebuilds yet`.
 
+- **First-turn context:** each role's mean context on its sessions' first turn (`floor.mjs`,
+  `firstTurns`; `sessions.mjs`, `firstContext`: the first assistant message's input, cache reads
+  and cache writes, output not counted), over the role's last 20 sessions by start, from every
+  item's records (merged ones too) and the retro's (`sessions/retro/`); a session without a
+  transcript is left out. What a session pays before it does anything: the tool set
+  (`sessions.tools`), the digest and the role brief. The plain print has a
+  `first turn: <role> <x.x>k` line per role with a readable session (none without); in `--json`
+  as `firstTurn` (`{ <role>: { sessions, mean } }`).
+
 ## Commands
 
 `factory` with no arguments lists the commands. The ones used most:
@@ -1117,7 +1127,9 @@ half of it the owner's own setup):
   `ENABLE_CLAUDEAI_MCP_SERVERS=false`), no auto-memory, no bundled skills, no Artifact or Workflow
   tool, none of the owner's CLAUDE.md files (`claudeMdExcludes`), no Orca chat visuals, and none of
   the tools no role uses. The project's CLAUDE.md, AGENTS.md and skills stay (`sessions.skills`
-  narrows them). Orca's chat environment loses what only its own sessions want
+  narrows them). A role the config's `sessions.tools` names is offered only those tools
+  (`--tools`, recorded in the launch the stand-in reads; none of them disallowed): this
+  repository's verifier has Bash, Read, Grep and Glob, no Edit, Write or Agent (issue #166). Orca's chat environment loses what only its own sessions want
   (`CLAUDE_CODE_ARTIFACT`, the LSP tool, a parent session's messaging). In Composable OS's checkout
   that is 13k tokens before the first word, from 33k.
 - **A digest, not the README.** A session's prompt carries its role's digest of this README
