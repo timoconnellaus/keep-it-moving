@@ -248,7 +248,7 @@ workspace, and each role runs as a session tab in it, taking turns.
 items the owner marks urgent, then stages in the owner's ranking (dragged into order in kim, or
 `factory rank 91 29 …`), then step number. Items that tie on all that and came from issues go
 oldest issue (lowest number) first, whatever order GitHub lists them in, so a filed factory fix
-is never passed over by newer ones. The factory works `parallel` items at once
+is never passed over by newer ones; a tied private brief keeps its place among them. The factory works `parallel` items at once
 (`factory parallel 10`), and every project on the machine together at most `sessions` (`factory
 sessions 20`): see "Slots and sessions". Two rules shape the ranking (`plan.mjs`, agreed
 2026-12-03):
