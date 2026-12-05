@@ -78,7 +78,7 @@ if (args[0] === "pr" && args[1] === "view") {
     process.stdout.write(JSON.stringify({ sha, state: list.length === 0 ? "pending" : list.some((c) => c.conclusion.toLowerCase() !== "success") ? "failure" : "success", statuses: [] }));
   else process.stdout.write("{}");
 } else if (args[0] === "issue" && args[1] === "view") {
-  process.stdout.write(JSON.stringify({ number: Number(n), title: "issue " + n, body: "", labels: [], state: "OPEN", comments: [] }));
+  process.stdout.write(JSON.stringify({ number: Number(n), title: "issue " + n, body: "", labels: [{ name: "factory" }], state: "OPEN", comments: [] }));
 } else if (args[1] === "list") process.stdout.write("[]");
 else process.stdout.write("");
 `;
