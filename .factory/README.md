@@ -30,13 +30,19 @@ private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hi
 ## What done means here
 
 - **Before a builder or CI fixer finishes:** `npm run typecheck`, `npm run lint`,
-  `npm run format:check`, `npm test` and `npm run build` pass. These are CI's checks
+  `npm run format:check`, `npm test` and `npm run build` pass. A session runs the test files it
+  works on, in the foreground with a timeout, and leaves the rest to the check before `built`;
+  it never polls a background run (issue #209). These are CI's checks
   (`.github/workflows/ci.yml`), on the Node major in `.nvmrc` (both CI jobs read it): run them on
   that Node, as your prompt says (`PATH=<its bin>:$PATH npm test`); the scenario runs and the
   checks before `built` use it too. Format what you change with `npx prettier --write <files>`.
 - **The factory's check before `built`** (`checks.built` in the config, issue #100) runs
-  `npm run typecheck`, `npm run lint` and the whole `npm test` in the item's workspace, under the
-  factory's checks sandbox, where the CLI tests can run. In a session's own sandbox they can't (tsx
+  `npm run typecheck` and `npm run lint` every time, then `npm test`'s two halves, each in a heavy
+  slot and only when the branch changes what it covers (#215, #218): `npm run test:factory` for
+  `factory/`, `.factory/`, `.github/`, `.nvmrc` and package.json, and `npx vitest run` (which
+  starts Chrome) for anything else but Markdown outside `skills/`. A change to the engine alone
+  never starts Chrome; the vitest tests that read the engine are left to CI. They run in the
+  item's workspace, under the factory's checks sandbox, where the CLI tests can run. In a session's own sandbox they can't (tsx
   can't make its IPC pipe), so failures there are expected and settle nothing: the check is the
   authority, and its refusal is a real failure to fix. `factory/kim-built-checks.test.mjs` tests
   it; `KIM_CHECKS_SUITE=1` runs its slow part, the whole suite on a clean checkout.
