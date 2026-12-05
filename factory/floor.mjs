@@ -414,22 +414,26 @@ export function firstTurns(s, { roots = transcriptRoots() } = {}) {
 }
 
 // Every recorded session's tokens (sessions/<item>/*.json, merged items too), by kind, item,
-// model, role and rework, at the plan's rates (README.md, "Measures"). A transcript is read once,
-// for its first record, and again only when it changes (tokens.mjs, fileKinds).
+// model, role and rework, at the plan's rates (README.md, "Measures"). A transcript is counted
+// once, for its first record, and a message once per item: a resumed session adds only what the
+// item's earlier sessions don't have. A file is read again only when it changes (tokens.mjs).
 export function sessionTokens(s, { roots = transcriptRoots() } = {}) {
   const seen = new Set();
   const sessions = [];
-  for (const id of Object.keys(s.items ?? {}))
+  for (const id of Object.keys(s.items ?? {})) {
+    const messages = new Set(); // the item's message ids counted so far
     // A finished item's records are kept beside its times when it is cleaned up (times.mjs).
+    // They come in start order, so a copied message counts under the session that had it first.
     for (const record of sessionsFor(shared(), id, readRecords(shared(), id))) {
       const file = transcriptOf(record, { roots });
       if (!file || seen.has(file)) continue;
       seen.add(file);
       sessions.push({
         record: { ...record, item: record.item ?? id },
-        kinds: fileKinds(file),
+        kinds: fileKinds(file, messages),
       });
     }
+  }
   return tokenTotals({
     items: Object.values(s.items ?? {}),
     sessions,
