@@ -202,13 +202,25 @@ export function tokenTotals({ items = [], sessions = [], cost }) {
     byModel: {},
     byRole: {},
     byRework: { first: zeroTotals(), rework: zeroTotals() },
+    sessions: [],
   };
   for (const { record, kinds } of sessions) {
     const models = Object.entries(kinds ?? {});
+    const one = {
+      item: record.item,
+      role: record.role,
+      station: record.station ?? null,
+      sessionId: record.sessionId ?? null,
+      startedAt: record.startedAt ?? null,
+      resumed: record.resumed || null,
+      cost: 0,
+    };
+    out.sessions.push(one);
     if (!models.length) continue;
     const rework = isRework(byId.get(record.item), record) ? "rework" : "first";
     for (const [model, k] of models) {
       const c = cost(k, model);
+      one.cost += c;
       for (const t of [
         out.total,
         (out.byItem[record.item] ??= zeroTotals()),
@@ -220,4 +232,59 @@ export function tokenTotals({ items = [], sessions = [], cost }) {
     }
   }
   return out;
+}
+
+// Resumed against fresh rebuilds (README.md, "Measures"), over every item: a rebuild session is a
+// builder session that started after an earlier builder session of its item (`sessions` as
+// tokenTotals lists them). Each row: how many, their mean cost, the mean cost from the rebuild to
+// merge (every session of a merged item from the rebuild on), and the share whose item went back
+// to its builder again after the rebuild started.
+const MERGED = ["deployable", "done"];
+export function rebuildTotals({ items = [], sessions = [] }) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const t = (x) => Date.parse(x ?? "");
+  const byItem = new Map();
+  for (const x of sessions) {
+    if (!byItem.has(x.item)) byItem.set(x.item, []);
+    byItem.get(x.item).push(x);
+  }
+  const rows = { resumed: [], fresh: [] };
+  for (const [, list] of byItem) {
+    const builders = list
+      .filter((x) => x.role === "builder" && Number.isFinite(t(x.startedAt)))
+      .sort((a, b) => t(a.startedAt) - t(b.startedAt));
+    for (const x of builders
+      .slice(1)
+      .filter((x) => t(x.startedAt) > t(builders[0].startedAt)))
+      rows[x.resumed ? "resumed" : "fresh"].push(x);
+  }
+  const mean = (xs) =>
+    xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  const row = (list) => {
+    const toMerge = [];
+    let bounced = 0;
+    for (const x of list) {
+      const item = byId.get(x.item);
+      const from = t(x.startedAt);
+      if (MERGED.includes(item?.station))
+        toMerge.push(
+          (byItem.get(x.item) ?? [])
+            .filter((y) => t(y.startedAt) >= from)
+            .reduce((a, y) => a + (y.cost ?? 0), 0),
+        );
+      if (
+        (item?.history ?? []).some(
+          (h) => BUILDER_REWORK.includes(h.event) && t(h.at) > from,
+        )
+      )
+        bounced++;
+    }
+    return {
+      count: list.length,
+      meanCost: mean(list.map((x) => x.cost ?? 0)),
+      meanToMerge: mean(toMerge),
+      bouncedAgain: pct(bounced, list.length),
+    };
+  };
+  return { resumed: row(rows.resumed), fresh: row(rows.fresh) };
 }

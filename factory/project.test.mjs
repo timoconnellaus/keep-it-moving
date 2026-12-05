@@ -513,7 +513,11 @@ test("each role's effort and the sessions' skills and code mode come from the co
     retro: "low",
     reverify: "low",
   });
-  assert.deepEqual(c.sessions, { skills: null, codeMode: false });
+  assert.deepEqual(c.sessions, {
+    skills: null,
+    codeMode: false,
+    resumeTrial: true,
+  });
   const own = validate(
     {
       name: "kim",
@@ -531,6 +535,7 @@ test("each role's effort and the sessions' skills and code mode come from the co
   assert.deepEqual(own.sessions, {
     skills: ["write-extension"],
     codeMode: true,
+    resumeTrial: true,
   });
   assert.throws(
     () =>

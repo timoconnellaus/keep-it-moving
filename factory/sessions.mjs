@@ -205,6 +205,37 @@ export function resumable(context, { now = Date.now() } = {}) {
   );
 }
 
+// How a rebuild (a builder launched again for an item with a builder session already) starts
+// (README.md, "A bounced builder resumes when it can"). The resume trial: on an item's first
+// rebuild (no `rebuild` entry in its history yet), an item whose id number is even starts fresh
+// from notes.md even when its last session is resumable, so the measures can compare resumed
+// and fresh rebuilds. Otherwise it resumes when `resumable`, else starts fresh. `why` says the
+// path, for the item's history.
+export const REBUILD_EVENT = "rebuild";
+export function idNumber(id) {
+  const digits = String(id ?? "").replace(/\D/g, "");
+  return digits ? Number(digits) : null;
+}
+export function rebuildPath(
+  item,
+  context,
+  { trial = true, now = Date.now() } = {},
+) {
+  const first = !(item?.history ?? []).some((h) => h.event === REBUILD_EVENT);
+  const n = idNumber(item?.id);
+  if (trial && first && n !== null && n % 2 === 0)
+    return { resume: false, why: "resume trial", trial: true };
+  if (resumable(context, { now }))
+    return { resume: true, why: "resumable", trial: false };
+  const k = (t) => `${Math.round(t / 1000)}k`;
+  const why = !context
+    ? "no transcript of its last session"
+    : context.tokens >= RESUME_UNDER
+      ? `its last session is too big (${k(context.tokens)} of context, over ${k(RESUME_UNDER)})`
+      : `its last session last spoke too long ago (${context.at})`;
+  return { resume: false, why, trial: false };
+}
+
 // A record's line in `factory status <id>`.
 export function sessionLine(record, { now = Date.now() } = {}) {
   const mins = Math.round((now - Date.parse(record.startedAt)) / 60_000);
