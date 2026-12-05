@@ -201,9 +201,11 @@ export function issueState(issue) {
     const { state } = JSON.parse(
       gh(["issue", "view", String(issue), "--json", "state"]),
     );
-    const s = String(state ?? "").toLowerCase();
-    if (s === "open" || s === "closed") return { state: s, error: null };
-    return { state: null, error: `GitHub gave no state for #${issue}` };
+    // Only a call that fails means GitHub can't be read: an issue not said to be closed is open.
+    return {
+      state: String(state ?? "").toUpperCase() === "CLOSED" ? "closed" : "open",
+      error: null,
+    };
   } catch (err) {
     return {
       state: null,

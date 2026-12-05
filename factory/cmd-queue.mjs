@@ -298,7 +298,8 @@ export const queueCommands = {
       if (f["dry-run"])
         return console.log(`would start ${item.id}: ${item.title}`);
     }
-    commands.start({ _: [item.id] });
+    // With --no-gh the issue wasn't checked here, and start doesn't check it either.
+    commands.start({ _: [item.id], "no-gh": f["no-gh"] });
   },
 
   // How many items this project works at once: `factory parallel 10`. Every project together

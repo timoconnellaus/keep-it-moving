@@ -50,7 +50,10 @@ export const itemCommands = {
     if (item.station === "queued" && item.source?.issue !== undefined) {
       // An issue closed since it was queued has nothing left to build (issue #115): the item is
       // dropped, with no workspace; when GitHub can't be read it isn't started.
-      const { item: checked, error } = dropIfClosed(item);
+      // (Not with --no-gh: feed --no-gh passes it on.)
+      const { item: checked, error } = f["no-gh"]
+        ? { item }
+        : dropIfClosed(item);
       if (error) throw new TransitionError(error);
       if (checked !== item) {
         const why = checked.history.at(-1).detail;
