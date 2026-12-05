@@ -11,7 +11,10 @@ locally, in Orca, on the owner's Claude subscription, and kim is where the owner
 ([`docs/factory.md`](../docs/factory.md) is kim's side of the contract).
 
 It is plain Node (22 or later), with no dependencies, and is not part of the published `kim`
-package. Its tests: `npm run test:factory`.
+package. Its tests: `npm run test:factory`. A test that needs an item at a station, as a real
+item is there (its project, workspace, branch, PR, origin, verdict and hidden scenarios), starts
+from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
+`factory` command.
 
 ## Using it
 
