@@ -827,7 +827,13 @@ changing anything, a `to` the build already has at its commit that isn't one of 
 scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
 so the builder renames it in its own session: nothing is saved or launched, the refusal names only
 the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
-sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands: a pass means "this
+sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands, then, once they have all passed, the project's
+typecheck (`commands.typecheck`, when the config names one) over the checkout with the scenarios in
+place, once per run. A typecheck that fails on an error in a scenario file (a path that is a `to`,
+or the end of one, as a workspace's typecheck prints it relative to its package) is the contract's
+fault, not the build's: the run fails with `fault: "scenarios"` and every such error line, and its
+report starts "The scenarios don't typecheck" and lists them, one per line. One that fails only on
+the build's files is reported as any failed step. A pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
 
@@ -861,13 +867,14 @@ background, taking its slots in the browser and heavy pools as any run does). It
 PR's head, records the run on the item (`scenarioRun`, `by: "engine"`), and then
 (`machine.mjs`, `verifyMode`):
 
-| The run                                                                                                    | Then                                                                                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| passed, on a new build                                                                                     | the verifier (`models.roles.verifier`, or the other model from the builder), told the scenarios passed at the commit: its job narrows to the review, the diff against the spec and examples, test gaps and quality |
-| failed                                                                                                     | a short **judge** (`models.roles.judge`, Opus), handed the failure report and `interface.md`: `verify-fail` (the build is wrong, with the failing examples for the builder) or `scenarios-wrong`                   |
-| passed, back from the contract, at the commit a verifier already reviewed (`verified`, the last verdict's) | `verify-pass` with no session                                                                                                                                                                                      |
-| passed, after a CI fix (or another new head) on a reviewed build                                           | a **re-verify** (`models.roles.reverify`, Sonnet) that reads only the diff since the reviewed commit; the CI fixer still may not edit tests                                                                        |
-| couldn't start (the checkout, its setup, or the web server didn't start)                                   | tried once more, then held as a factory problem with the log's tail, never a session                                                                                                                               |
+| The run                                                                                                    | Then                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| passed, on a new build                                                                                     | the verifier (`models.roles.verifier`, or the other model from the builder), told the scenarios passed at the commit: its job narrows to the review, the diff against the spec and examples, test gaps and quality                                                                              |
+| failed on the scenarios' own type errors (`fault: "scenarios"`)                                            | the engine sends `scenarios-wrong` itself (`by: "engine"`), its detail the report with every error in a scenario file, and launches the contract; no judge, no verdict, nothing adopted. Its `contract-ok` sends the item straight back to verify, where the run (the typecheck too) goes again |
+| failed (anything else)                                                                                     | a short **judge** (`models.roles.judge`, Opus), handed the failure report and `interface.md`: `verify-fail` (the build is wrong, with the failing examples for the builder) or `scenarios-wrong`                                                                                                |
+| passed, back from the contract, at the commit a verifier already reviewed (`verified`, the last verdict's) | `verify-pass` with no session                                                                                                                                                                                                                                                                   |
+| passed, after a CI fix (or another new head) on a reviewed build                                           | a **re-verify** (`models.roles.reverify`, Sonnet) that reads only the diff since the reviewed commit; the CI fixer still may not edit tests                                                                                                                                                     |
+| couldn't start (the checkout, its setup, or the web server didn't start)                                   | tried once more, then held as a factory problem with the log's tail, never a session                                                                                                                                                                                                            |
 
 The session's prompt says which of these it is, and that the verifier doesn't run `factory
 scenarios` itself unless it has a reason to run them again. `factory launch <id> --dry-run` shows

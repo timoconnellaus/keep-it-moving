@@ -114,6 +114,7 @@ export function scenarioRun(item, sha) {
       ports: P.ports,
       own: item.scenarioFiles ?? [],
       run: P.run,
+      typecheck: P.commands.typecheck ?? null,
     });
     const run = { ...result, started };
     if (failure) {
