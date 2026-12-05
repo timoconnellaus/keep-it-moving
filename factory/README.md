@@ -173,7 +173,14 @@ export default {
   ci: { workflow: "ci.yml" },
   deploy: { run: "npm ci && npm run deploy" },
   checks: {
-    built: [{ run: "npm run api -- --check", fix: "npm run api" }],
+    built: [
+      { run: "npm run api -- --check", fix: "npm run api" },
+      {
+        run: "npm test",
+        slot: "heavy",
+        paths: /^(src|tests)\/|^package\.json$/,
+      },
+    ],
   },
 };
 ```
@@ -200,7 +207,7 @@ export default {
 | `guard.tests`                                  | which files are tests, which the CI fixer may not edit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `.test.`, `.spec.`, `e2e/`, `test/`...                                                         |
 | `ci.workflow`                                  | the workflow whose runs on the main branch are its health                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | every workflow                                                                                 |
 | `deploy.run`                                   | the shell command that deploys the project, run from a clean checkout of the main branch when the owner presses Deploy ("Deploys"). Set, a merged item waits at Deployable until a deploy succeeds; with no `deploy`, merging is done.                                                                                                                                                                                                                                                                                                     | none                                                                                           |
-| `checks.built`                                 | `[{ run, fix }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built")                                                                                                                                                                                                                                                                                                                                                                                           | none                                                                                           |
+| `checks.built`                                 | `[{ run, fix, slot, paths }]`: shell commands the engine runs in the item's workspace, in order, before it accepts `built` or `fixed` ("Checks before built"). `slot` names the machine pool a check takes a slot in while it runs; `paths`, a regular expression of the files it covers, makes it run only when the branch changes one. A check with neither runs every time, at once.                                                                                                                                                    | none                                                                                           |
 | `models.byWork`, `models.bySize`               | the model for each station by the item's work, as the contract tags it at `contract-ok` (`--kind screens\|risky\|routine\|docs`, `--size small\|normal\|large`): `byWork` by kind, `{ routine: { builder: "opus", small: { builder: "sonnet", advisor: "opus" } } }` (a row per size inside a kind wins over the kind's own), then `bySize`, which may only raise a model (`{ large: { builder: "opus" } }`). Stations: `designer`, `design`, `builder`, `advisor` (the builder's), `verifier`, `judge`, `reverify`, `ci-fixer` ("Models") | none: every station on `models.roles`                                                          |
 | `models.effort`                                | each role's reasoning effort (`low` to `max`), passed to `orca agent launch --effort`; `null` leaves a role at Orca's default                                                                                                                                                                                                                                                                                                                                                                                                              | `ci-fixer`, `retro` and `reverify` low, the rest Orca's default (medium)                       |
 | `sessions.skills`                              | the project's own skills (its `.claude/skills`) a factory session may see; no other skill is ever listed ("Sessions")                                                                                                                                                                                                                                                                                                                                                                                                                      | all of the project's                                                                           |
@@ -605,11 +612,26 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
 - **A failure refuses the event:** it exits non-zero, the item stays at its station, and nothing is
   saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it) and
   the end of its output. Fix it, commit, and send the event again.
+- **A check may take a slot** (`slot: "heavy"`, issue #215): it waits for a free slot in that
+  machine pool ("Slots and sessions") before it runs, saying so once (`waiting for a heavy slot`),
+  and frees it when it ends, passed, failed or not started. The floor shows it waiting, and the wait
+  is the item's time at its station. With twenty items at once, the whole suite then runs only as
+  many at a time as the pool has slots. A pool the machine doesn't have (nor the config's `run`
+  names) is refused, naming the pools.
+- **A check may name the paths it covers** (`paths: /^(src|tests)\//`, issue #218): a regular
+  expression, as `guard.tests` and `screens.checks.files`, tested against each file the branch
+  changes, as git names them from the repository's root. Those are the files changed since the
+  branch's merge-base with `origin/<mainBranch>` (the local branch when there is no remote one),
+  committed or not, and untracked files. When none matches, the check is skipped, with one line
+  saying so (`skipped check npm test: the branch changes no file it covers (…)`). A check with no
+  `paths` always runs; when git can't say what changed, every check runs. CI still runs
+  everything.
 - **`--skip-checks`** lets an event through without them. Only the coordinator or the owner may
   use it, from outside every item's workspace, and the item's history keeps it (kim shows "checks
   skipped").
 
-A project with no `checks.built` is unchanged.
+A project with no `checks.built` is unchanged, and a check with no `slot` or `paths` runs as it
+always did.
 
 **What runs under the checks' sandbox.** Its profile allows everything but the factory's home, so a
 project's whole test suite can run there (kim's `npm test`, whose CLI tests can't run in a session's
@@ -773,7 +795,8 @@ slots browser <n>`. A run with no free slot waits, saying so once (`waiting for 
   session runs them with `factory run <name> [args]`; a scenario run gives each step the slot of
   the command it runs (a walkthrough takes a browser slot), for as long as that step runs. A
   project that names no slotted command keeps the old rule: its whole scenario run holds a
-  browser slot.
+  browser slot. A check before built with a `slot` takes one for as long as it runs ("Checks
+  before built").
 - **Sessions:** `factory sessions <n>` (20 to start) caps the items every installed project works
   at once, together (an item counts from its start until it is finished: merged and waiting at
   Deployable, done or dropped, as for `parallel`). Feed, `next`
