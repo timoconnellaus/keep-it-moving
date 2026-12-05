@@ -3811,3 +3811,152 @@ a.home-row-title:hover {
   color: var(--blue);
   text-decoration: underline;
 }
+
+/* ------------------------------------------------- the Backlog (read only) */
+/* Stage order's rows without the grip or the arrows: place, title, number. */
+.backlog-item {
+  position: relative;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  padding-left: 12px;
+}
+/* The title is the row's one link; it covers the whole card, so the card is the target
+   (44px and more on a phone) and the number with its icon says where it goes. */
+.backlog-item .stage-title b a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.backlog-item:hover {
+  border-color: var(--line-strong);
+}
+.backlog-item:hover .stage-title b a,
+.backlog-item:hover .backlog-num {
+  color: var(--blue);
+}
+.backlog-item:has(a:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.backlog-item .stage-title b a:focus-visible {
+  outline: none;
+}
+.backlog-item .stage-title b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A waiting row reads as passed over: its place and title in --muted (AA on the card). */
+.backlog-item.waits .stage-rank {
+  color: var(--muted);
+}
+.backlog-item.waits .stage-title b {
+  color: var(--muted);
+}
+.backlog-waits {
+  margin: 0;
+}
+.backlog-waits .pulled {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.backlog-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 7px;
+  color: var(--muted);
+  font: 500 12px var(--mono);
+  white-space: nowrap;
+}
+.backlog-locked {
+  color: var(--muted);
+  font-size: 13px;
+}
+.backlog-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 22px 0 10px;
+  scroll-margin-top: 12px;
+}
+.backlog-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  letter-spacing: 0;
+}
+.backlog-empty {
+  padding-left: 0;
+  color: var(--ink);
+  font-size: 17px;
+}
+.backlog-empty-more {
+  margin-top: 0;
+}
+.backlog-jump {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.backlog-jump a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+  text-decoration: none;
+}
+.backlog-jump a:hover {
+  border-color: var(--line-strong);
+}
+.backlog-jump-wait {
+  margin-left: auto;
+  font-size: 13px;
+}
+/* The floor's strip: the whole card follows its one link, the Backlog. */
+.backlog-now {
+  position: relative;
+}
+.backlog-now .stage-now-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.backlog-now .stage-now-link {
+  text-decoration: none;
+}
+.backlog-now .stage-now-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+@media (max-width: 620px) {
+  /* As Stage order on a phone: the place moves into the title ("7. …"). */
+  .backlog-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 12px 14px;
+  }
+  .backlog-item.waits .stage-title b::before {
+    color: var(--muted);
+  }
+  .backlog-jump a {
+    min-height: 44px;
+  }
+  .backlog-jump-wait {
+    margin-left: 0;
+  }
+  .backlog-now .stage-now-name {
+    flex-basis: 100%;
+  }
+  .backlog-now .stage-now-link {
+    min-height: 44px;
+  }
+}

@@ -1,3 +1,4 @@
+import { Backlog } from "./Backlog.js";
 import { Floor } from "./Floor.js";
 import { Gate } from "./Gate.js";
 import { Item } from "./Item.js";
@@ -15,6 +16,7 @@ export function FactoryApp() {
     return null;
   }
   if (route.page === "stages") return <StageOrder factory={route.factory} />;
+  if (route.page === "backlog") return <Backlog factory={route.factory} />;
   if (route.page === "stage")
     return <Stage factory={route.factory} stage={route.stage} />;
   if (route.page === "item")
