@@ -82,7 +82,7 @@ export default {
       {
         run: "npm run test:factory",
         slot: "heavy",
-        paths: /^(\.?factory\/|\.github\/|\.nvmrc$|package(-lock)?\.json$)/,
+        paths: /^(\.?factory\/|\.github\/|\.nvmrc$|package\.json$|bun\.lock$)/,
       },
       {
         run: "npx vitest run",
