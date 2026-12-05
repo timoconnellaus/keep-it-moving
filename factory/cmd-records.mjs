@@ -177,7 +177,11 @@ time at each station${Object.entries(m.time.byStation)
       )
       .join(
         "",
-      )}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}${m.rebuilds ? `\n${rebuildLines(m.rebuilds)}` : ""}`);
+      )}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}${m.rebuilds ? `\n${rebuildLines(m.rebuilds)}` : ""}${Object.entries(
+      m.firstTurn ?? {},
+    )
+      .map(([r, x]) => `\nfirst turn: ${r} ${(x.mean / 1000).toFixed(1)}k`)
+      .join("")}`);
   },
 
   status(f) {

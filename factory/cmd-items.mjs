@@ -46,6 +46,8 @@ import {
   specWaits,
 } from "./queue.mjs";
 import {
+  changedScenarioRefusal,
+  changedScenarios,
   interfaceProblem,
   mapProblem,
   overwrites,
@@ -59,6 +61,7 @@ import { takePoolSlot } from "./slots.mjs";
 import { recordAtStation } from "./times.mjs";
 import {
   adoptScenarios,
+  ChangedScenarioError,
   FormatError,
   formatStoredScenarios,
 } from "./verify.mjs";
@@ -269,6 +272,24 @@ export const itemCommands = {
       });
       if (taken.length)
         throw new TransitionError(reservedRefusal(id, type, taken));
+    }
+    // An adopted scenario file changes only through the contract (i186): the next verdict's
+    // adoption would copy the stored scenario over the branch's change. Refused, nothing saved.
+    if (
+      ["resolve", "built", "fixed"].includes(type) &&
+      item.scenarioFiles?.length
+    ) {
+      let sha = f.sha;
+      if (!sha && item.worktree && existsSync(item.worktree))
+        sha = sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
+      const changed = changedScenarios({
+        id,
+        scenarioFiles: item.scenarioFiles,
+        sha,
+        cwd: item.worktree,
+      });
+      if (changed.length)
+        throw new TransitionError(changedScenarioRefusal(id, type, changed));
     }
     // A build is of the main branch as it is now (i75): `built` is refused while origin/<main>
     // has commits the built commit hasn't, with the count and the fix.
@@ -534,7 +555,8 @@ export const itemCommands = {
         issue: issues[0] ?? null,
       });
       // A format that fails on the adopted scenarios holds the item at verify, as a factory
-      // problem, with nothing committed (issue #123).
+      // problem, with nothing committed (issue #123); an adopted scenario file the branch
+      // changed holds it as the spec's (i186).
       if (type === "verify-pass") {
         if (!("adopted" in slow))
           try {
@@ -544,20 +566,32 @@ export const itemCommands = {
               verdict: a.verdict,
             };
           } catch (err) {
-            if (!(err instanceof FormatError)) throw err;
+            if (
+              !(err instanceof FormatError) &&
+              !(err instanceof ChangedScenarioError)
+            )
+              throw err;
             slow.adopted = err;
           }
-        next =
-          slow.adopted instanceof FormatError
-            ? apply(base, {
-                type: "blocked",
-                class: "factory",
-                summary: slow.adopted.message.slice(0, 500),
-                detail: slow.adopted.output,
-                prevent:
-                  "the stored scenarios formatted at contract-ok, in a workspace whose format command runs",
-              })
-            : { ...next, ...slow.adopted };
+        if (slow.adopted instanceof ChangedScenarioError)
+          next = apply(base, {
+            type: "blocked",
+            class: "spec",
+            summary: slow.adopted.message.slice(0, 500),
+            detail: slow.adopted.output,
+            prevent:
+              "an adopted scenario file changed only through the contract (scenarios-wrong), the cause fixed elsewhere",
+          });
+        else if (slow.adopted instanceof FormatError)
+          next = apply(base, {
+            type: "blocked",
+            class: "factory",
+            summary: slow.adopted.message.slice(0, 500),
+            detail: slow.adopted.output,
+            prevent:
+              "the stored scenarios formatted at contract-ok, in a workspace whose format command runs",
+          });
+        else next = { ...next, ...slow.adopted };
       }
       // Other open PRs on the item's files (open-prs.mjs): one deleting or moving a file it
       // changes holds it for the owner at verify; one only editing them is named in the

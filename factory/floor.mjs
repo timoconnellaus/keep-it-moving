@@ -46,7 +46,7 @@ import {
 } from "./measures.mjs";
 import { MAIN_CHECKOUT, stagePlan } from "./queue.mjs";
 import { PLAN_FACTOR } from "./project.mjs";
-import { readRecords, transcriptOf } from "./sessions.mjs";
+import { firstContext, readRecords, transcriptOf } from "./sessions.mjs";
 import { poolStatus } from "./slots.mjs";
 import { save, sessionsCap, shared } from "./store.mjs";
 import { readTimes, sessionsFor } from "./times.mjs";
@@ -379,8 +379,38 @@ export function gatherMeasures(s) {
       now: Date.now(),
     }),
     tokens,
+    firstTurn: firstTurns(s),
     rebuilds: rebuildTotals({ items, sessions: tokens.sessions }),
   };
+}
+
+// Each role's mean first-turn context (issue #166): what its sessions start with, over its last
+// FIRST_TURN_WINDOW sessions by start, from every item's records (merged ones too) and the
+// retro's. A session without a transcript is left out; a role with none readable has no entry.
+export const FIRST_TURN_WINDOW = 20;
+export function firstTurns(s, { roots = transcriptRoots() } = {}) {
+  const seen = new Set();
+  const byRole = {};
+  for (const id of [...Object.keys(s.items ?? {}), "retro"])
+    for (const record of readRecords(shared(), id)) {
+      const file = transcriptOf(record, { roots });
+      if (!file || seen.has(file) || !record.role) continue;
+      seen.add(file);
+      const tokens = firstContext(file);
+      if (tokens == null) continue;
+      (byRole[record.role] ??= []).push({ at: record.startedAt ?? "", tokens });
+    }
+  const out = {};
+  for (const [r, list] of Object.entries(byRole)) {
+    const last = list
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+      .slice(-FIRST_TURN_WINDOW);
+    out[r] = {
+      sessions: last.length,
+      mean: last.reduce((t, x) => t + x.tokens, 0) / last.length,
+    };
+  }
+  return out;
 }
 
 // Every recorded session's tokens (sessions/<item>/*.json, merged items too), by kind, item,

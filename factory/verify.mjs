@@ -16,6 +16,8 @@ import { dirname, join } from "node:path";
 import { P, ROOT, sh } from "./context.mjs";
 import { TransitionError } from "./machine.mjs";
 import {
+  changedScenarioRefusal,
+  changedScenarios,
   failureReport,
   overwriteRefusal,
   overwrites,
@@ -169,6 +171,18 @@ export class FormatError extends Error {
   }
 }
 
+// Adopting the scenarios stopped because the branch changed an adopted scenario file, which the
+// adoption would copy over (i186): the item is held at verify with the files named.
+export class ChangedScenarioError extends Error {
+  constructor(id, files) {
+    super(
+      `the branch changed ${files.length > 1 ? "agreed scenario files" : "an agreed scenario file"} (${files.join(", ")}), which adopting the scenarios would overwrite`,
+    );
+    this.files = files;
+    this.output = changedScenarioRefusal(id, "resolve", files);
+  }
+}
+
 // The stored scenarios formatted as the repo formats, when the contract stores them (contract-ok,
 // issue #123), so the copy adopted later is already tidy. Each file is formatted at its place in
 // the item's workspace, which has the project's config and dependencies, and that place is put
@@ -234,6 +248,15 @@ export function adoptScenarios(item) {
   });
   if (over.length)
     throw new TransitionError(overwriteRefusal(item.id, head, over));
+  // Nor does it copy over an adopted scenario the branch changed (i186): the backstop for a
+  // change that came without resolve, built or fixed. Nothing is written, committed or pushed.
+  const edited = changedScenarios({
+    id: item.id,
+    scenarioFiles: item.scenarioFiles,
+    sha: head,
+    cwd: item.worktree,
+  });
+  if (edited.length) throw new ChangedScenarioError(item.id, edited);
   for (const f of m.files) {
     mkdirSync(dirname(join(item.worktree, f.to)), { recursive: true });
     copyFileSync(
