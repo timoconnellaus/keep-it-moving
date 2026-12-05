@@ -2741,7 +2741,7 @@ describe("the backlog", () => {
       expect(links[0]).toHaveAttribute("href", BACKLOG[at]!.url);
       expect(links[0]).toHaveTextContent(BACKLOG[at]!.title);
     }
-    expect(rows[2]).toHaveTextContent("waits on #70");
+    expect(rows[2]).toHaveTextContent("Waits on #70");
     expect(rows[3]).toHaveTextContent("Needs a mockup");
     expect(rows[4]).not.toHaveTextContent("Needs a mockup");
     expect(rows[0]).toHaveTextContent("Next");

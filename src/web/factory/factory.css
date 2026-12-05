@@ -3679,15 +3679,39 @@ a.home-row-title:hover {
 /* ------------------------------------------------- the Backlog (read only) */
 /* Stage order's rows without the grip or the arrows: place, title, number. */
 .backlog-item {
+  position: relative;
   grid-template-columns: 34px minmax(0, 1fr) auto;
   padding-left: 12px;
+}
+/* The title is the row's one link; it covers the whole card, so the card is the target
+   (44px and more on a phone) and the number with its icon says where it goes. */
+.backlog-item .stage-title b a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.backlog-item:hover {
+  border-color: var(--line-strong);
+}
+.backlog-item:hover .stage-title b a,
+.backlog-item:hover .backlog-num {
+  color: var(--blue);
+}
+.backlog-item:has(a:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.backlog-item .stage-title b a:focus-visible {
+  outline: none;
 }
 .backlog-item .stage-title b {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* A waiting row reads as passed over: its place and title in --muted (AA on the card). */
 .backlog-item.waits .stage-rank {
-  color: var(--faint);
+  color: var(--muted);
 }
 .backlog-item.waits .stage-title b {
   color: var(--muted);
@@ -3700,6 +3724,9 @@ a.home-row-title:hover {
   overflow-wrap: anywhere;
 }
 .backlog-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding-top: 7px;
   color: var(--muted);
   font: 500 12px var(--mono);
@@ -3782,7 +3809,7 @@ a.home-row-title:hover {
     padding: 12px 14px;
   }
   .backlog-item.waits .stage-title b::before {
-    color: var(--faint);
+    color: var(--muted);
   }
   .backlog-jump a {
     min-height: 44px;

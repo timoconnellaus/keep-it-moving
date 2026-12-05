@@ -144,7 +144,7 @@ test(
           await expect(links).toContainText(e.title);
         }
         await expect(page.locator(`[data-issue="71"]`)).toContainText(
-          "waits on #70",
+          /waits on #70/i,
         );
         await expect(page.locator(`[data-issue="65"]`)).toContainText(
           "Needs a mockup",

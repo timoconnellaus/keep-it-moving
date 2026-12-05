@@ -152,7 +152,7 @@ function Row({
         </div>
         {entry.waits && (
           <p className="backlog-waits">
-            <span className="pulled">{entry.waits}</span>
+            <span className="pulled">{sentence(entry.waits)}</span>
           </p>
         )}
         {entry.screens && entry.mockupAgreed && (
@@ -161,7 +161,36 @@ function Row({
           </div>
         )}
       </div>
-      {entry.issue && <span className="backlog-num">#{entry.issue}</span>}
+      {entry.issue && (
+        // The title is the row's one link and covers the whole card (see factory.css): this
+        // is what says it opens the issue on GitHub, and turns blue with it.
+        <span className="backlog-num" aria-hidden="true">
+          #{entry.issue} <OpensElsewhere />
+        </span>
+      )}
     </li>
+  );
+}
+
+/** The engine's words, as a pill starts them: with a capital ("Waits on 89.5"). */
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function OpensElsewhere() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M14 5h5v5" />
+      <path d="M19 5 10 14" />
+      <path d="M19 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h4" />
+    </svg>
   );
 }
