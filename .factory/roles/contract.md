@@ -20,6 +20,13 @@ at length to fill a gap only the coordinator or the owner can fill.
    do, including the edges: empty, wrong input, someone else's data, signed out, the second time.
    Take them from the agreed examples. If you have to invent behaviour they don't state, that is
    drift: stop as in step 2 and name the gap.
+   For an engine item that adds or changes a transition (a new event, or a new path from a
+   station), write one example per origin station, each starting from `itemAt(origin)` in
+   `factory/test-helpers.mjs` (an item at that station as a real one is there: its workspace,
+   branch, PR, verdict and adopted scenarios), driving the item through the new path and on to the
+   next station after it returns, not only to the transition itself: `verify-pass` ends at ci with
+   a verdict on the new head; a scenarios-wrong from ci-fix goes through contract-ok and
+   verify-pass to ci.
 4. **Make them executable.** Write each example as a test in
    `~/.keep-it-moving-factory/scenarios/<id>/`:
    - a vitest test for behaviour (`tests/`): the hub and store on `node:sqlite`, the CLI over real
