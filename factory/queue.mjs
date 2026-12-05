@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { gh, P, ROOT } from "./context.mjs";
+import { readAllBlockers } from "./blockers.mjs";
 import { apply, newItem } from "./machine.mjs";
 import {
   dataProblem,
@@ -298,6 +299,20 @@ export function factoryIssues() {
   } catch {
     return [];
   }
+}
+
+// Reads every open factory issue's blocked-by links (blockers.mjs, one query) into the state's
+// `issueBlocks`, saving only what changed. Gives { error } when GitHub couldn't be read: the last
+// read stays (so next and status still show what waits), marked with the error, and the caller
+// feeds no issue on it.
+export function refreshBlocks(s) {
+  const { issues, error } = readAllBlockers(P.repo);
+  const before = JSON.stringify(s.issueBlocks ?? null);
+  s.issueBlocks = error
+    ? { repo: P.repo, issues: s.issueBlocks?.issues ?? {}, error }
+    : { repo: P.repo, issues, error: null };
+  if (JSON.stringify(s.issueBlocks) !== before) save(s);
+  return { error };
 }
 
 // An open factory issue as a new item, with the steps it needs.

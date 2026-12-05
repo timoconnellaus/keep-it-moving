@@ -47,7 +47,10 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   drop one of its rules or parts silently.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
   `npm test` and `npm run build`, on CI's Node (`.nvmrc`: your prompt names its install and how to
-  put it first on the PATH). Run e2e only for the specs you touched.
+  put it first on the PATH). Run e2e only for the specs you touched. CLI tests failing in your
+  session's own sandbox are expected (tsx can't make its IPC pipe there, and `sandbox-exec` can't
+  nest), so `npm test` there settles nothing. The factory's check before `built` runs the whole
+  suite where it can pass, and it is the **authority**.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
   sandbox, and the machine runs only two browsers at once for every session and project, so the
   factory waits for a free browser slot, then runs it in your workspace under its own sandbox:
@@ -62,7 +65,8 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   failed attempt) and once before `built`. Ask it something specific.
 - **Commit everything, then finish with:** `factory event <id> built --pr <N>`. It runs the
   project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
-  the event if one fails, with its output and the fix to run. Run the fix, commit, and send
+  the event if one fails, with its output and the fix to run. A refusal from it is a **real
+  failure** to fix, never the sandbox: run the fix or mend what it reports, commit, and send
   `built` again. Never ask for `--skip-checks`: if a check can't pass in this item, send `blocked`.
 
 **On a bounce,** the verifier's or the design check's findings are in the item's history

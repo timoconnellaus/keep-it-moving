@@ -17,6 +17,9 @@ import { newItem } from "./machine.mjs";
 import { titleWords, unnamedOverlap } from "./plan.mjs";
 import { withExamples } from "./test-helpers.mjs";
 
+// No blocked-by links (blockers.mjs).
+const NO_LINKS = `if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }\n`;
+
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const OLD = "Factory: machine-wide slot pools for heavy commands";
 const NEW =
@@ -79,7 +82,7 @@ function setup(issue, items) {
   mkdirSync(bin);
   writeFileSync(
     join(bin, "gh"),
-    `#!/usr/bin/env node\nconsole.log(${JSON.stringify(JSON.stringify(issue))});\n`,
+    `#!/usr/bin/env node\n${NO_LINKS}console.log(${JSON.stringify(JSON.stringify(issue))});\n`,
   );
   chmodSync(join(bin, "gh"), 0o755);
   const env = Object.fromEntries(

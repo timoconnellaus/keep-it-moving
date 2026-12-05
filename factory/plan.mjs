@@ -11,6 +11,8 @@
 // that waits on something outside the specs (the owner's agreement, a client) is blocked, and so
 // is every step that needs it: nothing is pulled for a blocked step.
 
+import { issueOrder } from "./blockers.mjs";
+
 const key = (stage, step) => `${stage}.${step}`;
 
 // The ranking with started stages first. `started` is a set of stage numbers.
@@ -438,8 +440,28 @@ export function planOf(
     // A step's own stage pulls what it needs (pulls, by the ranking); only issues are pulled for.
     if (!x.step) waiting.push({ for: `#${x.issue ?? x.id}`, needs: x.needs });
   }
+  // An issue with an open blocker on GitHub waits too (blockers.mjs, issue #70): a queued item
+  // from it, or the open issue not yet an item.
+  const links = issueOrder({
+    ...(state.issueBlocks ?? {}),
+    items: state.items,
+  });
+  const both = (a, b) => (a ? `${a}; ${b}` : b);
+  for (const i of queued)
+    if (i.source?.issue !== undefined && links.waits[i.source.issue])
+      waits[i.id] = both(waits[i.id], links.waits[i.source.issue]);
+  for (const [n, w] of Object.entries(links.waits))
+    if (!state.items?.[`i${n}`]) waits[`i${n}`] = both(waits[`i${n}`], w);
   const read = stages ?? [];
-  return { stages: read, ranking, pulls: pulls(read, ranking, waiting), waits };
+  return {
+    stages: read,
+    ranking,
+    pulls: pulls(read, ranking, waiting),
+    waits,
+    blockedBy: links.blockedBy,
+    cycles: links.cycles,
+    unblocks: links.unblocks,
+  };
 }
 
 // Who a step is pulled forward for, in words: a stage (a number) or an issue ("#720").
