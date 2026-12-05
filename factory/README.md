@@ -152,7 +152,7 @@ export default {
 | `docs.readme`                                  | the project's own factory rules, which every session reads first (the engine's own reach it as its role's digest, "Sessions")                                                                                                                                                                                                                                                                                                                                                                                                              | none                                                                                           |
 | `docs.roles`                                   | the folder of role briefs ("Roles")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `.factory/roles`                                                                               |
 | `models.ids`, `models.roles`                   | the model ids by name, and each role's model (`contract`, `designer`, `builder`, `design`, `ci-fixer`, `retro`). The builder's is a default: an item can name its own (`--builder`). The verifier is the other of `opus` and `fable` from the builder, unless `models.roles.verifier` names one. `judge` is the verifier's short session on a failed scenario run, and `reverify` its session on a CI fix after a reviewed build ("Verify").                                                                                               | opus, fable for design and the designer, sonnet for CI fixes and the re-verify; the judge opus |
-| `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the scenarios' commit; it must leave them passing the project's `lint`, so a fixer such as `biome check --write`, not a formatter alone that leaves imports unsorted).                                                                                                                                                               | none                                                                                           |
+| `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the stored scenarios at `contract-ok` and on the scenarios' commit, where failing holds the item; it must leave them passing the project's `lint`, so a fixer such as `biome check --write`, not a formatter alone that leaves imports unsorted).                                                                                    | none                                                                                           |
 | `scenarios.setup`                              | sets up the clean checkout a scenario run uses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `commands.install`                                                                             |
 | `scenarios.listTests`                          | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed                                                                                                                                                                                                                                                                                                                                                             | none                                                                                           |
 | `run`                                          | what `factory run <name>` may run: `{ run: [command, ...args], slot }`. A command with a `slot` waits for one in that pool ("Slots and sessions"), in a session and in a scenario run, and the guard refuses running it directly in an item's workspace. `browser` is the old name: there `{ run, chromium }`, where `chromium` (true unless false) means `slot: "browser"`.                                                                                                                                                               | none                                                                                           |
@@ -424,6 +424,20 @@ the scenarios are already in the PR, so the next verdict's commit changes only w
 fixed, and takes out a scenario file the factory added before that the manifest no longer names
 (renamed or removed). The commit is checked before it is pushed.
 
+**The scenarios are formatted as the repo formats** (`commands.format`, issue #123): when the
+contract stores them, `contract-ok` formats each stored file at its place in the item's workspace
+(put back as it was afterwards) and stores the result, so the adopted copy is already tidy; the
+commit that adopts them formats them again. A format that exits non-zero or can't run (no
+node_modules, say) refuses `contract-ok` with its output, and at the adoption holds the item at
+verify as a factory problem, "the format step failed: <its output>", with the workspace put back
+and nothing committed.
+
+**Conflicts count only while unresolved** (issue #112). A PR that conflicts with main goes to the
+CI fixer, who merges main. The hold, "stuck: the PR conflicted with main 3 times", counts the
+conflicts in a row that no merge of main resolved: a `fixed` whose commits since the conflict's
+head (`conflictSha`) include a merge with a parent from `origin/<main>` starts the count again, so a
+busy main doesn't hold an item whose every conflict was resolved.
+
 ## Models
 
 Each station's model is picked by the work (the owner, 2026-12-04; `models.mjs`). The contract
@@ -484,6 +498,22 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
   skipped").
 
 A project with no `checks.built` is unchanged.
+
+**The PR, too** (`pr-check.mjs`, issues #101 and #110). Before the project's checks, `built` and
+`fixed` read the item's PR once (`gh pr view <n> --json body,headRefOid`) and are refused, with
+nothing saved or launched, unless:
+
+- **its body's last non-empty line is exactly `Factory-Item: <id>`.** The refusal quotes the
+  trailer it found ("PR #87's body ends `Factory-Item: s39-8`, not `Factory-Item: i68`") or says
+  there is none, and says to write the body to a file of the session's own, `gh pr edit <n>
+--body-file <file>` and read it back. (i68 posted another project's body from the shared temp
+  folder.)
+- **its head is the event's commit** (the workspace's HEAD, or `--sha`). The refusal names both
+  commits and says to push, with github.com in the command's allowed domains. A head behind is read
+  again a few times, 2 s apart (`FACTORY_PR_RETRY_MS`), so GitHub can catch up after a push.
+
+gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the event goes on.
+`--skip-checks` doesn't skip this.
 
 ## Verify
 
@@ -569,7 +599,8 @@ The run's full log, every step, stays in the home (`runs/`), closed to the verif
   the owner; if it is one of the item's own scenarios, back to the contract (`scenarios-wrong`).
 - **No session changes its own Claude settings.**
 - **`factory` and `gh` run as plain commands**, which run outside the sandbox: a compound call
-  would run inside it and fail, so the guard refuses it with the reason.
+  would run inside it and fail, so the guard refuses it with the reason, adding that nothing in the
+  command ran, not even a file it would have written.
 - **A red main stops the line** (`factory line stop`).
 - **Browser and heavy work runs through the factory.** Chromium can't start in a session's
   sandbox (it registers a macOS service at launch), and many sessions running heavy tests at
@@ -906,6 +937,7 @@ Hidden scenarios and private briefs never go to kim.
 | `store.mjs`                  | where things are, and the state file                                                                         |
 | `changes.mjs`                | the machine's change log (`changes.json`), the verdicts, and the retro fixes the owner applies from kim      |
 | `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
+| `pr-check.mjs`               | the item's PR read at `built` and `fixed` (its trailer and head), and a merge of main since a conflict       |
 | `plan.mjs`                   | the stage ranking's rules                                                                                    |
 | `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                  |
 | `scenarios.mjs`              | the scenario runner                                                                                          |
