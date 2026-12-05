@@ -26,3 +26,4 @@
   examples nobody agreed (a spec hold). Called back after `scenarios-wrong`: fix the scenarios
   where the finding is right, keep to the agreed examples, don't touch the build, and send
   `contract-ok` (straight back to verify); if the finding is wrong, `contract-drift`.
+- Any `--detail "…"` may be `--detail-file <path>` instead, for Markdown with backticks.
