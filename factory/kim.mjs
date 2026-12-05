@@ -4,6 +4,7 @@
 // src/shared/factory.ts). Pure: the caller gathers the stage plan and the measures. Nothing hidden
 // (scenarios, private briefs) goes in it.
 
+import { factoryId, mainFactory, parallelOf, workingIn } from "./factories.mjs";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -78,6 +79,7 @@ const EVENTS = {
   resolve: ["Dealt with", "owner"],
   drop: ["Dropped", "owner"],
   "spec-waits": ["Waits for a step its spec needs", "engine"],
+  "needs-issue": ["Waits for an issue it needs", "agent"],
 };
 
 const MAX_HISTORY = 200;
@@ -280,6 +282,8 @@ function toItem(
     id: item.id,
     title: cut(item.title, 300),
     kind: cut(item.kind, 50),
+    // The factory it runs in (factories.mjs); an item from before factories is main's.
+    factory: factoryId(item),
     station: item.station,
     activity: activity(item, waitsFor),
     updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
@@ -599,7 +603,7 @@ function toMeasures(m) {
 }
 
 // The line as kim shows it. The state file keeps "running" or "stopped: <reason>".
-function toLine(state) {
+function toLine(state, factories = [mainFactory()]) {
   const running = state.line === "running";
   const working = Object.values(state.items ?? {}).filter((i) => {
     const r = role(i);
@@ -617,7 +621,11 @@ function toLine(state) {
       ? null
       : cut(String(state.line).replace(/^stopped:?\s*/, "") || "Stopped", 2000),
     since: state.lineSince ?? null,
-    parallel: state.parallel ?? 1,
+    // main's number (the state's `parallel`, or its definition's until the owner sets one).
+    parallel: parallelOf(
+      state,
+      factories.find((f) => f.id === "main") ?? mainFactory(),
+    ),
     parallelSince: state.parallelSince ?? null,
     working,
   };
@@ -687,6 +695,7 @@ export function toSnapshot(
     root = null,
     machine = machineNow(state),
     changes = [],
+    factories = [mainFactory()],
   },
 ) {
   const gates = state.gates ?? {};
@@ -696,6 +705,7 @@ export function toSnapshot(
     items.filter((i) => !TERMINAL.has(i.station)),
     plan.ranking,
     pulls,
+    plan.unblocks ?? {},
   );
   const last = (i) => i.history?.at(-1)?.at ?? "";
   const finished = items
@@ -710,7 +720,16 @@ export function toSnapshot(
       label: LABELS[id] ?? cap(id),
       terminal: TERMINAL.has(id),
     })),
-    line: toLine(state),
+    line: toLine(state, factories),
+    // The project's factories in their definition's order (factories.mjs), each with its number
+    // at a time and how many of its items are working (neither queued nor finished).
+    factories: factories.map((f) => ({
+      id: f.id,
+      name: f.name,
+      stations: [...f.stations],
+      parallel: parallelOf(state, f),
+      working: workingIn(state, { factories }, f).length,
+    })),
     machine: toMachine(machine),
     measures: toMeasures(measures),
     changes: toChanges(changes),
@@ -732,12 +751,39 @@ export function toSnapshot(
       repo,
       mainBranch,
     }),
+    waiting: toWaiting(state, plan, items),
     gates: Object.values(gates)
       .filter((g) => ids.has(g.item))
       .sort((a, b) => a.openedAt.localeCompare(b.openedAt))
       .slice(-200),
     deploy: toDeploy(state, kept),
   };
+}
+
+// The open issues waiting on others by their blocked-by links (blockers.mjs), lowest first: each
+// with its item (an unfinished one from the issue) if it has one, and its blockers.
+function toWaiting(state, plan, items) {
+  const inCycle = new Set((plan.cycles ?? []).flat());
+  const issues = state.issueBlocks?.issues ?? {};
+  return Object.entries(plan.blockedBy ?? {})
+    .map(([k, blockedBy]) => {
+      const n = Number(k);
+      const item = items.find(
+        (i) => i.source?.issue === n && !TERMINAL.has(i.station),
+      );
+      return {
+        issue: n,
+        item: item?.id ?? null,
+        title: cut(String(issues[n]?.title || item?.title || `#${n}`), 300),
+        blockedBy: blockedBy
+          .filter((b) => Number.isInteger(b) && b > 0)
+          .slice(0, 50),
+        cycle: inCycle.has(n),
+      };
+    })
+    .filter((w) => Number.isInteger(w.issue) && w.issue > 0)
+    .sort((a, b) => a.issue - b.issue)
+    .slice(0, 200);
 }
 
 // The machine's change log and this project's (changes.mjs), oldest first, as kim keeps it.
@@ -797,6 +843,12 @@ export function gateFiles(gate) {
 // The owner's number at a time from kim, or null when it isn't a whole number, 1 or more.
 export const parallelTo = (to) => (Number.isInteger(to) && to >= 1 ? to : null);
 
+// The factory a `parallel.changed` sets the number of: its `factory`, or main.
+export const parallelFactory = (payload) =>
+  typeof payload?.factory === "string" && payload.factory.trim()
+    ? payload.factory.trim()
+    : "main";
+
 // The owner's changes in kim, as changes to the state: the ranking, the line and the number at a time. Gate decisions
 // need the machine and a session launched, so factory.mjs applies those (gates.mjs, gateEvent).
 export function ownerEvent(state, event, now = new Date().toISOString()) {
@@ -816,7 +868,16 @@ export function ownerEvent(state, event, now = new Date().toISOString()) {
   if (event.type === "line.running")
     return { ...state, line: "running", lineSince: event.at ?? now };
   // The owner's number at a time: set when it is a whole number, 1 or more.
-  if (event.type === "parallel.changed" && parallelTo(p.to) !== null)
-    return { ...state, parallel: p.to, parallelSince: now };
+  // `factory` names whose number it is (factories.mjs); main's when it doesn't.
+  if (event.type === "parallel.changed" && parallelTo(p.to) !== null) {
+    const factory = parallelFactory(p);
+    const main = factory === "main";
+    return {
+      ...state,
+      ...(main ? { parallel: p.to, parallelSince: now } : {}),
+      parallels: { ...state.parallels, [factory]: p.to },
+      parallelsSince: { ...state.parallelsSince, [factory]: now },
+    };
+  }
   return state;
 }

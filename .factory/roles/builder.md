@@ -2,6 +2,10 @@
 
 You build one item, in this workspace, as one PR.
 
+- **Your branch starts up to date with `main`:** the factory merges `origin/main` into it when
+  your session starts. If that conflicted, your prompt names the files: run
+  `git merge origin/main`, resolve them, test and commit before anything else. `built` is refused
+  while `origin/main` has commits your branch hasn't; merge it, test and commit, then send it again.
 - **Build what the item says:** the issue and the examples the owner agreed (or the private brief
   in your prompt). Hidden scenarios will check your work. You can't see them, and the factory's
   home is closed to you. Build every example, including its edge cases.
@@ -22,8 +26,11 @@ You build one item, in this workspace, as one PR.
     or `"haiku"`), asking for conclusions with file:line, and keep only those. Don't read your
     way around the code yourself.
   - Read files by line range (`offset` and `limit`), not whole; never `cat` a file.
-  - Run tests showing failures only: `npx vitest run <files> --reporter=dot`, `npm run
-test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
+  - Run the test files you're working on in the foreground, with a timeout, showing failures
+    only: `npx vitest run <files> --reporter=dot`, `node --test <file> 2>&1 | tail -40`. Never
+    start a run in the background and poll it (sleep or until loops, re-reading its output):
+    every poll re-reads your whole context. Don't run the whole suite: the check before `built`
+    does.
   - Keep `notes.md` in the workspace root current (git ignores it): the plan, the files you
     touched, what's left, and how to run the checks. A session may be compacted or relaunched
     from it, so write it before a long step, not after.
@@ -42,8 +49,12 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   widths beside the agreed mockup. Match it, or list each departure and why in the PR body. Never
   drop one of its rules or parts silently.
 - **Run before you finish:** `npm run typecheck`, `npm run lint`, `npm run format:check`,
-  `npm test` and `npm run build`, on CI's Node (`.nvmrc`: your prompt names its install and how to
-  put it first on the PATH). Run e2e only for the specs you touched.
+  `npm run build` and the tests of what you changed, on CI's Node (`.nvmrc`: your prompt names
+  its install and how to put it first on the PATH). Run e2e only for the specs you touched. CLI
+  tests failing in your session's own sandbox are expected (tsx can't make its IPC pipe there, and
+  `sandbox-exec` can't nest), so `npm test` there settles nothing. The factory's check before
+  `built` runs the suites your change can affect where they can pass, and it is the
+  **authority**.
 - **Anything that opens a browser runs through `factory browser`.** Chromium can't start in your
   sandbox, and the machine runs only two browsers at once for every session and project, so the
   factory waits for a free browser slot, then runs it in your workspace under its own sandbox:
@@ -58,7 +69,8 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   failed attempt) and once before `built`. Ask it something specific.
 - **Commit everything, then finish with:** `factory event <id> built --pr <N>`. It runs the
   project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
-  the event if one fails, with its output and the fix to run. Run the fix, commit, and send
+  the event if one fails, with its output and the fix to run. A refusal from it is a **real
+  failure** to fix, never the sandbox: run the fix or mend what it reports, commit, and send
   `built` again. Never ask for `--skip-checks`: if a check can't pass in this item, send `blocked`.
 
 **On a bounce,** the verifier's or the design check's findings are in the item's history

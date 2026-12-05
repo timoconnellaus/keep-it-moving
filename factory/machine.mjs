@@ -36,6 +36,44 @@ export const STATIONS = [
 // cleaned up, its quick retro runs, and it no longer takes a place on the line.
 export const FINISHED = ["deployable", "done", "dropped"];
 
+// The stations a factory may list, and main's (a project with no factories.ts): today's line
+// (factories.mjs, README.md "Factories"). An event that moves an item on carries its factory's
+// list as `stations`; without one, the item runs through these.
+export const DEFAULT_STATIONS = [
+  "contract",
+  "mockup",
+  "build",
+  "verify",
+  "design",
+  "walkthrough",
+  "ci",
+  "ci-fix",
+  "merge",
+  "deployable",
+];
+
+// Whether a station the factory lists is one this item goes through on its way forward. The
+// screens-only stations apply only to screens items (the mockup only without an agreed one);
+// ci-fix is reached only by a CI failure, and deployable only by the merge.
+function stationApplies(item, station) {
+  if (station === "mockup") return !!item.screens && !item.mockupAgreed;
+  if (station === "design" || station === "walkthrough") return !!item.screens;
+  return !["ci-fix", "deployable"].includes(station);
+}
+
+// The station an item moves to after `from`, in its factory's `stations` (the engine's order
+// places a station the list doesn't have). Past the end of the list, the item is done.
+export function nextStation(item, from, stations = DEFAULT_STATIONS) {
+  const list =
+    Array.isArray(stations) && stations.length ? stations : DEFAULT_STATIONS;
+  const k = list.indexOf(from);
+  const after =
+    k >= 0
+      ? list.slice(k + 1)
+      : list.filter((st) => STATIONS.indexOf(st) > STATIONS.indexOf(from));
+  return after.find((st) => stationApplies(item, st)) ?? "done";
+}
+
 const at = () => new Date().toISOString();
 const isSha = (s) => /^[0-9a-f]{7,40}$/.test(String(s ?? ""));
 
@@ -214,6 +252,7 @@ export function newItem({
   builderModel = "opus",
   builderPinned = false,
   mockupAgreed = false,
+  factory = "main",
 }) {
   if (!id || !kind || !title)
     throw new TransitionError("an item needs an id, a kind and a title");
@@ -224,6 +263,7 @@ export function newItem({
     source: source ?? null, // e.g. { stage: 91, step: 2 } or { issue: 702 }
     screens,
     mockupAgreed, // true when the owner agreed a mockup at intake
+    factory, // the factory it runs in (factories.mjs); an item without one is main's
     builderModel,
     // The item named its builder (--builder): the work's table doesn't change it (models.mjs).
     ...(builderPinned ? { builderPinned: true } : {}),
@@ -320,7 +360,7 @@ function transition(item, e) {
   switch (e.type) {
     case "start":
       expect(item, "queued");
-      return move(item, "contract", "start", {
+      return move(item, nextStation(item, "queued", e.stations), "start", {
         branch: e.branch ?? item.branch,
         worktree: e.worktree ?? item.worktree,
       });
@@ -339,7 +379,7 @@ function transition(item, e) {
         });
       return move(
         item,
-        item.screens && !item.mockupAgreed ? "mockup" : "build",
+        nextStation(item, "contract", e.stations),
         "contract-ok",
         {
           ...work,
@@ -372,10 +412,15 @@ function transition(item, e) {
 
     case "mockup-approve":
       expect(item, "mockup");
-      return move(item, "build", "mockup-approve", {
-        mockupAgreed: true,
-        detail: e.detail,
-      });
+      return move(
+        item,
+        nextStation({ ...item, mockupAgreed: true }, "mockup", e.stations),
+        "mockup-approve",
+        {
+          mockupAgreed: true,
+          detail: e.detail,
+        },
+      );
 
     case "mockup-change":
       // The owner changed the design: recorded as design rework, which feeds the rubric.
@@ -400,7 +445,7 @@ function transition(item, e) {
 
     case "built":
       expect(item, "build", "ci-fix");
-      return move(item, "verify", "built", {
+      return move(item, nextStation(item, "build", e.stations), "built", {
         pr: e.pr ?? item.pr,
         detail: e.sha,
       });
@@ -413,19 +458,28 @@ function transition(item, e) {
         model: e.model ?? verifierModel(item),
         at: at(),
       };
-      return move(item, item.screens ? "design" : "ci", "verify-pass", {
-        verdict,
-        repeats: 0,
-        detail: e.sha,
-      });
+      return move(
+        item,
+        nextStation(item, "verify", e.stations),
+        "verify-pass",
+        {
+          verdict,
+          repeats: 0,
+          detail: e.sha,
+        },
+      );
     }
 
     case "verify-fail":
       expect(item, "verify");
       return sendBack(item, e, "bounces", "verifier");
 
-    case "design-pass":
+    case "design-pass": {
       expect(item, "design");
+      const to = nextStation(item, "design", e.stations);
+      // A factory without the owner's walkthrough goes straight on.
+      if (to !== "walkthrough")
+        return move(item, to, "design-pass", { repeats: 0, detail: e.detail });
       return hold(
         move(item, "walkthrough", "design-pass", { repeats: 0 }),
         "watch the walkthrough",
@@ -433,6 +487,7 @@ function transition(item, e) {
         e.detail,
         { class: "product" },
       );
+    }
 
     // The design check has its own budget: the verifier's returns don't use it up.
     case "design-fail":
@@ -441,7 +496,11 @@ function transition(item, e) {
 
     case "walkthrough-approve":
       expect(item, "walkthrough");
-      return move(item, "ci", "walkthrough-approve");
+      return move(
+        item,
+        nextStation(item, "walkthrough", e.stations),
+        "walkthrough-approve",
+      );
 
     case "walkthrough-comment":
       // The owner asked for a change: that is rework, and the item goes back to the builder.
@@ -463,7 +522,10 @@ function transition(item, e) {
           ciRounds: 0,
           detail: e.sha,
         });
-      return move(item, "merge", "ci-passed", { ciRounds: 0, detail: e.sha });
+      return move(item, nextStation(item, "ci", e.stations), "ci-passed", {
+        ciRounds: 0,
+        detail: e.sha,
+      });
 
     // A CI failure starts a fix round. `ciRounds` counts the rounds since CI last passed
     // (`ciFixes`, all of them, for the retro); past the limit (`e.fixRounds`, the config's
@@ -728,6 +790,24 @@ function transition(item, e) {
         );
       return move(item, "queued", "spec-waits", { detail: e.detail });
 
+    // The contract finds the item can't be specified until another issue is built (issue #70):
+    // the engine has linked it as blocked by that issue on GitHub. It goes back to queued, with
+    // no hold and no retro (it isn't finished), and its workspace is cleaned up; feed starts it
+    // again once the blocker closes. Only before anything is built: at the contract, with no PR.
+    case "needs-issue":
+      if (item.station !== "contract" || item.pr)
+        throw new TransitionError(
+          `${item.id} is at ${item.station}${item.pr ? ` with PR #${item.pr}` : ""}: only an item at the contract with no PR goes back to wait on an issue`,
+        );
+      if (item.source?.issue === undefined)
+        throw new TransitionError(
+          `${item.id} isn't from an issue: only an issue can be linked as blocked by another`,
+        );
+      return move(item, "queued", "needs-issue", {
+        detail: e.detail,
+        verdict: null,
+      });
+
     default:
       throw new TransitionError(`unknown event ${e.type}`);
   }
@@ -738,9 +818,11 @@ function transition(item, e) {
 // another stage waits on (`pulls`, from plan.mjs) takes that stage's rank and goes before its
 // own steps. Items that tie on all that and came from issues go oldest issue (lowest number)
 // first, whatever order they came in (`gh issue list` gives newest first), so a filed fix is
-// never passed over by newer ones. Items without an issue number (private briefs, steps) keep
-// their places among them.
-export function order(items, ranking = [], pulls = {}) {
+// never passed over by newer ones, unless one frees more waiting issues (`unblocks`, by issue
+// number, from blockers.mjs: the waiting issues its blocked-by links hold back, through chains),
+// which goes first. Items without an issue number (private briefs, steps) keep their places among
+// them.
+export function order(items, ranking = [], pulls = {}, unblocks = {}) {
   // A step pulled for an issue (its pull is "#<n>", plan.mjs) goes before every ranked stage.
   const pos = (stage) =>
     stage === undefined
@@ -766,6 +848,9 @@ export function order(items, ranking = [], pulls = {}) {
       r,
       pulledFor === undefined ? 1 : 0,
       i.source?.step ?? 0,
+      // An issue whose GitHub links hold others back goes first: the more it frees, the sooner
+      // (blockers.mjs, issue #70).
+      -(unblocks[i.source?.issue] ?? 0),
     ];
   };
   const cmp = (ra, rb) => {

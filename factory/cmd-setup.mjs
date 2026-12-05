@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { coordinator, STANDING } from "./bot.mjs";
 import { seeEngine } from "./changes.mjs";
+import { engineRecordOf, writeEngineRecord } from "./engine-fresh.mjs";
 import { P, ROOT, sh } from "./context.mjs";
 import { role } from "./machine.mjs";
 import {
@@ -54,7 +55,9 @@ export const setupCommands = {
     mkdirSync(bin, { recursive: true });
     for (const x of readdirSync(import.meta.dirname).filter(
       (x) =>
-        (x.endsWith(".mjs") && !x.endsWith(".test.mjs")) || x === "README.md",
+        (x.endsWith(".mjs") && !x.endsWith(".test.mjs")) ||
+        // factories.ts: the types a project's .factory/factories.ts imports.
+        ["README.md", "factories.ts"].includes(x),
     ))
       if (resolve(import.meta.dirname) !== resolve(bin))
         copyFileSync(join(import.meta.dirname, x), join(bin, x));
@@ -75,6 +78,11 @@ export const setupCommands = {
     console.log(
       `installed the engine in ${bin}, and the factory command (${command})`,
     );
+    // What was installed (engine.json): the checkout's commit and its factory/ tree, which the
+    // heartbeat compares with origin/main's (engine-fresh.mjs). Run from the installed copy (no
+    // git), the record stays as it was.
+    const record = engineRecordOf(import.meta.dirname);
+    if (record) writeEngineRecord(record);
     // The change log (changes.mjs): an engine whose folder's last commit differs from the one the
     // last install recorded is a change.
     const change = seeEngine(engineCommit());
