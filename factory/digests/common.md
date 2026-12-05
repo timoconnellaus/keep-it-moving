@@ -23,7 +23,9 @@ browser <name>` is its old name) runs only the commands the project's config nam
   nothing new (no new commit, fix or words), is refused.
 - **The owner reads only `--summary`:** one plain sentence, as the owner would see it in the
   product, with no paths, ids, hashes or tool names. `--detail` is Markdown for the agents, folded
-  under it. A return or a `blocked` without a summary is refused.
+  under it. A return or a `blocked` without a summary is refused. Markdown with backticks goes
+  in a file, sent with `--detail-file <path>` (gh: `--body-file <path>`): the guard refuses a
+  backtick in a command line.
 - **Limits:** ten returns each from the verifier and the design check, two CI fix rounds without
   CI passing (`ci.fixRounds`), three conflicts. A finding back unfixed twice in a row (`--repeat`) holds the item for the owner.
 - **Verdicts are tied to a commit:** any new commit after `verify-pass` sends the item back to
