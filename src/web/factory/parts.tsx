@@ -865,10 +865,13 @@ export function Decided({
   view,
   decision,
   text,
+  onUndone,
 }: {
   view: FactoryView;
   decision: FactoryDecision;
   text: string;
+  /** Called once the server has taken the decision back. */
+  onUndone?: () => void;
 }) {
   const local = decidedHere.get(`${decision.gate}#${decision.round}`);
   const [over, setOver] = useState(
@@ -890,6 +893,7 @@ export function Decided({
         "DELETE",
         `gates/${encodeURIComponent(decision.gate)}/decision`,
       );
+      onUndone?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       setOver(true);

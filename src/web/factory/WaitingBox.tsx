@@ -131,7 +131,12 @@ export function WaitingBox({
       )}
       {gate && done ? (
         <div className="waiting-box-decided">
-          <Decided view={view} decision={done} text={decidedText(done, gate)} />
+          <Decided
+            view={view}
+            decision={done}
+            text={decidedText(done, gate)}
+            onUndone={() => setSent(null)}
+          />
         </div>
       ) : gate && gate.status === "open" ? (
         <Answer view={view} gate={gate} onSent={setSent} />
@@ -211,11 +216,11 @@ function Answer({
               }}
             >
               <span className="decision-option-top">
-                <b>{option.label}</b>
+                <b>{option.label}</b>{" "}
                 {option.mark && (
                   <span className="default-mark">{option.mark}</span>
                 )}
-              </span>
+              </span>{" "}
               {option.detail && (
                 <span className="decision-option-detail">{option.detail}</span>
               )}

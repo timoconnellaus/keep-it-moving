@@ -1348,7 +1348,7 @@ describe("the Waiting-for-you box", () => {
     expect(back).toHaveTextContent("Recommended");
     const carry = within(box).getByRole("button", { name: /Carry on anyway/ });
     expect(carry).toHaveAttribute("aria-pressed", "false");
-    const send = within(box).getByRole("button", { name: "Send" });
+    const send = within(box).getByRole("button", { name: "Send", exact: true });
     expect(send).toBeEnabled();
 
     fireEvent.click(carry);
@@ -1379,10 +1379,25 @@ describe("the Waiting-for-you box", () => {
       }),
     );
     const after = screen.getByRole("region", { name: "Waiting for you" });
-    expect(within(after).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(
+      within(after).queryByRole("button", { name: "Send", exact: true }),
+    ).toBeNull();
     expect(within(after).queryByRole("textbox")).toBeNull();
     expect(
       within(after).getByRole("button", { name: /^Undo/ }),
+    ).toBeInTheDocument();
+
+    // Undo puts the choices back.
+    respond = () => ({ ok: true });
+    await act(async () => {
+      fireEvent.click(within(after).getByRole("button", { name: /^Undo/ }));
+    });
+    await push(example());
+    expect(
+      within(screen.getByRole("region", { name: "Waiting for you" })).getByRole(
+        "button",
+        { name: "Send", exact: true },
+      ),
     ).toBeInTheDocument();
   });
 });
@@ -1637,7 +1652,9 @@ describe("the item page", () => {
     expect(within(box).queryByRole("link", { name: "Decide" })).toBeNull();
     expect(within(box).queryByRole("button", { name: "Decide" })).toBeNull();
     expect(box).toHaveTextContent("Stuck after 3 bounces at verify");
-    expect(within(box).getByRole("button", { name: "Send" })).toBeVisible();
+    expect(
+      within(box).getByRole("button", { name: "Send", exact: true }),
+    ).toBeVisible();
     expect(
       within(box).getByRole("textbox", { name: /^Comment/ }),
     ).toBeInTheDocument();
@@ -2316,7 +2333,9 @@ describe("the session page", () => {
     fireEvent.change(within(reply).getByRole("textbox"), {
       target: { value: "Add a test too" },
     });
-    fireEvent.click(within(reply).getByRole("button", { name: "Send" }));
+    fireEvent.click(
+      within(reply).getByRole("button", { name: "Send", exact: true }),
+    );
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: "POST",
@@ -2494,7 +2513,9 @@ describe("the session page", () => {
     });
     render(<Session factory="fac" session="s1" />);
     const reply = await screen.findByRole("form", { name: "Reply" });
-    expect(within(reply).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(
+      within(reply).getByRole("button", { name: "Send", exact: true }),
+    ).toBeDisabled();
     expect(reply).toHaveTextContent("relay isn't connected");
   });
 
