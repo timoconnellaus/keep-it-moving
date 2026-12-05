@@ -11,7 +11,8 @@
 //                         (--force starts an issue still blocked by another)
 //   launch <id> [--mode review|judge|reverify]   launch the session for the item's current
 //                         station; at verify, the engine's scenario run first (verify-run)
-//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>]   (machine.mjs lists the types);
+//   event <id> <type>     [--sha <sha>] [--pr <n>] [--detail <text>] [--detail-file <path>]
+//                         (machine.mjs lists the types; --detail-file: the detail from a file);
 //                         contract-ok tags the work: --kind screens|risky|routine|docs
 //                         --size small|normal|large (models.mjs picks each station's model)
 //                         built and fixed run the project's checks first ([--skip-checks], not

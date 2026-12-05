@@ -130,3 +130,7 @@ fix the owner picks becomes a `factory` issue, which goes before other items.
 - Deploy without the owner's go-ahead, or touch production data or secrets.
 - Change `.factory/` or `factory/README.md` without the owner's agreement.
 - Edit a role's events or the state file by hand.
+
+**Markdown with backticks** (code names, fenced code) can't go in a command line: the guard
+refuses a `factory` or `gh` call with a backtick anywhere. Write it to a file in the workspace and
+pass `--detail-file <path>` in place of `--detail "…"` (gh: `--body-file <path>`).

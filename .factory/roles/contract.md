@@ -129,3 +129,7 @@ the next verdict, removing any file you renamed or dropped. If the
 finding is wrong, or fixing it needs behaviour the examples don't state, send `contract-drift`.
 
 Never put scenario code, or its file names, anywhere in the repo or the PR.
+
+**Markdown with backticks** (code names, fenced code) can't go in a command line: the guard
+refuses a `factory` or `gh` call with a backtick anywhere. Write it to a file in the workspace and
+pass `--detail-file <path>` in place of `--detail "…"` (gh: `--body-file <path>`).

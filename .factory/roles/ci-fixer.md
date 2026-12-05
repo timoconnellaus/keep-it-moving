@@ -37,3 +37,7 @@ and send `fixed`. Otherwise:
    a commit nobody has verified. After a re-run with no new commit, send `fixed` all the same:
    HEAD is still the verified commit, so the verdict stands and the item goes straight back to
    wait on CI.
+
+**Markdown with backticks** (code names, fenced code) can't go in a command line: the guard
+refuses a `factory` or `gh` call with a backtick anywhere. Write it to a file in the workspace and
+pass `--detail-file <path>` in place of `--detail "…"` (gh: `--body-file <path>`).
