@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { apply, newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
@@ -35,14 +36,14 @@ const ISSUES = {
     number: 93,
     title: "Built elsewhere",
     labels: [{ name: "factory" }],
-    body: "Built as part of #106.",
+    body: withExamples("Built as part of #106."),
     state: "CLOSED",
   },
   94: {
     number: 94,
     title: "Still to build",
     labels: [{ name: "factory" }],
-    body: "Not built yet.",
+    body: withExamples("Not built yet."),
     state: "OPEN",
   },
 };

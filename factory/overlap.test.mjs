@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
 import { titleWords, unnamedOverlap } from "./plan.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const OLD = "Factory: machine-wide slot pools for heavy commands";
@@ -101,7 +102,7 @@ function setup(issue, items) {
 
 const issue = (body = "", labels = ["factory-fix"]) => ({
   title: NEW,
-  body,
+  body: withExamples(body),
   labels: labels.map((name) => ({ name })),
 });
 

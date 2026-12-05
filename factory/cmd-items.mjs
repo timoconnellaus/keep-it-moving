@@ -23,7 +23,7 @@ import {
 import { builderFor, workProblem } from "./models.mjs";
 import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
 import { checkPr, mergedMainSince } from "./pr-check.mjs";
-import { waitsOn } from "./plan.mjs";
+import { examplesProblem, waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
   issueNeeds,
@@ -80,9 +80,10 @@ export const itemCommands = {
         throw new TransitionError(
           `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
         );
-      // A screens issue says where each piece of data its page shows is (issue #136), read
-      // again, so a section edited since it was added counts.
-      if (item.screens) {
+      // Its examples (issue #47), and a screens issue's ## Data section (issue #136), are read
+      // again from the issue, so a body edited since it was added counts. (With --no-gh, feed
+      // --no-gh, only a screens issue's body is read.)
+      if (!f["no-gh"] || item.screens) {
         let body;
         try {
           ({ body } = JSON.parse(
@@ -96,10 +97,13 @@ export const itemCommands = {
           ));
         } catch (err) {
           throw new TransitionError(
-            `${item.id} can't start: issue ${item.source.issue} wasn't read, so its ## Data section can't be checked (${String(err.message).split("\n")[0]})`,
+            `${item.id} can't start: issue ${item.source.issue} wasn't read, so its examples${item.screens ? " and ## Data section" : ""} can't be checked (${String(err.message).split("\n")[0]})`,
           );
         }
-        const problem = screensDataProblem(item.source.issue, body);
+        const examples = examplesProblem(item.source.issue, body);
+        if (examples) throw new TransitionError(examples);
+        const problem =
+          item.screens && screensDataProblem(item.source.issue, body);
         if (problem) throw new TransitionError(problem);
       }
     }

@@ -315,6 +315,21 @@ and start, so an edited line counts. Feed and queue keep the open issues' needs 
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
 --no-gh` asks GitHub nothing.
 
+**An issue has 5 to 15 examples** (`plan.mjs`, `parseExamples` and `examplesProblem`; issue
+#47). An example is a list item (`- `, `* `, `+ `, `1. `, `1) `) or a heading (`#` to `######`)
+whose text, after its bullet or number and any `**`, begins with "Given"; its text runs on over
+continuation lines to the next list item, heading or blank line, and it is well formed when it
+has the words "when" and "then" after its "Given": `1. Given a party of 3, when they open the
+invoice, then it shows 3 lines.` Other list items and headings (a fix's numbered steps, a "Done
+when") aren't counted, nor is anything in a fenced code block. An example's number is its place
+among the body's examples. `factory add issue` refuses any issue (any labels, any `--kind`),
+adding nothing, with fewer than 5 examples ("issue 34 has 0 examples; 5 to 15 are needed, …:
+agree them with the owner at intake"), more than 15 ("too many for one item: split it into items
+of 5 to 15"), or one that isn't well formed ("issue 34's example 3 has no "when""). `start` reads
+the issue again and refuses a queued issue item the same way, so it stays queued with no
+workspace, and isn't started when the issue can't be read; an issue edited to pass starts. (`start
+--no-gh`, from `feed --no-gh`, doesn't read it.) A private brief is never checked.
+
 **A stage step waits on what its spec needs now** (issue #43). A step's spec can gain a need
 after it became an item (the stage's page is edited on main). A queued stage-step item whose
 step needs a step not yet `built` waits as an issue with a `Needs:` line does: status, next and
