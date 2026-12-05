@@ -67,7 +67,7 @@ export function itemAt(station, opts = {}) {
     join(root, ".factory", "roles", "contract.md"),
     "# Role: contract\n",
   );
-  sh(dir, "init", "-q", "--bare", origin);
+  sh(dir, "init", "-q", "--bare", "-b", "main", origin);
   sh(root, "init", "-q", "-b", "main");
   sh(root, "add", ".");
   sh(root, ...who, "commit", "-q", "-m", "start");
