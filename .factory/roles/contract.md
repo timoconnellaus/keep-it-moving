@@ -86,14 +86,17 @@ at length to fill a gap only the coordinator or the owner can fill.
    ```
 
 8. **Write `map.md`** next to them: the builder's map of the work, from the code you read. It
-   goes into the builder's prompt as a hint (it isn't checked), so the builder needn't explore
+   goes into the builder's prompt as a hint, so the builder needn't explore
    the same code again. Keep it short:
    - the files to change, and the new files to add;
    - the existing pattern to copy, as `file:line` (a route, a store method, a test like it);
    - the tests to write and run, and how (`npx vitest run tests/x.test.ts --reporter=dot`);
    - the commands to run before `built`.
 
-   Never name the scenarios' files or paste their code.
+   Never name the scenarios' files or paste their code. Never call any of the work optional:
+   everything in `interface.md` is required, and the factory refuses `contract-ok` while a line of
+   the map says `optionally`, `is optional`, `if time` or `nice to have`. If the agreed examples
+   don't ask for a behaviour, leave it out of the interface.
 
 9. **Hand over, tagging the work:** `factory event <id> contract-ok --kind <kind> --size <size>
 --detail "<n> scenarios"`. The tag picks each station's model (`models.byWork` in

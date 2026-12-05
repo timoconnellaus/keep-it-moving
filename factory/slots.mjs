@@ -100,7 +100,8 @@ export function waiters(dir) {
 }
 
 // Waits for a slot, polling every `every` ms; `say` is told once when it has to wait, and
-// `waiting` (if given) when the run starts to wait.
+// `waiting` (if given) when the run starts to wait. The slot says when it was asked for
+// (`waitedFrom`) and taken (`at`), so the caller can record the wait (times.mjs).
 export function takeSlot(
   dir,
   max,
@@ -113,11 +114,19 @@ export function takeSlot(
   } = {},
 ) {
   const mark = join(dir, `waiting-${process.pid}`);
+  const waitedFrom = new Date().toISOString();
   let said = false;
   try {
     for (;;) {
       const slot = trySlot(dir, max, { label });
-      if (slot) return { ...slot, waited: said };
+      // `waitedFrom` and `at`: when it asked and when it got the slot, for a `slot` span.
+      if (slot)
+        return {
+          ...slot,
+          waited: said,
+          waitedFrom,
+          at: new Date().toISOString(),
+        };
       if (!said) {
         writeFileSync(mark, JSON.stringify({ pid: process.pid, label }));
         say(

@@ -30,6 +30,7 @@ import {
 } from "./queue.mjs";
 import {
   interfaceProblem,
+  mapProblem,
   overwrites,
   readManifest,
   reservedRefusal,
@@ -222,6 +223,9 @@ export const itemCommands = {
       // The interface the examples assume goes to the builder and the verifier (i63).
       const missing = interfaceProblem(id);
       if (missing) throw new TransitionError(`not yet: ${missing}`);
+      // Nor may the map of the work weaken it (i161).
+      const weakened = mapProblem(id);
+      if (weakened) throw new TransitionError(`not yet: ${weakened}`);
     }
     // The contract tags the work (models.mjs): needed from its session the first time, optional
     // on a return from scenarios-wrong (the tag stands unless it gives a new one) and from the

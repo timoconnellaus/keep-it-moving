@@ -251,7 +251,9 @@ workspace, and each role runs as a session tab in it, taking turns.
 
 **Order** (`factory next`, `factory queue`): bugs first, then factory fixes from a retro, then
 items the owner marks urgent, then stages in the owner's ranking (dragged into order in kim, or
-`factory rank 91 29 …`), then step number. The factory works `parallel` items at once
+`factory rank 91 29 …`), then step number. Items that tie on all that and came from issues go
+oldest issue (lowest number) first, whatever order GitHub lists them in, so a filed factory fix
+is never passed over by newer ones; a tied private brief keeps its place among them. The factory works `parallel` items at once
 (`factory parallel 10`), and every project on the machine together at most `sessions` (`factory
 sessions 20`): see "Slots and sessions". Two rules shape the ranking (`plan.mjs`, agreed
 2026-12-03):
@@ -495,7 +497,12 @@ role uses it.
 **The map of the work.** Beside it the contract writes `map.md`: the files to change, the existing
 pattern to copy (file:line), the tests to run and how, and the commands, from the code it read
 while writing the scenarios. Its text goes into the builder's prompt only, labelled a hint, not a
-rule, so the builder needn't explore the same code again. `contract-ok` goes without it.
+rule, so the builder needn't explore the same code again, and followed by: "Everything in the
+interface and the item is required, whether or not a hidden scenario checks it; nothing in the map
+makes any of it optional." `contract-ok` goes without a map, but is refused while a line of it calls
+work optional (`optionally`, `is optional`, `if time` or `nice to have`, case ignored; the bare word
+`optional`, as in an optional flag, passes), quoting the line: drop the word, or drop the behaviour
+from `interface.md` if the agreed examples don't ask for it.
 
 **The engine runs the scenarios first.** No verifier session starts before the scenarios have run:
 whenever the item comes to verify (`built`, `fixed`, `contract-ok` back from a scenarios-wrong, a
@@ -704,6 +711,27 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **Holds and returns:** every item's holds, per station and class, and its returns, per station
   (over every item in the state, since a held item isn't merged), so changes to the factory can be
   judged by them.
+- **Time at each station:** every item's time at each station (from the entry that brought it
+  there to the next, or to now), split four ways, per item and summed per station (`time` in
+  `factory measures --json`; one line per station in the text, in minutes):
+  - **waiting for the owner:** while a `product` hold (a gate included) is open there, as last
+    reclassed, to the next entry that isn't a `reclass`;
+  - **waiting for a slot:** the item's `slot` spans there: a scenario run or `factory run` waiting
+    in a slot pool, and the item that would start next (`queued`) while the line or the machine
+    has no room (`noRoom`; `feed`, `next` and the heartbeat keep `times/no-room.json`, which
+    item and since when, and record the wait when there is room again or another item is next);
+  - **working:** its `working` spans there (a scenario run, `factory run`, from when it had its
+    slot) and its sessions of that station, from `startedAt` to the earliest of `endedAt` (set by
+    the relay when its Claude exits), the item leaving the station, and now;
+  - **idle:** the rest, never below 0 (a `factory` or `spec` hold's time is idle).
+
+  Time at a finished station isn't counted. The spans are in the state folder,
+  `times/<item>.jsonl` (`times.mjs`), one line each, appended. A finished item's cleanup removes
+  its session records, so it keeps their station, `startedAt` and `endedAt` in
+  `times/<item>.sessions.json` first, and its sessions still count as working. The entry of the event that answers
+  a `product` hold (anything but `reclass`) carries `answerMs`, how long the owner took, and
+  `holdsOf` gives it on each answered hold.
+
 - **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, over every item in the
   state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
   kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
@@ -868,6 +896,7 @@ Hidden scenarios and private briefs never go to kim.
 | `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                      |
 | `digests/`                   | each role's digest of this README, in its prompt                                                             |
 | `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
+| `times.mjs`                  | an item's time spans (working, waiting for a slot) and each station's time split                             |
 | `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                           |
 | `args.mjs`                   | the command line's flags                                                                                     |
 
