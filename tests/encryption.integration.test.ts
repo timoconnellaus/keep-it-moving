@@ -573,7 +573,9 @@ describe("what a writer without the key can't do", { timeout: 30_000 }, () => {
   });
 });
 
-describe("designs in an encrypted interview", { timeout: 30_000 }, () => {
+// Each step starts the CLI, which starts git: slow on a loaded Mac or in the factory's checks
+// sandbox (the CLI tests in tests/kim-cli.integration.test.ts, "design").
+describe("designs in an encrypted interview", { timeout: 120_000 }, () => {
   it("seals the design and its repo copy, still says what changed, and writes it back", async () => {
     const { harness, ann, served } = await ownerHarness();
     const dir = tempDir();
