@@ -1,11 +1,12 @@
 // The commands that fill and order the line: queue, add, next, feed, parallel, screens, rank, line.
 
+import { factoriesOf, parallelOf } from "./factories.mjs";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { keepBlockers, openBlockers, readBlockers } from "./blockers.mjs";
 import { setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
-import { noRoom, open, print, waitForRoom } from "./line.mjs";
+import { fullFor, noRoom, open, print, waitForRoom } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
 import {
   examplesProblem,
@@ -289,12 +290,15 @@ export const queueCommands = {
     refreshNeeds(s);
     const plan = stagePlan(s);
     const queued = open(s).filter((i) => i.station === "queued");
-    const [first] = order(
+    // The first in order whose factory has room; when none has, the first's factory is full.
+    const ready = order(
       queued.filter((i) => !plan.waits[i.id]),
       plan.ranking,
       plan.pulls,
       plan.unblocks,
     );
+    const first = ready.find((i) => !fullFor(s, i));
+    if (!first && ready.length) return console.log(fullFor(s, ready[0]));
     const waiting = queued
       .filter((i) => plan.waits[i.id])
       .map((i) => `${i.id} ${plan.waits[i.id]}`);
@@ -344,7 +348,10 @@ export const queueCommands = {
     };
     // The first queued item in order whose issue is still open (issue #115): one whose issue was
     // closed is dropped and the next is tried; one whose issue can't be read waits, with a line.
+    // A queued item whose factory is full is passed over for one whose factory has room; the
+    // first one passed over says why, when nothing can start.
     let item;
+    let passed = null;
     // The items a dry run would drop: they hold no issue back, as once dropped they wouldn't.
     const wouldDrop = new Set();
     for (const next of order(
@@ -358,6 +365,11 @@ export const queueCommands = {
       plan.pulls,
       plan.unblocks,
     )) {
+      const full = fullFor(s, next);
+      if (full) {
+        passed ??= full;
+        continue;
+      }
       if (f["no-gh"] || next.source?.issue === undefined) {
         item = next;
         break;
@@ -382,6 +394,14 @@ export const queueCommands = {
       console.log(`dropped ${next.id}: ${why}`);
     }
     if (!item) {
+      // What is added comes in as main's (factories.mjs): it waits while main is full.
+      const mainFull = fullFor(s, { factory: "main" });
+      if (mainFull) {
+        sayWaiting();
+        const why = passed ?? mainFull;
+        waitForRoom(s, why);
+        return console.log(why);
+      }
       const ranked = new Set(plan.ranking);
       // A step not yet an item, or a dropped one whose spec (its words or needs) has changed
       // since it was added (issue #43): that is added afresh, its old record kept under
@@ -445,6 +465,8 @@ export const queueCommands = {
         plan.pulls,
         plan.unblocks,
       );
+      // Queued items wait only for their factories' room: say the first one's.
+      if (!item && passed) return (waitForRoom(s, passed), console.log(passed));
       if (!item)
         return console.log(
           `Nothing to feed: no ready step in a ranked stage${waiting.length ? `, and ${waiting.join("; ")}` : ""}.`,
@@ -466,15 +488,28 @@ export const queueCommands = {
 
   // How many items this project works at once: `factory parallel 10`. Every project together
   // works at most `factory sessions` (machine-wide).
+  // `factory parallel 1 fast` sets one factory's number (factories.mjs); main's by default.
   parallel(f) {
     const n = Number(f._[0]);
     if (!Number.isInteger(n) || n < 1)
-      throw new Error("factory parallel <n>, n at least 1");
+      throw new Error("factory parallel <n> [<factory>], n at least 1");
+    const id = f._[1] === undefined ? "main" : String(f._[1]);
+    const factory = factoriesOf(P).find((x) => x.id === id);
+    if (!factory)
+      throw new Error(
+        `no factory ${id}: this project's are ${factoriesOf(P)
+          .map((x) => x.id)
+          .join(", ")}`,
+      );
     const s = load();
-    setParallel(s, n, { project: P.name });
+    setParallel(s, n, {
+      project: P.name,
+      factory: id,
+      from: parallelOf(s, factory),
+    });
     save(s);
     console.log(
-      `${n} items at a time; every project on this machine ${sessionsCap()} at a time`,
+      `${n} items at a time${id === "main" ? "" : ` in ${id}`}; every project on this machine ${sessionsCap()} at a time`,
     );
   },
 

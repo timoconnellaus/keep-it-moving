@@ -10,7 +10,8 @@ repository ("A project's config"). Several projects can run on one machine. The 
 locally, in Orca, on the owner's Claude subscription, and kim is where the owner sees it
 ([`docs/factory.md`](../docs/factory.md) is kim's side of the contract).
 
-It is plain Node (22 or later), with no dependencies, and is not part of the published `kim`
+It is plain Node (22.18 or later: the first Node that runs a project's `.factory/factories.ts` by
+stripping its types, with no flag; see "Factories"), with no dependencies, and is not part of the published `kim`
 package. Its tests: `npm run test:factory`. A test that needs an item at a station, as a real
 item is there (its project, workspace, branch, PR, origin, verdict and hidden scenarios), starts
 from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
@@ -460,6 +461,77 @@ under it. Past any of these the item is held, and every hold is classed ("Holds"
 waits for the owner, who decides in kim (a decision gate): send it back to the builder (counted
 apart, so it doesn't use up a check's returns), pass the design check over its finding, try the
 station again (or, for a hold that repeats, hand it to the coordinator), or drop it.
+
+### Factories
+
+A project has one or more **factories**: each a named line with its own ordered list of the
+stations above, shared building blocks, and its own number at a time. A project with no
+`.factory/factories.ts` has one, `main`, with today's stations (`contract, mockup, build, verify,
+design, walkthrough, ci, ci-fix, merge`, then `deployable` when the config has a deploy), and its
+number is the state's `parallel`. A project defines its own in TypeScript, committed:
+
+```ts
+// .factory/factories.ts
+import { defineFactories, type Factory } from "<the engine's bin>/factories.ts";
+
+const fast: Factory = {
+  id: "fast",
+  name: "Fast track",
+  stations: ["contract", "build", "verify", "ci", "ci-fix", "merge"],
+  parallel: 2,
+};
+export default defineFactories([
+  {
+    id: "main",
+    name: "Main",
+    stations: [
+      "contract",
+      "mockup",
+      "build",
+      "verify",
+      "design",
+      "walkthrough",
+      "ci",
+      "ci-fix",
+      "merge",
+    ],
+    parallel: 3,
+  },
+  fast,
+]);
+```
+
+The engine ships the types ([`factories.ts`](factories.ts), copied beside the engine by `factory
+install`): `StationId`, `Factory` and `defineFactories()`, which returns its list as given, so a
+project's typecheck catches a misspelled station on its line. The definition is plain data, so a
+station or a factory may later come from another repository. The engine loads the file with
+Node's type stripping (`factories.mjs`) and checks it again: a bad definition stops every command
+that loads the project (`factory status`, `factory config`, `factory feed`, the heartbeat), which
+exits non-zero naming the factory and the problem: `factory fast: unknown station buidl`,
+`factory fast: station build is listed twice`, `factory fast: no stations`, `factory id fast is
+used twice`. The guard loads the project without it, so a bad definition never opens a session's
+sandbox.
+
+- **An item belongs to one factory** (`item.factory`); one from before factories is `main`'s and
+  keeps its station. Every forward move (`start`, `contract-ok`, `mockup-approve`, `built`,
+  `verify-pass`, `design-pass`, `walkthrough-approve`, `ci-passed`) goes to the next station in
+  its factory's list (`nextStation` in `machine.mjs`; the event carries the list as `stations`).
+  The screens-only stations still apply only to screens items (the mockup only without an agreed
+  one), and a factory that doesn't list one skips it even for a screens item: in a factory of
+  `contract, build, verify, ci, ci-fix, merge`, a screens item goes from verify to ci. Without the
+  walkthrough, a design pass goes straight on. `ci-fix` is reached only by a CI failure, and past
+  the end of the list the item is done.
+- **Each factory has its own number at a time**: the owner's (state's `parallels.<id>`; main's is
+  also the state's `parallel`) wins over the definition's `parallel`. The feed starts the first
+  queued item in order whose factory has room (its items neither queued nor finished fewer than
+  its number), under the machine's sessions as before; when none can, it says the first one's:
+  `At capacity (2/1) in fast: i1, i2`. `factory parallel <n> [<factory>]`, or kim's
+  `parallel.changed` `{ to, factory? }`, sets one factory's number (main's by default); lowered,
+  it drains as the line does.
+- **`factory status`** heads each factory, in the file's order, with `factory <id> (<name>): <n> at
+a time, <w> working` and its open items under it; `factory status <id>` says `factory: <id>`.
+  The snapshot kim receives carries `factories: [{ id, name, stations, parallel, working }]` and
+  each item's `factory` ([`docs/factory.md`](../docs/factory.md)).
 
 ## Holds
 
