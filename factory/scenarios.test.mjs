@@ -4,7 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { failureReport, runScenarios } from "./scenarios.mjs";
+import {
+  failureReport,
+  isScenarioPath,
+  runScenarios,
+  scenarioErrors,
+} from "./scenarios.mjs";
 import { useProject } from "./store.mjs";
 
 const git = (cwd, ...args) =>
@@ -190,5 +195,79 @@ describe("failureReport", () => {
       failureReport({ command: "false", exit: 1, output: "" }),
       /\(it printed nothing\)$/,
     );
+  });
+});
+
+describe("the scenarios' type errors (i52)", () => {
+  const tos = [
+    "packages/core/test/factory-s81-6.test.ts",
+    "e2e/factory-s81-6.spec.ts",
+  ];
+
+  test("tsc's plain lines naming a scenario file are kept, in order; the build's are not", () => {
+    const out = [
+      "> tsc --noEmit",
+      "",
+      "src/app.ts(4,1): error TS2304: Cannot find name 'x'.",
+      "e2e/factory-s81-6.spec.ts(12,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "packages/core/test/factory-s81-6.test.ts(3,10): error TS2305: Module '\"../src\"' has no exported member 'add'.",
+      "Found 3 errors.",
+    ].join("\n");
+    assert.deepEqual(scenarioErrors(out, tos), [
+      "e2e/factory-s81-6.spec.ts(12,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "packages/core/test/factory-s81-6.test.ts(3,10): error TS2305: Module '\"../src\"' has no exported member 'add'.",
+    ]);
+  });
+
+  test("tsc's pretty lines, in colour, are read too", () => {
+    const out =
+      "\x1b[96me2e/factory-s81-6.spec.ts\x1b[0m:\x1b[93m5\x1b[0m:\x1b[93m3\x1b[0m - \x1b[91merror\x1b[0m\x1b[90m TS2339: \x1b[0mProperty 'nope' does not exist.\n\n\x1b[7m5\x1b[0m   page.nope();\n";
+    assert.deepEqual(scenarioErrors(out, tos), [
+      "e2e/factory-s81-6.spec.ts:5:3 - error TS2339: Property 'nope' does not exist.",
+    ]);
+  });
+
+  test("a workspace runner's prefix is left out, and a package-relative path names the scenario", () => {
+    const out = [
+      "@pkg/core:typecheck: test/factory-s81-6.test.ts(3,10): error TS2305: Module has no exported member 'add'.",
+      "@pkg/core:typecheck: src/core.ts(1,1): error TS1005: ';' expected.",
+      "@pkg/web:typecheck: test/other.test.ts(2,2): error TS2304: Cannot find name 'y'.",
+    ].join("\n");
+    assert.deepEqual(scenarioErrors(out, tos), [
+      "test/factory-s81-6.test.ts(3,10): error TS2305: Module has no exported member 'add'.",
+    ]);
+  });
+
+  test("a path names a scenario only when it is a whole `to` or the end of one", () => {
+    assert.equal(isScenarioPath("factory-s81-6.test.ts", tos), true);
+    assert.equal(isScenarioPath("./e2e/factory-s81-6.spec.ts", tos), true);
+    assert.equal(isScenarioPath("ry-s81-6.test.ts", tos), false);
+    assert.equal(
+      isScenarioPath("other/test/factory-s81-6.test.ts", tos),
+      false,
+    );
+    assert.equal(isScenarioPath("src/app.ts", tos), false);
+  });
+
+  test("the report names the fault, then lists every scenario error, one per line", () => {
+    const errors = [
+      "e2e/factory-s81-6.spec.ts(12,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "packages/core/test/factory-s81-6.test.ts(3,10): error TS2305: No member 'add'.",
+    ];
+    const r = failureReport({
+      command: "npm run typecheck",
+      exit: 2,
+      output: `${errors.join("\n")}\nFound 2 errors.\n`,
+      fault: "scenarios",
+      errors,
+    });
+    const lines = r.split("\n");
+    assert.equal(
+      lines[0],
+      "The scenarios don't typecheck: the fault is the contract's, not the build's (npm run typecheck, exit 2).",
+    );
+    assert.equal(lines[1], "The errors in the scenario files (2):");
+    assert.deepEqual(lines.slice(3, 5), errors);
+    assert.doesNotMatch(r, /The step that failed/);
   });
 });
