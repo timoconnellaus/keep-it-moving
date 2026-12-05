@@ -54,6 +54,7 @@ function setup({ items = {}, issues = {}, ghDown = false, retro = false }) {
   writeFileSync(
     join(bin, "gh"),
     `#!${process.execPath}
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 const a = process.argv.slice(2);
 if (${ghDown}) { console.error("gh: could not connect to api.github.com"); process.exit(1); }
 const issues = ${JSON.stringify(issues)};
