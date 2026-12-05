@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { FIVE_EXAMPLES } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,7 +46,22 @@ function setup({ parallel, busy, queued, line = "running" }) {
   const batchFile = join(base, "batch.json");
   const served = join(base, "served");
   script(join(bin, "sandbox-exec"), 'shift 2\nexec "$@"');
-  script(join(bin, "gh"), "echo '[]'");
+  // Each queued issue is open with its five agreed examples (issue #47), and has no blocked-by
+  // links (blockers.mjs); anything else is empty.
+  const view = JSON.stringify({
+    title: "An issue",
+    labels: [{ name: "factory" }],
+    body: FIVE_EXAMPLES,
+    state: "OPEN",
+  });
+  script(
+    join(bin, "gh"),
+    `if [ "$1" = api ] && [ "$2" = graphql ]; then echo '{"data":{"repository":{"issues":{"nodes":[]}}}}'
+elif [ "$1" = issue ] && [ "$2" = view ]; then cat <<'JSON'
+${view}
+JSON
+else echo '[]'; fi`,
+  );
   // `kim factory wait` hands out the batch once, then waits as a quiet kim would; anything else
   // (a push) succeeds.
   script(

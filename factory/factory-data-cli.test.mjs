@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
@@ -30,7 +31,7 @@ const issue = (number, body, labels = SCREENS) => ({
   number,
   title: `Issue ${number}`,
   labels,
-  body,
+  body: withExamples(body),
 });
 
 // A project without stages whose origin's main has `factory/measures.mjs`; the installed checkout
@@ -81,6 +82,7 @@ function setup({ issues, items = {} }) {
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env node
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 const issues = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(issuesFile)}, "utf8"));
 const [a, b, ...rest] = process.argv.slice(2);
 const n = rest.find((x) => /^\\d+$/.test(x));

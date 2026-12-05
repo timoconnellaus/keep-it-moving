@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const REPO = join(import.meta.dirname, "..");
@@ -54,13 +55,13 @@ const BASE_ISSUES = [
     number: 733,
     title: "Record time per station",
     labels: [{ name: "factory" }],
-    body: "Record it.",
+    body: withExamples("Record it."),
   },
   {
     number: 734,
     title: "Record tokens by kind",
     labels: [{ name: "factory" }],
-    body: "Record them.",
+    body: withExamples("Record them."),
   },
 ];
 
@@ -145,6 +146,8 @@ function setup({ issues = [], items = {} } = {}) {
 const issues = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(issuesFile)}, "utf8"));
 const args = process.argv.slice(2);
 const [a, b, ...rest] = args;
+// No blocked-by links (blockers.mjs).
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 const missing = (n) => {
   console.error("GraphQL: Could not resolve to an issue or pull request with the number of " + n + ". (repository.issue)");
   process.exit(1);
@@ -189,7 +192,7 @@ const issue = (number, body, labels = SCREENS) => ({
   number,
   title: `Issue ${number}'s page`,
   labels,
-  body,
+  body: withExamples(body),
 });
 
 const refused = (r, id, p) => {

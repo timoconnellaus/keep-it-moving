@@ -2,11 +2,13 @@
 
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { keepBlockers, openBlockers, readBlockers } from "./blockers.mjs";
 import { setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
 import { noRoom, open, print, waitForRoom } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
 import {
+  examplesProblem,
   looksLikeScreens,
   parseNeeds,
   pulledForLabel,
@@ -20,6 +22,7 @@ import {
   needsStages,
   readySteps,
   readStages,
+  refreshBlocks,
   refreshNeeds,
   sameSpec,
   screensDataProblem,
@@ -48,7 +51,11 @@ export const queueCommands = {
     const s = load();
     const have = new Set(Object.keys(s.items));
     const open_ = f["no-gh"] ? [] : factoryIssues();
-    if (!f["no-gh"]) refreshNeeds(s, open_);
+    let linkError = null;
+    if (!f["no-gh"]) {
+      refreshNeeds(s, open_);
+      ({ error: linkError } = refreshBlocks(s));
+    }
     const plan = stagePlan(s, f["no-gh"] ? undefined : open_);
     const steps = plan.ready
       .filter((x) => !have.has(stepId(x.stage, x.step)))
@@ -67,15 +74,48 @@ export const queueCommands = {
         ...issueItem(x),
         waits: plan.waits[`i${x.issue}`] ?? null,
       }));
-    const all = order([...issues, ...steps], plan.ranking, plan.pulls);
+    const all = order(
+      [...issues, ...steps],
+      plan.ranking,
+      plan.pulls,
+      plan.unblocks,
+    );
     if (f.json) return console.log(JSON.stringify(all, null, 2));
-    for (const i of all) {
+    const line = (i, note = "") => {
       const pulled =
         i.source?.stage && plan.pulls[`${i.source.stage}.${i.source.step}`];
-      console.log(
-        `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${i.waits ? `  (${i.waits})` : ""}`,
-      );
+      const frees = plan.unblocks?.[i.source?.issue];
+      return `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${frees && !i.waits ? `  (frees ${frees} waiting)` : ""}${i.waits ? `  (${i.waits})` : ""}${note}`;
+    };
+    for (const i of all.filter((x) => !x.waits)) console.log(line(i));
+    // What waits, in its own section (issue #70): the issues not yet items, and the queued items
+    // from issues, that wait on a step or on another issue.
+    const queuedWaiting = order(
+      Object.values(s.items).filter(
+        (i) =>
+          i.station === "queued" &&
+          i.source?.issue !== undefined &&
+          plan.waits[i.id],
+      ),
+      plan.ranking,
+      plan.pulls,
+    ).map((i) => ({ ...i, waits: plan.waits[i.id] }));
+    const waiting = [...queuedWaiting, ...all.filter((x) => x.waits)];
+    if (waiting.length) {
+      console.log("\nwaiting:");
+      for (const i of waiting)
+        console.log(
+          line(i, i.station === "queued" && have.has(i.id) ? "  (queued)" : ""),
+        );
     }
+    for (const c of plan.cycles ?? [])
+      console.log(
+        `\ncycle: ${[...c, c[0]].map((n) => `#${n}`).join(" → ")} are blocked by each other on GitHub: none is fed until a link is removed`,
+      );
+    if (linkError)
+      console.log(
+        `\n(the issues' blocked-by links couldn't be read on GitHub: ${linkError}; feed takes no issue until they can be)`,
+      );
     console.log(
       `\nworking order: ${plan.ranking.join(", ") || "(no ranking: factory rank)"}`,
     );
@@ -111,6 +151,9 @@ export const queueCommands = {
       const { title, labels, body } = JSON.parse(
         gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
       );
+      // Its agreed examples (issue #47): 5 to 15, each a given, a when and a then.
+      const examples = examplesProblem(issue, body);
+      if (examples) throw new Error(examples);
       // What it needs built first (its `Needs:` line): a step no spec has is refused here.
       const needs = parseNeeds(body);
       const { unknown, unreadable, unchecked } = unmetNeeds(
@@ -135,6 +178,22 @@ export const queueCommands = {
       if (has("screens")) {
         const problem = screensDataProblem(issue, body);
         if (problem) throw new Error(problem);
+      }
+      // What it is blocked by on GitHub (blockers.mjs, issue #70): an issue with an open blocker
+      // isn't added (feed adds it once they close), nor one whose links can't be read, unless
+      // --force (it is added, and still waits queued).
+      const links = readBlockers(P.repo, issue);
+      if (links.error && !f.force)
+        throw new Error(
+          `issue ${issue} can't be added yet: its blocked-by links couldn't be read on GitHub (${links.error}). Try again, or --force adds it unchecked`,
+        );
+      if (links.entry) {
+        const open_ = openBlockers(links.entry, s.items, P.repo);
+        if (open_.length && !f.force)
+          throw new Error(
+            `issue ${issue} waits on ${open_.map((b) => `#${b.number}`).join(", ")} (blocked by on GitHub): feed adds it once they close; --force adds it now, to wait queued`,
+          );
+        keepBlockers(s, P.repo, issue, links.entry);
       }
       item = newItem({
         id: `i${issue}`,
@@ -182,8 +241,15 @@ export const queueCommands = {
     }
     const old = s.items[item.id];
     // A dropped stage step that is ready again is added afresh, its old record kept under
-    // `previous` (issue #43); any other item already there is refused.
-    if (old && !(old.station === "dropped" && item.source?.stage !== undefined))
+    // `previous` (issue #43), and so is a dropped issue added again by hand (issue #70: feed
+    // never takes a dropped issue back by itself); any other item already there is refused.
+    if (
+      old &&
+      !(
+        old.station === "dropped" &&
+        (item.source?.stage !== undefined || item.source?.issue !== undefined)
+      )
+    )
       throw new Error(`${item.id} is already an item`);
     if (old) item.previous = old;
     item.urgent = !!f.urgent;
@@ -206,6 +272,7 @@ export const queueCommands = {
       queued.filter((i) => !plan.waits[i.id]),
       plan.ranking,
       plan.pulls,
+      plan.unblocks,
     );
     const waiting = queued
       .filter((i) => plan.waits[i.id])
@@ -236,7 +303,18 @@ export const queueCommands = {
     // a step not yet built waits (issue #48), queued or not, until the step is built.
     const openIssues = f["no-gh"] ? null : factoryIssues();
     refreshNeeds(s, openIssues, !f["no-gh"]);
+    // The issues' blocked-by links (issue #70): when they can't be read, no issue is fed this
+    // beat, queued or new, rather than one fed blind; stage steps and private briefs still are.
+    const linkError = f["no-gh"] ? null : refreshBlocks(s).error;
+    if (linkError)
+      console.log(
+        `(the issues' blocked-by links couldn't be read on GitHub: ${linkError}; no issue is fed this beat)`,
+      );
     const plan = stagePlan(s, openIssues ?? undefined);
+    for (const c of plan.cycles ?? [])
+      console.log(
+        `cycle: ${[...c, c[0]].map((n) => `#${n}`).join(" → ")} are blocked by each other on GitHub: none is fed until a link is removed`,
+      );
     const waiting = Object.entries(plan.waits).map(([id, w]) => `${id} ${w}`);
     // What waits is said whatever is fed, so an issue held by its Needs: line is never skipped
     // without a word.
@@ -247,9 +325,15 @@ export const queueCommands = {
     // closed is dropped and the next is tried; one whose issue can't be read waits, with a line.
     let item;
     for (const next of order(
-      open(s).filter((i) => i.station === "queued" && !plan.waits[i.id]),
+      open(s).filter(
+        (i) =>
+          i.station === "queued" &&
+          !plan.waits[i.id] &&
+          !(linkError && i.source?.issue !== undefined),
+      ),
       plan.ranking,
       plan.pulls,
+      plan.unblocks,
     )) {
       if (f["no-gh"] || next.source?.issue === undefined) {
         item = next;
@@ -315,11 +399,16 @@ export const queueCommands = {
             ...(old ? { previous: old } : {}),
           };
         });
-      const issues = (openIssues ?? [])
+      const issues = (linkError ? [] : (openIssues ?? []))
         .filter((x) => !s.items[`i${x.issue}`])
         .filter((x) => !plan.waits[`i${x.issue}`])
         .map(issueItem);
-      [item] = order([...issues, ...candidates], plan.ranking, plan.pulls);
+      [item] = order(
+        [...issues, ...candidates],
+        plan.ranking,
+        plan.pulls,
+        plan.unblocks,
+      );
       if (!item)
         return console.log(
           `Nothing to feed: no ready step in a ranked stage${waiting.length ? `, and ${waiting.join("; ")}` : ""}.`,

@@ -728,6 +728,24 @@ function transition(item, e) {
         );
       return move(item, "queued", "spec-waits", { detail: e.detail });
 
+    // The contract finds the item can't be specified until another issue is built (issue #70):
+    // the engine has linked it as blocked by that issue on GitHub. It goes back to queued, with
+    // no hold and no retro (it isn't finished), and its workspace is cleaned up; feed starts it
+    // again once the blocker closes. Only before anything is built: at the contract, with no PR.
+    case "needs-issue":
+      if (item.station !== "contract" || item.pr)
+        throw new TransitionError(
+          `${item.id} is at ${item.station}${item.pr ? ` with PR #${item.pr}` : ""}: only an item at the contract with no PR goes back to wait on an issue`,
+        );
+      if (item.source?.issue === undefined)
+        throw new TransitionError(
+          `${item.id} isn't from an issue: only an issue can be linked as blocked by another`,
+        );
+      return move(item, "queued", "needs-issue", {
+        detail: e.detail,
+        verdict: null,
+      });
+
     default:
       throw new TransitionError(`unknown event ${e.type}`);
   }
@@ -738,9 +756,11 @@ function transition(item, e) {
 // another stage waits on (`pulls`, from plan.mjs) takes that stage's rank and goes before its
 // own steps. Items that tie on all that and came from issues go oldest issue (lowest number)
 // first, whatever order they came in (`gh issue list` gives newest first), so a filed fix is
-// never passed over by newer ones. Items without an issue number (private briefs, steps) keep
-// their places among them.
-export function order(items, ranking = [], pulls = {}) {
+// never passed over by newer ones, unless one frees more waiting issues (`unblocks`, by issue
+// number, from blockers.mjs: the waiting issues its blocked-by links hold back, through chains),
+// which goes first. Items without an issue number (private briefs, steps) keep their places among
+// them.
+export function order(items, ranking = [], pulls = {}, unblocks = {}) {
   // A step pulled for an issue (its pull is "#<n>", plan.mjs) goes before every ranked stage.
   const pos = (stage) =>
     stage === undefined
@@ -766,6 +786,9 @@ export function order(items, ranking = [], pulls = {}) {
       r,
       pulledFor === undefined ? 1 : 0,
       i.source?.step ?? 0,
+      // An issue whose GitHub links hold others back goes first: the more it frees, the sooner
+      // (blockers.mjs, issue #70).
+      -(unblocks[i.source?.issue] ?? 0),
     ];
   };
   const cmp = (ra, rb) => {

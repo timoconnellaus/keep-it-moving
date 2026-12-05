@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
@@ -85,7 +86,9 @@ const ISSUES = {
     number: 720,
     title: "Party screens",
     labels: [{ name: "factory" }],
-    body: "Builds the screens for the trades' parties.\n\nNeeds: stage 89 step 5\n",
+    body: withExamples(
+      "Builds the screens for the trades' parties.\n\nNeeds: stage 89 step 5\n",
+    ),
   },
 };
 
@@ -155,6 +158,7 @@ export default {
     `#!${process.execPath}
 const fs = require("node:fs");
 const a = process.argv.slice(2);
+if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
 fs.appendFileSync(${JSON.stringify(ghLog)}, a.join(" ") + "\\n");
 const issues = JSON.parse(fs.readFileSync(${JSON.stringify(issuesFile)}, "utf8"));
 if (a[0] === "issue" && a[1] === "list") {
@@ -262,7 +266,9 @@ test("2. Given an issue that says `Depends on stage 89 step 5` (the wording #720
     issues: {
       720: {
         ...ISSUES[720],
-        body: "Builds the party screens.\n\nDepends on stage 89 step 5's model and operations.\n",
+        body: withExamples(
+          "Builds the party screens.\n\nDepends on stage 89 step 5's model and operations.\n",
+        ),
       },
     },
   });
@@ -283,7 +289,9 @@ test("3. Given an issue that needs 89.5 and one with no needs line (it only ment
         number: 723,
         title: "Trades copy fixes",
         labels: [{ name: "factory" }],
-        body: "Follows up on the stage 89 review: fix the copy on the trades list.",
+        body: withExamples(
+          "Follows up on the stage 89 review: fix the copy on the trades list.",
+        ),
       },
     },
   });
@@ -322,7 +330,7 @@ test("6. Given the waiting issue queued ahead of another queued issue, when `fac
         number: 721,
         title: "Quote totals round wrongly",
         labels: [{ name: "factory" }],
-        body: "The totals on a quote are off by a cent.",
+        body: withExamples("The totals on a quote are off by a cent."),
       },
     },
   });
@@ -356,7 +364,9 @@ test("8. Given an issue needing two steps (`Needs: stage 89 step 5, stage 90 ste
     issues: {
       720: {
         ...ISSUES[720],
-        body: "Party invoices.\n\nNeeds: stage 89 step 5, stage 90 step 2\n",
+        body: withExamples(
+          "Party invoices.\n\nNeeds: stage 89 step 5, stage 90 step 2\n",
+        ),
       },
     },
   });
@@ -379,7 +389,9 @@ test("9. Given an issue whose needs line names a step no spec has (`Needs: stage
         number: 722,
         title: "Party merge",
         labels: [{ name: "factory" }],
-        body: "Merge duplicate parties.\n\nNeeds: stage 89 step 9\n",
+        body: withExamples(
+          "Merge duplicate parties.\n\nNeeds: stage 89 step 9\n",
+        ),
       },
     },
   });
