@@ -279,7 +279,8 @@ function probeLayout(): Layout {
     ...document.querySelectorAll(
       "a[href], button, input, select, textarea, [role=button], [role=link], [role=tab], [role=checkbox], [role=switch]",
     ),
-  ].filter(visible)
+  ]
+    .filter(visible)
     // A target under an open modal (inert, or behind its backdrop) can't be tapped, so it isn't
     // counted, as the overlap check leaves dialogs out (#252).
     .filter((el) => !el.closest("[inert]"))
