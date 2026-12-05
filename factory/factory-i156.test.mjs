@@ -209,8 +209,9 @@ else echo '{}'; fi`,
     return factory("kim", "events", "--file", file);
   };
   // Runs the heartbeat (`factory watch --feed`) with kim holding `list` as its next batch, until
-  // `done(state)` holds or `ms` pass; returns what it printed.
-  const wake = async (list, done, ms = 45_000) => {
+  // `done(state)` holds or `ms` pass; returns what it printed. The deadline allows for a machine
+  // busy with other sessions' checks (#227): a wake that finishes returns as soon as it does.
+  const wake = async (list, done, ms = 150_000) => {
     writeFileSync(batchFile, JSON.stringify(batch(...list)));
     const child = spawn(
       process.execPath,
