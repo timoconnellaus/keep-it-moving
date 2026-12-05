@@ -107,6 +107,7 @@ test("tokenTotals: by item, model, role and rework, zeros with no sessions", asy
     byModel: {},
     byRole: {},
     byRework: { first: zero, rework: zero },
+    sessions: [],
   });
   const k = { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 };
   const t = tokenTotals({

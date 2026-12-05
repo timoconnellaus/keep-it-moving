@@ -34,6 +34,12 @@ private briefs. The state is in `~/.local/share/keep-it-moving-factory/`, the hi
   (`.github/workflows/ci.yml`), on the Node major in `.nvmrc` (both CI jobs read it): run them on
   that Node, as your prompt says (`PATH=<its bin>:$PATH npm test`); the scenario runs and the
   checks before `built` use it too. Format what you change with `npx prettier --write <files>`.
+- **The factory's check before `built`** (`checks.built` in the config, issue #100) runs
+  `npm run typecheck`, `npm run lint` and the whole `npm test` in the item's workspace, under the
+  factory's checks sandbox, where the CLI tests can run. In a session's own sandbox they can't (tsx
+  can't make its IPC pipe), so failures there are expected and settle nothing: the check is the
+  authority, and its refusal is a real failure to fix. `factory/kim-built-checks.test.mjs` tests
+  it; `KIM_CHECKS_SUITE=1` runs its slow part, the whole suite on a clean checkout.
 - **A change a person sees in the web app** has an e2e journey (README, "End-to-end tests"): one
   `e2e/<journey>.spec.ts` per thing a person does, tagged `@phone` only where the phone layout
   differs. Run it with `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`; Chromium can't start in a session's sandbox. Each run gets its own `E2E_PORT`.

@@ -229,6 +229,7 @@ test("factory measures --json: zeros with no sessions, the factor the config set
     byModel: {},
     byRole: {},
     byRework: { first: zero, rework: zero },
+    sessions: [],
   });
   const t = tokensOf(
     setup({ plan: "{ factor: 0.1 }", sessions: SESSIONS.slice(3) })(
