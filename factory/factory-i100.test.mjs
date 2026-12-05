@@ -43,11 +43,16 @@ function checkEnv() {
 const runs = async () =>
   (await loadProject(ROOT)).checks.built.map((c) => c.run);
 
-test("kim's config runs npm test, typecheck and lint before built", async () => {
+test("kim's config runs npm test's two halves, typecheck and lint before built", async () => {
   const P = await loadProject(ROOT);
   const all = await runs();
   assert.ok(all.length > 0, "kim's config has checks.built");
-  for (const want of ["npm test", "npm run typecheck", "npm run lint"])
+  for (const want of [
+    "npm run test:factory",
+    "vitest run",
+    "npm run typecheck",
+    "npm run lint",
+  ])
     assert.ok(
       all.some((r) => r.includes(want)),
       `a check runs ${want} (checks: ${JSON.stringify(all)})`,
@@ -68,12 +73,14 @@ test("the builder's brief says the check before built is the authority over sand
 });
 
 test(
-  "a deliberately broken assertion is refused by kim's npm test check, with its own words",
+  "a deliberately broken assertion is refused by kim's vitest check, with its own words",
   sandboxed,
   async () => {
     const P = await loadProject(ROOT);
-    const testChecks = P.checks.built.filter((c) => c.run.includes("npm test"));
-    assert.equal(testChecks.length, 1, "one check runs npm test");
+    const testChecks = P.checks.built
+      .filter((c) => c.run.includes("vitest run"))
+      .map((c) => ({ ...c, paths: null }));
+    assert.equal(testChecks.length, 1, "one check runs vitest");
     const planted = join(ROOT, "tests", "factory-i100-planted.test.ts");
     writeFileSync(
       planted,
@@ -103,7 +110,7 @@ test("a planted CLI test with a broken assertion", () => {
     assert.ok(failed, "the npm test check fails on the broken assertion");
     const words = checkRefusal("built", failed);
     assert.match(words, /built needs the project's checks to pass/);
-    assert.match(words, /run: .*npm test/);
+    assert.match(words, /run: .*vitest run/);
     assert.match(
       words,
       /factory-i100-planted-marker/,

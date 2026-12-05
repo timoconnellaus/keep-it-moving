@@ -7,6 +7,7 @@
   "engines": {
     "node": ">=22.13"
   },
+  "packageManager": "bun@1.4.2",
   "bin": {
     "interviewer": "dist/cli.js",
     "kim": "dist/cli.js"
@@ -83,5 +84,9 @@
     "vitest": "^4.1.11",
     "wrangler": "^4.146.0",
     "ws": "^8.21.3"
-  }
+  },
+  "trustedDependencies": [
+    "esbuild",
+    "workerd"
+  ]
 }

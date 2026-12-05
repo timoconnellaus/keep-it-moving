@@ -1,6 +1,8 @@
 scripts:
-  # New worktrees get the root checkout's local secrets (.dev.vars), which git doesn't track.
+  # New worktrees (factory items' too: `orca worktree create --setup run`) install with bun, which
+  # clones from its one global cache rather than downloading (issue #219), and get the root
+  # checkout's local secrets (.dev.vars), which git doesn't track.
   setup: |
-    npm ci
+    bun install --frozen-lockfile
     root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
     if [ -f "$root/.dev.vars" ] && [ ! -e .dev.vars ]; then cp "$root/.dev.vars" .dev.vars; fi
