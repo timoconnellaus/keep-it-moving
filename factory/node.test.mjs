@@ -208,7 +208,7 @@ test("the builder's, verifier's and CI fixer's prompts name the .nvmrc Node's in
     return l.args[l.args.indexOf("--prompt") + 1];
   };
   const bin = join(NVM_DIR, "versions", "node", "v22.10.1", "bin");
-  assert.doesNotMatch(prompt("build"), /nvm|versions\/node/);
+  assert.doesNotMatch(prompt("build"), /versions\/node|is the version CI uses/);
   writeFileSync(join(root, ".nvmrc"), "22\n");
   for (const station of ["build", "verify", "ci-fix"]) {
     const text = prompt(station);
