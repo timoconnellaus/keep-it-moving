@@ -17,6 +17,9 @@ import { takePoolSlot } from "./slots.mjs";
 
 // How much of a failing check's output the refusal shows: its last lines, as CI's log tail does.
 const TAIL = 80;
+// Lines that name a failed test: node:test's TAP `not ok` and spec `✖`, vitest's `FAIL` and `×`.
+const FAILING = /^\s*(not ok \d+|✖ (?!failing tests)|FAIL\s|×\s|✗\s)/;
+const FAILING_MAX = 40;
 
 // The command that runs one check: `sandbox-exec -p <profile> /bin/sh -c <run>`.
 export function checkCommand(run, { home }) {
@@ -134,12 +137,18 @@ export function checkRefusal(type, { check, status, output }) {
     .trimEnd()
     .split("\n");
   const tail = lines.slice(-TAIL).join("\n");
+  // The failing tests by name, from anywhere in the output: the tail of a long run is often
+  // only warnings or the summary (#221, #226).
+  const failing = [
+    ...new Set(lines.map((l) => l.trimEnd()).filter((l) => FAILING.test(l))),
+  ].slice(0, FAILING_MAX);
   return [
     `${type} needs the project's checks to pass, and this one failed${status == null ? " (it couldn't start)" : ` (exit ${status})`}:`,
     `  run: ${check.run}`,
     check.fix
       ? `  fix: ${check.fix}, commit what it changes, then send ${type} again`
       : `  fix: mend what it reports, commit, then send ${type} again`,
+    ...(failing.length ? ["", "failing:", ...failing] : []),
     "",
     lines.length > TAIL
       ? `(its last ${TAIL} lines)\n${tail}`
