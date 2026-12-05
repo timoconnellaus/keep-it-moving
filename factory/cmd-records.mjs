@@ -17,11 +17,14 @@ import {
   poolLine,
   print,
 } from "./line.mjs";
-import { HOLD_CLASSES, order } from "./machine.mjs";
+import { HOLD_CLASSES, order, STATIONS } from "./machine.mjs";
 import { refreshNeeds, stagePlan } from "./queue.mjs";
 import { isLive, readRecords, sessionLine } from "./sessions.mjs";
 import { poolStatus } from "./slots.mjs";
 import { load, paths, poolSize, save, sessionsCap, shared } from "./store.mjs";
+
+// Whole minutes, for the time at each station in `factory measures`.
+const minutes = (ms) => `${Math.round((ms ?? 0) / 60_000)}m`;
 
 export const recordCommands = {
   rework(f) {
@@ -145,6 +148,13 @@ holds ${m.holds.total} (${HOLD_CLASSES.map((c) => `${m.holds.byClass[c] ?? 0} ${
       .join("")}
 returns ${m.returns.total}${Object.entries(m.returns.byStation)
       .map(([st, n]) => `\n  ${st.padEnd(12)} ${n}`)
+      .join("")}
+time at each station${Object.entries(m.time.byStation)
+      .sort(([a], [b]) => STATIONS.indexOf(a) - STATIONS.indexOf(b))
+      .map(
+        ([st, t]) =>
+          `\n  ${st.padEnd(12)} working ${minutes(t.working)} · waiting for the owner ${minutes(t.owner)} · waiting for a slot ${minutes(t.slot)} · idle ${minutes(t.idle)}`,
+      )
       .join("")}${m.tokens ? `\n${tokensLine(m.tokens)}` : ""}`);
   },
 

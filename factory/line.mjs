@@ -8,13 +8,15 @@ import {
   apply,
   behindLine,
   FINISHED,
+  order,
   role,
   waitingBehind,
 } from "./machine.mjs";
 import { workLine } from "./models.mjs";
 import { machineBusy } from "./project.mjs";
-import { readStages } from "./queue.mjs";
+import { readStages, stagePlan } from "./queue.mjs";
 import { save, sessionsCap, shared } from "./store.mjs";
+import { noteNoRoom } from "./times.mjs";
 import { workspaceCost } from "./tokens.mjs";
 
 // The items on the line: not yet merged or dropped. One merged and waiting to deploy is off it.
@@ -50,6 +52,29 @@ export function noRoom(s) {
       .map(([name, n]) => `${name} ${n}`)
       .join(", ")}). factory sessions <n> changes it.`;
   return null;
+}
+
+// The item that would start next: the first in order among the queued items the stage plan
+// doesn't hold back, or null.
+export function nextQueued(s, plan = stagePlan(s)) {
+  const queued = open(s).filter(
+    (i) => i.station === "queued" && !plan.waits[i.id],
+  );
+  return order(queued, plan.ranking, plan.pulls)[0] ?? null;
+}
+
+// Keeps the time the next item waits for room (times.mjs, noteNoRoom): `full` is noRoom's reason,
+// or null when there is room (the wait, if any, ends now). Best effort: never stops the line.
+export function waitForRoom(s, full, plan = null) {
+  try {
+    const next =
+      full && s.line === "running"
+        ? (nextQueued(s, plan ?? stagePlan(s))?.id ?? null)
+        : null;
+    noteNoRoom(shared(), next, { reason: full ?? undefined });
+  } catch {
+    // A time that can't be kept never stops the line.
+  }
 }
 
 // A pool as the status line and `factory slots` print it: "heavy: 3 running, 1 waiting (3 at a time)".
