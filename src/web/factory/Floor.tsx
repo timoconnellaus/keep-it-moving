@@ -964,9 +964,10 @@ function FactoryLane({
           factory={factory}
         />
         <span className="fac-working">
-          {factory.working > 0 && !stopped && (
-            <span className="agent-dot busy" aria-hidden="true" />
-          )}
+          {!stopped &&
+            items.some((item) => itemState(item, view) === "agent") && (
+              <span className="agent-dot busy" aria-hidden="true" />
+            )}
           {factory.parallel} at a time · {factory.working} working
         </span>
       </header>

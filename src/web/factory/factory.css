@@ -4264,6 +4264,18 @@ a.home-row-title:hover {
   }
 }
 @media (max-width: 620px) {
+  /* On a phone the stacked station headings and the "Nothing at" line say
+     what the count grid says, so the grid stays for screen readers and the
+     keyboard only (it shows while one of its links has focus). */
+  .pipeline.lane-pipe:not(:focus-within),
+  .lane-pipe.bare:not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .pipeline.lane-pipe,
   .lane-pipe.bare {
     grid-template-columns: repeat(4, minmax(0, 1fr));
