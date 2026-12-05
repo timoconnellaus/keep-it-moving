@@ -1,5 +1,6 @@
 import type { FactorySession } from "../../shared/factorySessions.js";
 import type {
+  FactoryBacklogEntry,
   FactoryDecision,
   FactoryGate,
   FactoryItem,
@@ -694,11 +695,54 @@ export function foldDetail(
 
 export const factoryUrl = (id: string) => `/f/${id}`;
 export const stagesUrl = (id: string) => `/f/${id}/stages`;
+export const backlogUrl = (id: string) => `/f/${id}/backlog`;
 export const itemUrl = (id: string, item: string) =>
   `/f/${id}/items/${encodeURIComponent(item)}`;
 // A stage's page, at one of its steps when `step` is given.
 export const stageUrl = (id: string, stage: string, step?: string) =>
   `/f/${id}/stages/${encodeURIComponent(stage)}${step ? `#step-${encodeURIComponent(step)}` : ""}`;
+/** The snapshot's Backlog (none from an engine before it). */
+export const backlogOf = (view: FactoryView): FactoryBacklogEntry[] =>
+  view.state?.backlog ?? [];
+
+/** A project that runs from GitHub issues, not stages: its floor links the Backlog. */
+export const runsFromIssues = (view: FactoryView): boolean =>
+  !!view.state && view.state.stages.length === 0;
+
+export const BACKLOG_GROUPS = [
+  { kind: "bug", name: "Bugs", id: "bugs", words: ["bug", "bugs"] },
+  {
+    kind: "factory",
+    name: "Factory fixes",
+    id: "fixes",
+    words: ["factory fix", "factory fixes"],
+  },
+  {
+    kind: "change",
+    name: "Changes",
+    id: "changes",
+    words: ["change", "changes"],
+  },
+  { kind: "step", name: "Stage steps", id: "steps", words: ["step", "steps"] },
+] as const;
+
+/**
+ * The Backlog as the feed groups it, each entry with its place in the whole
+ * order (from 1); an empty group is left out.
+ */
+export function backlogGroups(backlog: FactoryBacklogEntry[]) {
+  const placed = backlog.map((entry, at) => ({ entry, place: at + 1 }));
+  return BACKLOG_GROUPS.map((group) => ({
+    ...group,
+    entries: placed.filter(({ entry }) => entry.kind === group.kind),
+  })).filter((group) => group.entries.length > 0);
+}
+
+/** The entry the factory adds next: the first that waits on nothing. */
+export const nextInBacklog = (
+  backlog: FactoryBacklogEntry[],
+): FactoryBacklogEntry | null => backlog.find((entry) => !entry.waits) ?? null;
+
 // An item's source as its stage and step ("Stage 91, step 3"), or null.
 export function stageStepOf(
   source: string | null | undefined,
@@ -731,6 +775,7 @@ export const sessionUrl = (id: string, session: string) =>
 export type FactoryRoute =
   | { page: "floor"; factory: string }
   | { page: "stages"; factory: string }
+  | { page: "backlog"; factory: string }
   | { page: "stage"; factory: string; stage: string }
   | { page: "item"; factory: string; item: string }
   | { page: "gate"; factory: string; gate: string }
@@ -744,6 +789,8 @@ export function parseRoute(pathname: string): FactoryRoute | null {
   if (parts.length === 2) return { page: "floor", factory };
   if (parts.length === 3 && parts[2] === "stages")
     return { page: "stages", factory };
+  if (parts.length === 3 && parts[2] === "backlog")
+    return { page: "backlog", factory };
   if (parts.length === 4 && parts[2] === "stages")
     return { page: "stage", factory, stage: parts[3]! };
   if (parts.length === 4 && parts[2] === "items")

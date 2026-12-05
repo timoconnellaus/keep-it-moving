@@ -290,7 +290,9 @@ isn't fed or started, and `add issue` refuses it, saying the stages couldn't be 
 again. The needs are read from the issue's body when it is added, and again at each feed, queue
 and start, so an edited line counts. Feed and queue keep the open issues' needs in the state
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
---no-gh` asks GitHub nothing.
+--no-gh` asks GitHub nothing. They keep every open factory issue too (`openIssues`): the
+snapshot's `backlog` is the ones not yet items (at any station), in feed's order (bugs, factory
+fixes, then the rest, each in GitHub's order), with what each waits on, for kim's Backlog page.
 
 `factory add issue` also refuses an engine item (`--kind factory`, or the `factory-fix` label
 with no `--kind`) whose title shares a word with the title of an unfinished item that came from an

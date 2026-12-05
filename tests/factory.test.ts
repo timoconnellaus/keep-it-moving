@@ -1218,3 +1218,55 @@ describe("an item's time and tokens", () => {
     expect(PLAIN_KEYS.has("finishedAt")).toBe(true);
   });
 });
+
+describe("the snapshot's backlog", () => {
+  it("defaults to none, for an engine from before it", () => {
+    const raw = JSON.parse(
+      readFileSync(
+        new URL("../docs/factory/example-state.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    delete raw.backlog;
+    expect(FactorySnapshotSchema.parse(raw).backlog).toEqual([]);
+  });
+
+  it("keeps each entry's issue, title, kind, mockup, waits and link", () => {
+    const parsed = FactorySnapshotSchema.parse({
+      ...EXAMPLE,
+      backlog: [
+        {
+          issue: 71,
+          title: "An issue that waits",
+          kind: "factory",
+          screens: true,
+          mockupAgreed: false,
+          waits: "waits on #70",
+          url: "https://github.com/o/r/issues/71",
+        },
+      ],
+    });
+    expect(parsed.backlog).toEqual([
+      {
+        issue: 71,
+        title: "An issue that waits",
+        kind: "factory",
+        screens: true,
+        mockupAgreed: false,
+        waits: "waits on #70",
+        url: "https://github.com/o/r/issues/71",
+        stage: null,
+        step: null,
+      },
+    ]);
+  });
+
+  it("refuses a kind the feed doesn't know", () => {
+    expect(() =>
+      FactorySnapshotSchema.parse({
+        ...EXAMPLE,
+        backlog: [{ issue: 1, title: "x", kind: "chore" }],
+      }),
+    ).toThrow();
+  });
+});

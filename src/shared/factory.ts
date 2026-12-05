@@ -454,6 +454,28 @@ function schemas(text: Text) {
     changes: z.array(change).max(500).default([]),
     items: z.array(item).max(500).default([]),
     stages: z.array(stage).max(200).default([]),
+    /**
+     * The Backlog: the open factory issues not yet items, in the order the
+     * feed takes them (bugs, factory fixes, then changes). A stages project
+     * may send its ready steps too (`kind: "step"`, no issue).
+     */
+    backlog: z
+      .array(
+        z.object({
+          issue: z.number().int().positive().nullable().default(null),
+          title: text(300),
+          kind: z.enum(["bug", "factory", "change", "step"]),
+          screens: z.boolean().default(false),
+          mockupAgreed: z.boolean().default(false),
+          // What it waits on, as the engine words it ("waits on 89.5").
+          waits: text(300).nullable().default(null),
+          url: text(2_000).nullable().default(null),
+          stage: FactoryIdSchema.nullable().default(null),
+          step: FactoryIdSchema.nullable().default(null),
+        }),
+      )
+      .max(500)
+      .default([]),
     gates: z.array(gate).max(200).default([]),
     /**
      * The owner's Deploy: the items merged and waiting for it, whether one
@@ -489,6 +511,7 @@ export const FactorySnapshotSchema = plain.snapshot;
 export type FactorySnapshot = z.output<typeof FactorySnapshotSchema>;
 export type FactoryItem = FactorySnapshot["items"][number];
 export type FactoryStage = FactorySnapshot["stages"][number];
+export type FactoryBacklogEntry = FactorySnapshot["backlog"][number];
 export type FactoryGate = FactorySnapshot["gates"][number];
 export type FactoryChange = FactorySnapshot["changes"][number];
 export type FactoryRetro = NonNullable<FactoryItem["retro"]>;

@@ -106,7 +106,7 @@ export function issueNeeds(issue) {
 // Queued issue items added before issues had needs get theirs, once, from GitHub (not when `useGh`
 // is false: `--no-gh`); `issues` (the open factory issues, just read) brings every queued issue's
 // needs up to date with its body, and is kept in the state (`issueNeeds`: the open issues not yet
-// items that need a step), so next, status and kim's floor plan as feed does without asking GitHub.
+// items that need a step; `openIssues`: every open one, for kim's Backlog), so next, status and kim's floor plan as feed does without asking GitHub.
 export function refreshNeeds(s, issues = null, useGh = true) {
   const fresh = new Map((issues ?? []).map((x) => [`i${x.issue}`, x.needs]));
   let changed = false;
@@ -128,6 +128,19 @@ export function refreshNeeds(s, issues = null, useGh = true) {
       .map((x) => ({ issue: x.issue, title: x.title, needs: x.needs }));
     if (JSON.stringify(kept) !== JSON.stringify(s.issueNeeds ?? [])) {
       s.issueNeeds = kept;
+      changed = true;
+    }
+    // Every open factory issue, in the order GitHub lists them (`openIssues`): kim's Backlog is
+    // the ones not yet items, so a push shows what feed would take without asking GitHub.
+    const open = issues.map((x) => ({
+      issue: x.issue,
+      title: x.title,
+      kind: x.kind,
+      screens: Boolean(x.screens),
+      mockupAgreed: Boolean(x.mockupAgreed),
+    }));
+    if (JSON.stringify(open) !== JSON.stringify(s.openIssues ?? [])) {
+      s.openIssues = open;
       changed = true;
     }
   }
