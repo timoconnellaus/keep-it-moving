@@ -88,7 +88,7 @@ export const ROLE_EVENTS = {
   builder: ["built", "blocked"],
   verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
   design: ["design-pass", "design-fail", "blocked"],
-  "ci-fixer": ["fixed", "scenarios-wrong", "blocked"],
+  "ci-fixer": ["fixed", "main-red", "scenarios-wrong", "blocked"],
 };
 
 // A role's model: the project's (its config's `models.roles`), by the item's work when the
