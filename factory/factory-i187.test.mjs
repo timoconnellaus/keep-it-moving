@@ -259,3 +259,24 @@ test("7b. Given the same, when the coordinator runs 'factory add issue 204', the
   assert.doesNotMatch(out(r), /overlaps/, out(r));
   assert.ok(p.state().items.i204, "i204 wasn't added");
 });
+
+// One issue with no examples refused every feed run (2026-12-05), so nothing behind it was fed.
+test("Given a queued issue that start refuses for its examples, when the factory feeds, then it says why, leaves it queued and adds the next issue", () => {
+  const T72 = "Factory: pages show colours";
+  const p = setup({
+    items: { i72: item(72, T72, "queued") },
+    issues: [
+      issue(80, T80, withExamples("The retro's sources.\n")),
+      issue(72, T72),
+    ],
+  });
+  const text = out(p.factory("feed"));
+  assert.match(
+    text,
+    /issue 72 has 0 examples; .*\(i72 not fed until it is fixed\)/,
+    text,
+  );
+  assert.match(text, /added i80\b/, text);
+  assert.equal(p.state().items.i72.station, "queued");
+  assert.ok(p.state().items.i80, text);
+});
