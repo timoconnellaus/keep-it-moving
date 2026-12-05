@@ -915,7 +915,12 @@ The run's full log, every step, stays in the home (`runs/`), closed to the verif
 - **No session changes its own Claude settings.**
 - **`factory` and `gh` run as plain commands**, which run outside the sandbox: a compound call
   would run inside it and fail, so the guard refuses it with the reason, adding that nothing in the
-  command ran, not even a file it would have written.
+  command ran, not even a file it would have written. A backtick anywhere in the call, even
+  quoted or escaped, makes it compound too, so the guard refuses it, saying nothing was sent:
+  `factory event <id> <type> --detail-file <path>` takes the detail from a file, exactly as
+  written, for Markdown with backticks (which the guard refuses in a command line), and gh's
+  `--body-file <path>` does the same for a PR or comment body. A path in the hidden home is
+  refused, and so are `--detail` and `--detail-file` together.
 - **A red main stops the line** (`factory line stop`).
 - **Browser and heavy work runs through the factory.** Chromium can't start in a session's
   sandbox (it registers a macOS service at launch), and many sessions running heavy tests at
@@ -1164,6 +1169,7 @@ factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
+factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markdown with backticks, from a file
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it

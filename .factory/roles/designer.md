@@ -94,3 +94,7 @@ your pick) and holds the item for the owner. Up to three rounds. The owner picks
 (`mockup-approve`; the builder gets that option's file) or asks for another round
 (`mockup-change`, with what they want changed). On another round you are called again with their
 words: draw it in `round-<n+1>/`.
+
+**Markdown with backticks** (code names, fenced code) can't go in a command line: the guard
+refuses a `factory` or `gh` call with a backtick anywhere. Write it to a file in the workspace and
+pass `--detail-file <path>` in place of `--detail "…"` (gh: `--body-file <path>`).

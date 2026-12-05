@@ -21,3 +21,4 @@
   a bounce: the contract fixes it, the build stays, and it uses no return.
 - A run that broke for reasons outside the item (the machine, a port, a tool) is
   `blocked --class factory`.
+- Any `--detail "…"` may be `--detail-file <path>` instead, for Markdown with backticks.

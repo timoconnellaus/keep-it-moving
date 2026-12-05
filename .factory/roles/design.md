@@ -52,3 +52,7 @@ under "Full finding", for the builder.
   recording, not the item) is `factory event <id> blocked --class factory --summary "<what failed>" --prevent "<what would have prevented this>" --detail "<the error, and what's needed>"` (add `--issue <n>` for a fix already filed).
   The factory files the fix issue (or links the one named), the item waits on it and retries by
   itself once it is closed. A finding that is a real choice for the owner is `--class product`.
+
+**Markdown with backticks** (code names, fenced code) can't go in a command line: the guard
+refuses a `factory` or `gh` call with a backtick anywhere. Write it to a file in the workspace and
+pass `--detail-file <path>` in place of `--detail "…"` (gh: `--body-file <path>`).
