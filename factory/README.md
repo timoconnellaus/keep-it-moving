@@ -387,6 +387,18 @@ this>"`, kept on the hold (`waiting.prevent`) and its history entry.
   stage). `factory status` and kim's snapshot (`waiting.behind`) list them; the rest of the line
   keeps moving.
 - **Measures** count holds per station and class, and returns per station ("Measures").
+- **Open PRs on the item's files** (issue #36, `open-prs.mjs`). When `built` or `fixed` brings an
+  item to verify, after the project's checks pass, the factory reads the item's changed files
+  (`git diff --name-only origin/<main>...HEAD` in its workspace, no fetch), the other open PRs
+  against main (`gh pr list`, leaving out the item's own) and each one's files with their change
+  type (`gh api repos/<repo>/pulls/<n>/files`; `gh pr list --json files` has none, and lists a
+  rename only by its new path). A PR that deletes or moves one of the item's files holds it at
+  verify as a product hold (`open-pr-overlap`), before any verifier starts: "PR #<n> deletes
+  <file>, which this item changes: wait for it, rebase onto its branch, or drop" ("moves <old>
+  (to <new>)" for a move; several PRs' parts joined). Carry on (`resolve`) launches the verifier.
+  A PR that only edits them (an edit removing lines included) is kept on the item
+  (`openOverlaps`) and named in the verifier's prompt ("Verify"). gh failing doesn't refuse the
+  event: it says "couldn't check the open PRs" and the item goes on unheld.
 
 **Wrong scenarios go back to the contract.** When the verifier or the CI fixer finds the hidden
 scenarios themselves wrong (they assert what the agreed examples never said, or don't typecheck),
@@ -498,6 +510,11 @@ makes any of it optional." `contract-ok` goes without a map, but is refused whil
 work optional (`optionally`, `is optional`, `if time` or `nice to have`, case ignored; the bare word
 `optional`, as in an optional flag, passes), quoting the line: drop the word, or drop the behaviour
 from `interface.md` if the agreed examples don't ask for it.
+
+**Open PRs on the same files.** The verifier's prompt has a line for each other open PR that also
+edits the item's files when `built` or `fixed` brought it here ("Holds", open PRs): "PR #21 (open)
+also changes engine/shared.mjs: check this item's change still fits it." One that deletes or
+moves them held the item for the owner instead.
 
 **The engine runs the scenarios first.** No verifier session starts before the scenarios have run:
 whenever the item comes to verify (`built`, `fixed`, `contract-ok` back from a scenarios-wrong, a

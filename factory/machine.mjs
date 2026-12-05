@@ -558,6 +558,15 @@ function transition(item, e) {
       });
     }
 
+    // Another open PR deletes or moves a file the item changes (open-prs.mjs, checked when
+    // `built` or `fixed` brings it to verify): held for the owner before the verifier starts,
+    // to wait for that PR, rebase onto it, or drop the item. `resolve` launches the verifier.
+    case "open-pr-overlap":
+      expect(item, "verify");
+      return hold(item, e.reason, "open-pr-overlap", e.detail, {
+        class: "product",
+      });
+
     // The coordinator classes a hold again (a "factory" hold that is really the owner's choice).
     case "reclass": {
       if (!item.waiting) throw new TransitionError(`${item.id} is not waiting`);
