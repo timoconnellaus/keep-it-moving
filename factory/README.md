@@ -492,7 +492,12 @@ role uses it.
 **The map of the work.** Beside it the contract writes `map.md`: the files to change, the existing
 pattern to copy (file:line), the tests to run and how, and the commands, from the code it read
 while writing the scenarios. Its text goes into the builder's prompt only, labelled a hint, not a
-rule, so the builder needn't explore the same code again. `contract-ok` goes without it.
+rule, so the builder needn't explore the same code again, and followed by: "Everything in the
+interface and the item is required, whether or not a hidden scenario checks it; nothing in the map
+makes any of it optional." `contract-ok` goes without a map, but is refused while a line of it calls
+work optional (`optionally`, `is optional`, `if time` or `nice to have`, case ignored; the bare word
+`optional`, as in an optional flag, passes), quoting the line: drop the word, or drop the behaviour
+from `interface.md` if the agreed examples don't ask for it.
 
 **The engine runs the scenarios first.** No verifier session starts before the scenarios have run:
 whenever the item comes to verify (`built`, `fixed`, `contract-ok` back from a scenarios-wrong, a

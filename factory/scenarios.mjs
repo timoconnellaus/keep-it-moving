@@ -93,7 +93,8 @@ export function interfaceText(id) {
 
 // The contract's map of the work (map.md beside interface.md): the files to change, the pattern to
 // copy (file:line), the tests to run and how, the commands. A hint for the builder, so it needn't
-// explore the code the contract already read; contract-ok goes without it. Null when missing or empty.
+// explore the code the contract already read; contract-ok goes without it, but not with one that
+// calls work optional (mapProblem). Null when missing or empty.
 export const mapFile = (id) => join(paths.scenarios(id), "map.md");
 export function mapText(id) {
   const file = mapFile(id);
@@ -108,6 +109,20 @@ export function interfaceProblem(id) {
   if (interfaceText(id)) return null;
   const file = interfaceFile(id);
   return `${file} ${existsSync(file) ? "is empty" : "is missing"}. Write interface.md beside the manifest: the interface the examples assume, which the builder and the verifier see (the scenarios stay hidden). Name each operation, route, component or command the examples call, with its inputs and outputs, in the project's own terms`;
+}
+
+// A map is a hint, so nothing in it may weaken the interface: a builder reads "optionally" and leaves
+// the work out (i161). The bare word "optional" describes fields and flags, so it passes.
+const OPTIONAL_WORK = /\b(optionally|is optional|if time|nice to have)\b/i;
+
+// Why contract-ok can't go yet for what the map says, as a sentence for the contract; null when no
+// line of it calls work optional.
+export function mapProblem(id) {
+  const line = mapText(id)
+    ?.split(/\r?\n/)
+    .find((l) => OPTIONAL_WORK.test(l));
+  if (!line) return null;
+  return `${mapFile(id)} calls work optional: "${line.trim()}". The builder reads the map, and everything in interface.md is required; drop the word, or drop the behaviour from the interface if the agreed examples don't ask for it`;
 }
 
 // The files an earlier adoption committed (its commit's message is the factory's), so a second run
