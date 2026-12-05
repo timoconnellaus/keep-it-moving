@@ -638,7 +638,10 @@ function transition(item, e) {
 // Which item goes next: bugs, then factory fixes from a retro, then items marked urgent, then
 // stages in the owner's ranking (unranked stages after, by number), then step number. A step
 // another stage waits on (`pulls`, from plan.mjs) takes that stage's rank and goes before its
-// own steps.
+// own steps. Items that tie on all that and came from issues go oldest issue (lowest number)
+// first, whatever order they came in (`gh issue list` gives newest first), so a filed fix is
+// never passed over by newer ones. Items without an issue number (private briefs, steps) keep
+// their places among them.
 export function order(items, ranking = [], pulls = {}) {
   // A step pulled for an issue (its pull is "#<n>", plan.mjs) goes before every ranked stage.
   const pos = (stage) =>
@@ -667,13 +670,31 @@ export function order(items, ranking = [], pulls = {}) {
       i.source?.step ?? 0,
     ];
   };
-  return [...items].sort((a, b) => {
-    const ra = rank(a);
-    const rb = rank(b);
+  const cmp = (ra, rb) => {
     for (let k = 0; k < ra.length; k++)
       if (ra[k] !== rb[k]) return ra[k] - rb[k];
     return 0;
-  });
+  };
+  const sorted = [...items]
+    .map((item) => ({ item, r: rank(item) }))
+    .sort((a, b) => cmp(a.r, b.r));
+  // Within each run of ties, the issue items are put in issue order in the places issue items
+  // held; the rest (private briefs, steps) keep their places. A pairwise tiebreak can't do this:
+  // it would not be transitive once an issue-less item sits between two issue items.
+  for (let start = 0; start < sorted.length;) {
+    let end = start + 1;
+    while (end < sorted.length && cmp(sorted[start].r, sorted[end].r) === 0)
+      end++;
+    const slots = [];
+    for (let k = start; k < end; k++)
+      if (sorted[k].item.source?.issue !== undefined) slots.push(k);
+    const byIssue = slots
+      .map((k) => sorted[k])
+      .sort((a, b) => a.item.source.issue - b.item.source.issue);
+    slots.forEach((k, n) => (sorted[k] = byIssue[n]));
+    start = end;
+  }
+  return sorted.map((x) => x.item);
 }
 
 // What a session in an item's workspace may do, from the item's station. Only the contract
