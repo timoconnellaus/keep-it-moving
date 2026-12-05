@@ -529,6 +529,20 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
 
 A project with no `checks.built` is unchanged.
 
+**What runs under the checks' sandbox.** Its profile allows everything but the factory's home, so a
+project's whole test suite can run there (kim's `npm test`, whose CLI tests can't run in a session's
+own sandbox: tsx can't make its IPC pipe there). Two things can't, because macOS can't apply a
+sandbox inside another one ("sandbox_apply: Operation not permitted"):
+
+- **`sandbox-exec` itself.** A test that starts the real sandbox (the engine's own, such as
+  `factory-checks.test.mjs`) skips when `canSandbox()` (`checks.mjs`) says it can't start: inside
+  the checks, in a session, and off macOS.
+- **A browser's own sandbox.** Chrome started directly (not by Playwright, which already passes
+  `--no-sandbox`) can't start its GPU and renderer processes; kim's renderer passes `--no-sandbox`
+  when it finds itself inside a macOS sandbox, and the outer sandbox stands in.
+
+A check runs with the caller's environment, with CI's Node's `bin` first on the PATH.
+
 **The PR, too** (`pr-check.mjs`, issues #101 and #110). Before the project's checks, `built` and
 `fixed` read the item's PR once (`gh pr view <n> --json body,headRefOid`) and are refused, with
 nothing saved or launched, unless:

@@ -5,7 +5,8 @@
   your prompt (from the contract's `interface.md`), names and shapes as written.
 - `factory event <id> built --pr <N>` takes your commit from HEAD. It first runs the project's
   checks (`checks.built`) in your workspace and refuses the event if one fails, naming the check,
-  its fix and its output: run the fix, commit, send `built` again. Only the coordinator may skip
+  its fix and its output. That check is the authority: tests failing in your own sandbox are
+  expected, but a refusal from it is a real failure to fix: run the fix, commit, send `built` again. Only the coordinator may skip
   them. The checks, and the scenario runs, use CI's Node (the project's `.nvmrc`): run your tests
   on it too, as your prompt says.
 - Tests: name your tests after what they test, never `factory-<id>` (those names are reserved for the factory's scenarios).

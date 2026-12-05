@@ -23,6 +23,15 @@ export function checkCommand(run, { home }) {
   };
 }
 
+// Whether the checks' sandbox can start here: macOS's sandbox-exec, outside any other sandbox.
+// Inside one (a session's, or the checks' own while they run the engine's tests) a sandbox can't
+// be applied again ("sandbox_apply: Operation not permitted"), so tests that start it skip there.
+export const canSandbox = (spawn = spawnSync) =>
+  process.platform === "darwin" &&
+  spawn("sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], {
+    stdio: "ignore",
+  }).status === 0;
+
 // Runs `checks` in order in `cwd`; the first that fails, with its output, or null when all pass.
 // `spawn(command, args, options)` is spawnSync's shape (tests pass their own).
 //
