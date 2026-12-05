@@ -709,6 +709,21 @@ nothing saved or launched, unless:
 gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the event goes on.
 `--skip-checks` doesn't skip this.
 
+**Up to main** (`pr-check.mjs`, issue #75). A build is of the main branch as it is now:
+
+- **The builder's launch merges main in.** Every launch of an item's builder (contract-ok, a
+  send-back, a resolved hold at build, `factory launch <id>`; not `--dry-run`) first runs, in its
+  workspace, `git fetch origin <main>` and `git merge --no-edit origin/<main>`. Up to date, nothing
+  changes; a clean merge leaves a merge commit. A conflict is aborted (`git merge --abort`, the
+  workspace as before) and the item is not held: the builder is launched with a prompt naming the
+  conflicting files and telling it to `git merge origin/<main>`, resolve them and commit first. A
+  fetch or merge that fails otherwise doesn't stop the launch.
+- **`built` is refused on a branch behind main.** With the checks above, `built` fetches
+  origin/<main> in the item's workspace and is refused, with nothing saved or launched, unless
+  origin/<main>'s head is an ancestor of the built commit. The refusal says how many commits main
+  is ahead (`<n> commits`) and the fix: `git merge origin/<main>`, resolve, test, commit, send
+  `built` again. `--skip-checks` doesn't skip it.
+
 ## CI's Node
 
 A project names the Node major its CI uses in an `.nvmrc` at the root of its checkout (`22`, or
@@ -1160,35 +1175,35 @@ Hidden scenarios and private briefs never go to kim.
 
 ## The files
 
-| File                         | What                                                                                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `factory.mjs`                | the `factory` command: its usage, the checks on who may run what, and the dispatch                           |
-| `context.mjs`                | the project the command runs for (its config and checkout), `sh` and `gh`, and the commands by name          |
-| `cmd-*.mjs`                  | the commands, by job: `queue`, `slots`, `items`, `verify`, `heartbeat`, `records`, `setup`                   |
-| `queue.mjs`                  | the stages read from main, their ready steps, the factory issues and their needs, and the stage plan         |
-| `line.mjs`                   | the open items, room on the line, the budget check, launching the items that moved, the status lines         |
-| `launch.mjs`, `prompts.mjs`  | launching a station's session (model, effort, one per item, resuming), and the sessions' prompts             |
-| `verify.mjs`                 | the engine's scenario run at verify, and adopting the scenarios into the PR                                  |
-| `floor.mjs`                  | kim's floor: the snapshot, the gates opened and decided, kim's events                                        |
-| `workspace.mjs`              | an item's workspace: guarding it, the retro's, cleaning up                                                   |
-| `deploy.mjs`, `bot.mjs`      | the owner's Deploy, and the Factory bot's issues and automations                                             |
-| `project.mjs`                | a project's config and its checks, the installed projects, which project a command is for, the launchd agent |
-| `store.mjs`                  | where things are, and the state file                                                                         |
-| `changes.mjs`                | the machine's change log (`changes.json`), the verdicts, and the retro fixes the owner applies from kim      |
-| `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
-| `pr-check.mjs`               | the item's PR read at `built` and `fixed` (its trailer and head), and a merge of main since a conflict       |
-| `plan.mjs`                   | the stage ranking's rules                                                                                    |
-| `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                  |
-| `scenarios.mjs`              | the scenario runner                                                                                          |
-| `gates.mjs`, `kim.mjs`       | the owner's gates, and the snapshot kim shows                                                                |
-| `guard.mjs`                  | the guard hook                                                                                               |
-| `browser.mjs`, `slots.mjs`   | `factory run`'s commands and sandbox, and the machine's slot pools                                           |
-| `session.mjs`, `relay.mjs`   | the stand-in `claude`, and the lean launch                                                                   |
-| `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                      |
-| `digests/`                   | each role's digest of this README, in its prompt                                                             |
-| `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
-| `times.mjs`                  | an item's time spans (working, waiting for a slot) and each station's time split                             |
-| `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                           |
-| `args.mjs`                   | the command line's flags                                                                                     |
+| File                         | What                                                                                                                                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `factory.mjs`                | the `factory` command: its usage, the checks on who may run what, and the dispatch                                                                                                        |
+| `context.mjs`                | the project the command runs for (its config and checkout), `sh` and `gh`, and the commands by name                                                                                       |
+| `cmd-*.mjs`                  | the commands, by job: `queue`, `slots`, `items`, `verify`, `heartbeat`, `records`, `setup`                                                                                                |
+| `queue.mjs`                  | the stages read from main, their ready steps, the factory issues and their needs, and the stage plan                                                                                      |
+| `line.mjs`                   | the open items, room on the line, the budget check, launching the items that moved, the status lines                                                                                      |
+| `launch.mjs`, `prompts.mjs`  | launching a station's session (model, effort, one per item, resuming), and the sessions' prompts                                                                                          |
+| `verify.mjs`                 | the engine's scenario run at verify, and adopting the scenarios into the PR                                                                                                               |
+| `floor.mjs`                  | kim's floor: the snapshot, the gates opened and decided, kim's events                                                                                                                     |
+| `workspace.mjs`              | an item's workspace: guarding it, the retro's, cleaning up                                                                                                                                |
+| `deploy.mjs`, `bot.mjs`      | the owner's Deploy, and the Factory bot's issues and automations                                                                                                                          |
+| `project.mjs`                | a project's config and its checks, the installed projects, which project a command is for, the launchd agent                                                                              |
+| `store.mjs`                  | where things are, and the state file                                                                                                                                                      |
+| `changes.mjs`                | the machine's change log (`changes.json`), the verdicts, and the retro fixes the owner applies from kim                                                                                   |
+| `machine.mjs`                | the state machine: stations, events, limits, order                                                                                                                                        |
+| `pr-check.mjs`               | the item's PR read at `built` and `fixed` (its trailer and head), a merge of main since a conflict, and the build brought up to main (merged at the builder's launch, checked at `built`) |
+| `plan.mjs`                   | the stage ranking's rules                                                                                                                                                                 |
+| `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                                                                                               |
+| `scenarios.mjs`              | the scenario runner                                                                                                                                                                       |
+| `gates.mjs`, `kim.mjs`       | the owner's gates, and the snapshot kim shows                                                                                                                                             |
+| `guard.mjs`                  | the guard hook                                                                                                                                                                            |
+| `browser.mjs`, `slots.mjs`   | `factory run`'s commands and sandbox, and the machine's slot pools                                                                                                                        |
+| `session.mjs`, `relay.mjs`   | the stand-in `claude`, and the lean launch                                                                                                                                                |
+| `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                                                                                                   |
+| `digests/`                   | each role's digest of this README, in its prompt                                                                                                                                          |
+| `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                                                                                                        |
+| `times.mjs`                  | an item's time spans (working, waiting for a slot) and each station's time split                                                                                                          |
+| `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                                                                                                        |
+| `args.mjs`                   | the command line's flags                                                                                                                                                                  |
 
 `factory install` copies every `.mjs` here but the tests, so a new module ships with the engine.

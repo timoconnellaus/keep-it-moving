@@ -30,7 +30,12 @@ import {
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
 import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
-import { checkPr, mergedMainSince } from "./pr-check.mjs";
+import {
+  behindMain,
+  behindRefusal,
+  checkPr,
+  mergedMainSince,
+} from "./pr-check.mjs";
 import { examplesProblem, waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
@@ -259,6 +264,16 @@ export const itemCommands = {
       });
       if (taken.length)
         throw new TransitionError(reservedRefusal(id, type, taken));
+    }
+    // A build is of the main branch as it is now (i75): `built` is refused while origin/<main>
+    // has commits the built commit hasn't, with the count and the fix.
+    if (type === "built" && item.worktree && existsSync(item.worktree)) {
+      const sha =
+        f.sha ??
+        sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
+      const n = behindMain({ cwd: item.worktree, sha, main: P.mainBranch });
+      if (n)
+        throw new TransitionError(behindRefusal({ id, n, main: P.mainBranch }));
     }
     // The PR's body ends with the item's trailer and its head is the event's commit (issues
     // #101, #110), or the event is refused while its session can still put it right.
