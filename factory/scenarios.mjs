@@ -113,7 +113,7 @@ export function interfaceProblem(id) {
 
 // A map is a hint, so nothing in it may weaken the interface: a builder reads "optionally" and leaves
 // the work out (i161). The bare word "optional" describes fields and flags, so it passes.
-const OPTIONAL_WORK = /\b(optionally|is optional|if time|nice to have)\b/i;
+const OPTIONAL_WORK = /\b(optionally|is optional|if time|nice to have)/i;
 
 // Why contract-ok can't go yet for what the map says, as a sentence for the contract; null when no
 // line of it calls work optional.

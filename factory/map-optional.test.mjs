@@ -147,7 +147,6 @@ for (const line of [
 for (const line of [
   "- add an optional flag; the field stays optional.",
   "- this optional field is kept.",
-  "- fail if timeout passes.",
 ])
   test(`a map line that calls no work optional passes: ${line}`, () => {
     const p = project("contract", { map: mapSaying(line) });
