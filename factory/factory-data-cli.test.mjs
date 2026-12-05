@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
@@ -30,7 +31,7 @@ const issue = (number, body, labels = SCREENS) => ({
   number,
   title: `Issue ${number}`,
   labels,
-  body,
+  body: withExamples(body),
 });
 
 // A project without stages whose origin's main has `factory/measures.mjs`; the installed checkout

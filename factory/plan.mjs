@@ -417,3 +417,76 @@ export function planOf(
 // Who a step is pulled forward for, in words: a stage (a number) or an issue ("#720").
 export const pulledForLabel = (v) =>
   typeof v === "number" ? `stage ${v}` : `issue ${v}`;
+
+// An issue's examples (issue #47): the list items (`- `, `* `, `+ `, `1. `, `1) `) and headings
+// (`#` to `######`) whose text, after the bullet or number and any `**`, begins with "Given". Each
+// is { n, text }: n its place among the examples (the first is 1), text its
+// line plus the continuation lines up to the next list item, heading or blank line. Lines inside
+// a fenced code block are skipped.
+const EXAMPLE_START =
+  /^\s{0,3}(?:(#{1,6})\s+|([-*+])\s+|(\d{1,9})[.)]\s+)(.*)$/;
+const IS_GIVEN = /^(?:[*_]{1,3}\s*)?given\b/i;
+
+export function parseExamples(body) {
+  const lines = String(body ?? "").split(/\r?\n/);
+  const out = [];
+  let fence = null;
+  let current = null;
+  const close = () => {
+    if (current) out.push(current);
+    current = null;
+  };
+  for (const line of lines) {
+    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length)
+        fence = null;
+      continue;
+    }
+    if (f) {
+      close();
+      fence = f[1];
+      continue;
+    }
+    if (!line.trim()) {
+      close();
+      continue;
+    }
+    const m = EXAMPLE_START.exec(line);
+    if (m) {
+      close();
+      const text = m[4].replace(/\s#+\s*$/, "");
+      if (IS_GIVEN.test(text.trim()))
+        current = { n: out.length + 1, text: text.trim() };
+      continue;
+    }
+    if (current) current.text += ` ${line.trim()}`;
+  }
+  close();
+  return out;
+}
+
+// Why an issue's examples don't pass (issue #47): fewer than 5, more than 15, or one without a
+// "when" or a "then" after its "Given". null when they pass.
+export function examplesProblem(issue, body) {
+  const examples = parseExamples(body);
+  const k = examples.length;
+  if (k < 5)
+    return `issue ${issue} has ${k} examples; 5 to 15 are needed, each a list item or heading with a given, a when and a then: agree them with the owner at intake (the coordinator's brief, Intake)`;
+  if (k > 15)
+    return `issue ${issue} has ${k} examples, too many for one item: split it into items of 5 to 15`;
+  const bad = [];
+  for (const e of examples) {
+    const after = e.text.replace(IS_GIVEN, "");
+    const lacks = ["when", "then"].filter(
+      (w) => !new RegExp(`\\b${w}\\b`, "i").test(after),
+    );
+    if (lacks.length)
+      bad.push(
+        `example ${e.n} has no ${lacks.map((w) => `"${w}"`).join(" and no ")}`,
+      );
+  }
+  if (bad.length)
+    return `issue ${issue}'s ${bad.join("; ")}: write each as "Given …, when …, then …"`;
+  return null;
+}

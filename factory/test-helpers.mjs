@@ -246,3 +246,13 @@ export function itemAt(station, opts = {}) {
     manifest,
   };
 }
+
+// Five well-formed examples (issue #47), for a test issue's body that adding and starting it
+// must take: withExamples(body) puts them first, so they never run into a section of the body.
+export const FIVE_EXAMPLES = [1, 2, 3, 4, 5]
+  .map(
+    (i) =>
+      `${i}. Given a party of ${i}, when they open the invoice, then it shows ${i} lines.`,
+  )
+  .join("\n");
+export const withExamples = (body) => `${FIVE_EXAMPLES}\n\n${body ?? ""}`;

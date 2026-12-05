@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
@@ -109,7 +110,7 @@ else process.exit(1);
 const issue = (number, title, body = "", labels = ["factory"]) => ({
   number,
   title,
-  body,
+  body: withExamples(body),
   labels: labels.map((name) => ({ name })),
 });
 

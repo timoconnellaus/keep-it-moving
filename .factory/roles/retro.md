@@ -24,8 +24,11 @@ troubles.
 3. **Propose one fix** at the strongest level that works (the three levels below), and show it
    would have caught this item's trouble. If the trouble was outside the factory's control (a
    GitHub outage, say), the cause is that and there is no fix.
-4. **Open it as an issue** for the factory to build: `gh issue create --label factory --label factory-fix --title "<the fix, plainly>" --body "<the trouble, the root cause with evidence, the fix and how it would have caught it>"`. The factory takes factory fixes before other items.
-   Don't change any code yourself.
+4. **Open it as an issue** for the factory to build: `gh issue create --label factory --label factory-fix --title "<the fix, plainly>" --body "<the trouble, the root cause with evidence, the fix and how it would have caught it, and the fix's examples>"`.
+   The body includes the fix's examples: 5 to 15, each one list item beginning "Given" with a
+   "when" and a "then" (`1. Given an item at verify, when …, then …`), naming every new setting,
+   command, flag and event exactly. `factory add issue` refuses an issue without them. The
+   factory takes factory fixes before other items. Don't change any code yourself.
 5. **Record it:** `factory retro <id> --cause <class> --issue <n> --fix "<the fix, as the owner
 reads it>" --action '<json>'`, or `--cause <class>` alone when there is no fix. The action is
    what kim's button does: `{"kind":"slots","pool":"browser","to":3}` when more slots for a pool

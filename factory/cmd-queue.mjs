@@ -7,6 +7,7 @@ import { commands, gh, P } from "./context.mjs";
 import { noRoom, open, print, waitForRoom } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
 import {
+  examplesProblem,
   looksLikeScreens,
   parseNeeds,
   pulledForLabel,
@@ -108,6 +109,9 @@ export const queueCommands = {
       const { title, labels, body } = JSON.parse(
         gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
       );
+      // Its agreed examples (issue #47): 5 to 15, each a given, a when and a then.
+      const examples = examplesProblem(issue, body);
+      if (examples) throw new Error(examples);
       // What it needs built first (its `Needs:` line): a step no spec has is refused here.
       const needs = parseNeeds(body);
       const { unknown, unreadable, unchecked } = unmetNeeds(

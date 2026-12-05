@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
@@ -44,7 +45,7 @@ const ISSUES = [
     number: 720,
     title: "Parties' screens",
     labels: [{ name: "factory" }],
-    body: "The parties' screens.\n\nNeeds: stage 89 step 5\n",
+    body: withExamples("The parties' screens.\n\nNeeds: stage 89 step 5\n"),
   },
 ];
 
@@ -230,7 +231,7 @@ test("adding an issue keeps its needs; one naming a step no spec has is refused"
         number: 721,
         title: "Something else",
         labels: [{ name: "factory" }],
-        body: "Needs: stage 89 step 9",
+        body: withExamples("Needs: stage 89 step 9"),
       },
     ],
   });
@@ -329,7 +330,7 @@ test("an issue whose Needs: line can't be read is held at feed and refused at ad
         number: 722,
         title: "Vague",
         labels: [{ name: "factory" }],
-        body: "Needs: step 5",
+        body: withExamples("Needs: step 5"),
       },
     ],
   });
@@ -347,7 +348,7 @@ test("an issue whose Needs: line can't be read is held at feed and refused at ad
 
 test("an issue that needs a whole stage waits until every step of it is built", () => {
   const p = setup({
-    issues: [{ ...ISSUES[0], body: "Needs: stage 89" }],
+    issues: [{ ...ISSUES[0], body: withExamples("Needs: stage 89") }],
   });
   assert.match(p.factory("feed", "--dry-run").stdout, /i720 waits on stage 89/);
 });
@@ -366,7 +367,7 @@ const NEEDS_89_9 = [
     number: 721,
     title: "Something else",
     labels: [{ name: "factory" }],
-    body: "Needs: stage 89 step 9",
+    body: withExamples("Needs: stage 89 step 9"),
   },
 ];
 
