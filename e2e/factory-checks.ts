@@ -279,7 +279,22 @@ function probeLayout(): Layout {
     ...document.querySelectorAll(
       "a[href], button, input, select, textarea, [role=button], [role=link], [role=tab], [role=checkbox], [role=switch]",
     ),
-  ].filter(visible);
+  ].filter(visible)
+    // A target under an open modal (inert, or behind its backdrop) can't be tapped, so it isn't
+    // counted, as the overlap check leaves dialogs out (#252).
+    .filter((el) => !el.closest("[inert]"))
+    .filter((el) => {
+      const modals = [
+        ...document.querySelectorAll(
+          "dialog[open], [role=dialog][aria-modal=true]",
+        ),
+      ].filter(
+        (m) =>
+          (m.tagName !== "DIALOG" || m.matches(":modal")) &&
+          getComputedStyle(m).display !== "none",
+      );
+      return modals.length === 0 || modals.some((m) => m.contains(el));
+    });
   const rects = targets.map((el) => el.getBoundingClientRect());
   // WCAG 2.5.8's spacing exception: an undersized target passes when a 24px circle on its centre
   // touches no other target (and no other undersized target's circle).
