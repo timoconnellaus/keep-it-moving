@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { P, ROOT, sh } from "./context.mjs";
@@ -26,6 +27,57 @@ export function findPath(v) {
     if (p) return p;
   }
   return null;
+}
+
+// The work a stopped session left uncommitted, committed to the item's branch (issue #267), so
+// the next station finds it and isn't refused for a dirty workspace (i64, #262). Its tracked
+// changes and its new files are committed; the factory's own notes in the workspace (root
+// dotfiles such as .design-finding-i64.md, and .claude/) are left out. Hooks don't run. Returns
+// the commit, null when there was nothing to commit (or no workspace), or { error }.
+export function checkpoint(worktree, { role: r, station, why } = {}) {
+  if (!worktree || !existsSync(worktree)) return null;
+  const git = (...a) => {
+    const out = spawnSync("git", a, { cwd: worktree, encoding: "utf8" });
+    if (out.status !== 0)
+      throw new Error(
+        `git ${a[0]}: ${
+          String(out.stderr || out.stdout)
+            .trim()
+            .split("\n")[0]
+        }`,
+      );
+    return out.stdout;
+  };
+  try {
+    const status = git("status", "--porcelain", "--untracked-files=all");
+    if (!status.trim()) return null;
+    git("add", "--update");
+    const own = (f) => !f.startsWith(".claude/") && !/^\.[^/]+$/.test(f);
+    const fresh = git("ls-files", "--others", "--exclude-standard", "-z")
+      .split("\0")
+      .filter((f) => f && own(f));
+    if (fresh.length) git("add", "--", ...fresh);
+    const staged = spawnSync("git", ["diff", "--cached", "--quiet"], {
+      cwd: worktree,
+    });
+    if (staged.status === 0) return null;
+    git(
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "user.name=factory",
+      "-c",
+      "user.email=factory@localhost",
+      "commit",
+      "--quiet",
+      "--no-verify",
+      "-m",
+      `checkpoint: ${r ?? "a"} session stopped at ${station ?? "its station"}${why ? ` (${why})` : ""}`,
+    );
+    return { sha: git("rev-parse", "HEAD").trim() };
+  } catch (err) {
+    return { error: err.message };
+  }
 }
 
 // A finished item (merged or dropped) gives back its Orca workspace and branch, and its hidden
