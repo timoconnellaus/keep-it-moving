@@ -284,6 +284,7 @@ export function factoryIssues() {
     return JSON.parse(raw).map((i) => ({
       issue: i.number,
       title: i.title,
+      body: i.body,
       // The steps it needs built first (`Needs: stage 89 step 5`, plan.mjs).
       needs: parseNeeds(i.body),
       kind: i.labels.some((l) => l.name === "bug")

@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modelFor, P, sh } from "./context.mjs";
+import { EngineBehind, heldForEngine, sessionBar } from "./engine-fresh.mjs";
 import { FINISHED, role, troubles, verifierModel } from "./machine.mjs";
 import { pick } from "./models.mjs";
 import {
@@ -25,6 +26,7 @@ import {
   transcriptOf,
   writeLaunch,
 } from "./sessions.mjs";
+import { mergeMain } from "./pr-check.mjs";
 import { appendHistory, shared } from "./store.mjs";
 import { startVerifyRun } from "./verify.mjs";
 import { guardWorkspace, retroWorkspace } from "./workspace.mjs";
@@ -163,6 +165,13 @@ export function launch(item, { dryRun, mode = null } = {}) {
     throw new Error(`${item.id} has no workspace yet: run start`);
   if (mode && !["review", "judge", "reverify"].includes(mode))
     throw new Error(`--mode is review, judge or reverify, not ${mode}`);
+  // No session on an engine main has moved past (issue #98): the reconcile that installs it
+  // launches it then.
+  const bar = dryRun ? null : sessionBar();
+  if (bar) {
+    heldForEngine(item.id);
+    throw new EngineBehind(`${item.id} ${bar}`);
+  }
   // Its scenario run comes first; any session still live for the item stops now, not when the
   // run's verifier starts.
   if (r === "verifier" && !mode && !dryRun) {
@@ -173,6 +182,13 @@ export function launch(item, { dryRun, mode = null } = {}) {
   const model = P.models.ids[ROLE_MODEL(item, r, mode)];
   const prev = r === "builder" ? lastBuilder(item) : null;
   const resume = prev?.resume ? prev.record.sessionId : null;
+  // The build starts from the main branch as it is now (i75): main is merged in, or, on a
+  // conflict, the merge is aborted and the prompt names the files for the builder to resolve.
+  const upToMain =
+    r === "builder" && !dryRun
+      ? mergeMain({ cwd: item.worktree, main: P.mainBranch })
+      : null;
+  const conflicts = upToMain?.conflicts ?? [];
   const args = [
     "agent",
     "launch",
@@ -184,7 +200,9 @@ export function launch(item, { dryRun, mode = null } = {}) {
     model,
     ...effortArgs(mode && mode !== "review" ? mode : r),
     "--prompt",
-    resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
+    resume
+      ? resumePrompt(item, r, { conflicts })
+      : rolePrompt(item, r, mode, { conflicts }),
     "--json",
   ];
   const advisor = advisorOf(item, r);

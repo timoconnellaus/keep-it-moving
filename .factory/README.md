@@ -79,10 +79,13 @@ An item may change the engine itself (`factory/`). Take care:
 - **One engine serves every project on the machine**, Composable OS included. A change to
   `factory/` must keep every project's config working, and `factory/project.mjs` validates them.
 - **The live factory runs from this repository.** The engine runs from the copy `factory install`
-  made from the main checkout, so a merged engine change takes effect when that is run again. The
-  config and role briefs are read from the installed checkout, so they apply as soon as it pulls
-  `main`. A broken engine stops every project's line: test it (`npm run test:factory`) and say in
-  the PR what the owner must reinstall.
+  made, and the heartbeat keeps it on `main`'s: a merged engine change is installed by the next
+  reconcile once `npm run test:factory` passes on `main` (the engine's README, "The engine stays
+  on main's"). If they fail, nothing is installed, the line stops and no session starts until a
+  fixed `main` passes. The config and role briefs are read from the installed checkout, so they
+  apply as soon as it pulls `main`. Test an engine change (`npm run test:factory`), and say in the
+  PR whether the owner must still run `factory install` (a change to the launchd agent, which the
+  heartbeat's reinstall leaves alone).
 
 ## Deploys
 
