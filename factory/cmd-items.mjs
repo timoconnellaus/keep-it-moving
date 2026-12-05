@@ -54,7 +54,7 @@ import {
   targetProblem,
   walkthroughProblem,
 } from "./scenarios.mjs";
-import { home, itemAt, load, paths, save, shared } from "./store.mjs";
+import { home, itemAt, load, paths, save, shared, update } from "./store.mjs";
 import { takePoolSlot } from "./slots.mjs";
 import { recordAtStation } from "./times.mjs";
 import {
@@ -434,7 +434,7 @@ export const itemCommands = {
       detail = `waits on #${m}${detail ? `: ${detail}` : ""}`;
     }
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
-    let next = apply(item, {
+    const args = {
       type,
       model:
         type !== "verify-pass"
@@ -455,16 +455,9 @@ export const itemCommands = {
       fixRounds: P.ci.fixRounds,
       stations: stationsOf(P, item),
       mergedMain,
-    });
-    // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
-    if (work) {
-      const m = builderFor(
-        P.models,
-        work,
-        next.builderPinned ? next.builderModel : null,
-      );
-      next = { ...next, builderModel: m.builder, advisorModel: m.advisor };
-    }
+    };
+    // A transition the machine refuses is refused before the checks run.
+    apply(item, args);
     // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
     // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
     // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,
@@ -516,76 +509,126 @@ export const itemCommands = {
       });
       if (failed) throw new TransitionError(checkRefusal(type, failed));
     }
-    next = noteLast(next, {
-      skipChecks: skipChecks || null,
-      summary: summary?.slice(0, 500),
-      // Who found the scenarios wrong, for the contract's prompt.
-      by: type === "scenarios-wrong" && caller ? role(caller) : null,
-      // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
-      factory: type === "blocked" && cls === "factory" ? true : null,
-      issue: issues[0] ?? null,
-    });
-    // A format that fails on the adopted scenarios holds the item at verify, as a factory
-    // problem, with nothing committed (issue #123).
-    if (type === "verify-pass")
-      try {
-        next = adoptScenarios(next);
-      } catch (err) {
-        if (!(err instanceof FormatError)) throw err;
-        next = apply(item, {
-          type: "blocked",
-          class: "factory",
-          summary: err.message.slice(0, 500),
-          detail: err.output,
-          prevent:
-            "the stored scenarios formatted at contract-ok, in a workspace whose format command runs",
-        });
+    // The event on an item as it is (`base`). The slow steps' results (the scenarios adopted, the
+    // open PRs read, the gates opened) are kept, so running it again under the lock, on the item
+    // as another process left it since this one loaded it, does none of them twice (i185).
+    const slow = {};
+    const make = (base) => {
+      let next = apply(base, args);
+      // The work's builder and its advisor (models.mjs); an item's own --builder still wins.
+      if (work) {
+        const m = builderFor(
+          P.models,
+          work,
+          next.builderPinned ? next.builderModel : null,
+        );
+        next = { ...next, builderModel: m.builder, advisorModel: m.advisor };
       }
-    // Other open PRs on the item's files (open-prs.mjs): one deleting or moving a file it changes
-    // holds it for the owner at verify; one only editing them is named in the verifier's prompt.
-    // gh failing doesn't refuse the event.
-    if (checked && next.station === "verify" && !next.waiting) {
-      const found = item.worktree
-        ? readOpenPrOverlaps(next, f.pr ? Number(f.pr) : (next.pr ?? null))
-        : { holds: [], edits: [] };
-      if (found.error) {
-        console.error(`(couldn't check the open PRs: ${found.error})`);
-        next = { ...next, openOverlaps: null };
-      } else {
+      next = noteLast(next, {
+        skipChecks: skipChecks || null,
+        summary: summary?.slice(0, 500),
+        // Who found the scenarios wrong, for the contract's prompt.
+        by: type === "scenarios-wrong" && caller ? role(caller) : null,
+        // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
+        factory: type === "blocked" && cls === "factory" ? true : null,
+        issue: issues[0] ?? null,
+      });
+      // A format that fails on the adopted scenarios holds the item at verify, as a factory
+      // problem, with nothing committed (issue #123).
+      if (type === "verify-pass") {
+        if (!("adopted" in slow))
+          try {
+            const a = adoptScenarios(next);
+            slow.adopted = {
+              scenarioFiles: a.scenarioFiles,
+              verdict: a.verdict,
+            };
+          } catch (err) {
+            if (!(err instanceof FormatError)) throw err;
+            slow.adopted = err;
+          }
+        next =
+          slow.adopted instanceof FormatError
+            ? apply(base, {
+                type: "blocked",
+                class: "factory",
+                summary: slow.adopted.message.slice(0, 500),
+                detail: slow.adopted.output,
+                prevent:
+                  "the stored scenarios formatted at contract-ok, in a workspace whose format command runs",
+              })
+            : { ...next, ...slow.adopted };
+      }
+      // Other open PRs on the item's files (open-prs.mjs): one deleting or moving a file it
+      // changes holds it for the owner at verify; one only editing them is named in the
+      // verifier's prompt. gh failing doesn't refuse the event.
+      if (checked && next.station === "verify" && !next.waiting) {
+        slow.found ??= item.worktree
+          ? readOpenPrOverlaps(next, f.pr ? Number(f.pr) : (next.pr ?? null))
+          : { holds: [], edits: [] };
+        const found = slow.found;
+        if (found.error) {
+          if (!slow.said)
+            console.error(`(couldn't check the open PRs: ${found.error})`);
+          slow.said = true;
+          next = { ...next, openOverlaps: null };
+        } else {
+          next = {
+            ...next,
+            openOverlaps: found.edits.length ? found.edits : null,
+          };
+          if (found.holds.length)
+            next = apply(next, {
+              type: "open-pr-overlap",
+              reason: overlapReason(found.holds),
+              detail: found.holds
+                .map((h) => `#${h.pr} ${h.verb} ${h.files.join(", ")}`)
+                .join("; "),
+            });
+        }
+      }
+      // The owner's gates open in kim; the push after this command shows them.
+      if (next.waiting?.reason === "watch the walkthrough")
+        next = { ...next, gate: (slow.walk ??= openWalkthroughGate(s, next)) };
+      if (type === "mockup-ready")
         next = {
           ...next,
-          openOverlaps: found.edits.length ? found.edits : null,
+          gate: (slow.mockup ??= openMockupGate(s, next, round)),
         };
-        if (found.holds.length)
-          next = apply(next, {
-            type: "open-pr-overlap",
-            reason: overlapReason(found.holds),
-            detail: found.holds
-              .map((h) => `#${h.pr} ${h.verb} ${h.files.join(", ")}`)
-              .join("; "),
-          });
-      }
-    }
-    // The owner's gates open in kim; the push after this command shows them.
-    if (next.waiting?.reason === "watch the walkthrough")
-      next = { ...next, gate: openWalkthroughGate(s, next) };
-    if (type === "mockup-ready")
-      next = { ...next, gate: openMockupGate(s, next, round) };
-    // A move to a station with a session first checks the item's budget.
-    if (
-      !next.waiting &&
-      next.station !== item.station &&
-      !["idle", null].includes(role(next))
-    )
-      next = budgetHold(s, next) ?? next;
+      // A move to a station with a session first checks the item's budget.
+      if (
+        !next.waiting &&
+        next.station !== base.station &&
+        !["idle", null].includes(role(next))
+      )
+        next = budgetHold(s, next) ?? next;
+      return next;
+    };
+    const first = make(item);
+    // Written to the item as it is in the file under the lock, read again there: when another
+    // process changed it since this one loaded it (another event, the heartbeat), the event is
+    // applied again to the item as that left it, so neither is lost (i185).
+    const { was, next } = update((d) => {
+      const now = d.items[id];
+      if (!now) throw new Error(`no item ${id}`);
+      const out =
+        JSON.stringify(now) === JSON.stringify(item) ? first : make(now);
+      d.items[id] = out;
+      for (const g of [slow.walk, slow.mockup])
+        if (g && s.gates?.[g]) d.gates = { ...d.gates, [g]: s.gates[g] };
+      // needs-issue kept the issue's new blocker (keepBlockers) on this process's state; it
+      // goes into the file too, so status shows what the item waits on before the next read.
+      if (type === "needs-issue" && s.issueBlocks)
+        d.issueBlocks = s.issueBlocks;
+      return { was: now, next: out };
+    });
     s.items[id] = next;
-    save(s);
     console.log(print(next));
     // Moving to a station with a session launches it, unless the item is held; so does a hold
     // dealt with (`resolve`), which runs the station's session again with the detail.
     if (
       !next.waiting &&
-      (next.station !== item.station || item.waiting) &&
+      (next.station !== was.station || was.waiting) &&
       !["idle", null].includes(role(next)) &&
       !f["no-launch"]
     ) {
@@ -598,7 +641,7 @@ export const itemCommands = {
         console.log(err.message);
       }
     }
-    if (next.station === "ci" && item.station !== "ci" && !f["no-launch"])
+    if (next.station === "ci" && was.station !== "ci" && !f["no-launch"])
       watchCi(next);
   },
 };

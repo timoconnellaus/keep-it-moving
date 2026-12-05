@@ -42,6 +42,16 @@ const alive = (pid) => {
   }
 };
 
+// Whether the engine's scenario run for the item is running now (its mark, with its process alive).
+export function verifyRunning(id) {
+  try {
+    const m = JSON.parse(readFileSync(verifyMark(id), "utf8"));
+    return !!m.pid && alive(m.pid);
+  } catch {
+    return false;
+  }
+}
+
 // A failure report goes into the judge's prompt whole, up to this many characters.
 export const REPORT_MAX = 40_000;
 
