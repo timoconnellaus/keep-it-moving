@@ -12,11 +12,94 @@ import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
 import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
-import { apply, closeComment } from "./machine.mjs";
+import { apply, closeComment, role } from "./machine.mjs";
 import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
 import { dropIfClosed, specWaits, stagesFromMain } from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
-import { load, save, shared } from "./store.mjs";
+import { load, peek, save, shared, update } from "./store.mjs";
+import { isLive, readRecords } from "./sessions.mjs";
+import { verifyRunning } from "./verify.mjs";
+import { factoryIssue } from "./bot.mjs";
+
+// An open item at a station whose role has a session, not held, with no live session of that
+// role, has lost its session (i185: a session stopped, or was never started, and nothing said so):
+// the first beat that finds it so notes it on the item (`noSession`), and the next beat that still
+// does holds it as a factory problem, "no session at <station>", filing the fix issue (best
+// effort). A live session in between clears the note, as does a move or a hold. At verify, the
+// engine's own scenario run is the station's work while it runs. An item waiting on a red main
+// (`mainRed`) has no session by design. `skip` names items this beat moved or launched. While the
+// installed engine is behind main's (`sessionBar`), no session starts by design: a refused launch
+// is recorded (engine-held.json) and launched again by the reconcile that installs the engine, so
+// nothing is noted or held then, and earlier notes clear.
+// The state is changed under the lock, on the item as it is in the file.
+export function holdSessionless(skip = new Set()) {
+  const barred = !!sessionBar(peek());
+  // Where `ps` can't run (a sandbox), a session whose process is there counts as live, rather
+  // than every item being held for a session it can't see.
+  let ps;
+  const running = (rec) => {
+    if (isLive(rec)) return true;
+    ps ??= !spawnSync("ps", ["-p", String(process.pid)]).error;
+    if (ps || !rec.pid) return false;
+    try {
+      process.kill(rec.pid, 0);
+      return true;
+    } catch (err) {
+      return err.code === "EPERM";
+    }
+  };
+  const now = new Date().toISOString();
+  const lost = (item) => {
+    const r = role(item);
+    if (barred || !r || r === "idle" || item.waiting || skip.has(item.id))
+      return false;
+    if (item.station === "verify" && verifyRunning(item.id)) return false;
+    // A CI fixer that found main red has stopped by design (`main-red`, i204).
+    if (item.mainRed) return false;
+    return !readRecords(shared(), item.id).some(
+      (rec) => rec.role === r && running(rec),
+    );
+  };
+  const due = (item) => item.noSession?.station === item.station && lost(item);
+  const summary = (item) =>
+    `no session at ${item.station}: the factory has no session working on it, so it would wait forever`;
+  // The fix issues are filed before the lock (gh is slow), for the items due a hold.
+  const filed = {};
+  for (const item of open(peek()).filter(due))
+    filed[item.id] = factoryIssue(item, summary(item));
+  update((d) => {
+    for (const item of open(d)) {
+      if (!lost(item)) {
+        if (item.noSession) {
+          const rest = { ...item };
+          delete rest.noSession;
+          d.items[item.id] = rest;
+        }
+        continue;
+      }
+      if (item.noSession?.station !== item.station) {
+        d.items[item.id] = {
+          ...item,
+          noSession: { station: item.station, at: now },
+        };
+        console.log(`${item.id}: no session at ${item.station} (noted)`);
+        continue;
+      }
+      const { noSession, ...rest } = item;
+      const issue = filed[item.id] ?? null;
+      d.items[item.id] = apply(rest, {
+        type: "blocked",
+        class: "factory",
+        summary: summary(item),
+        detail: `The heartbeat found no live ${role(item)} session for ${item.id} at ${item.station} on two beats in a row (first at ${noSession.at}).`,
+        prevent:
+          "a session that stops, or isn't started, says why (an event), so the item never waits on nothing",
+        issues: issue ? [issue] : [],
+      });
+      console.log(print(d.items[item.id]));
+    }
+  });
+}
 
 // How long the heartbeat waits on kim before it reconciles anyway (the owner's choice, 2026-12-03).
 const WAIT_MS = 30 * 60_000;
@@ -225,6 +308,18 @@ export const heartbeatCommands = {
     // An item that moved to a station with a session (a CI fix, a build after the owner's
     // comments), or whose factory fix merged, gets its session, as `event` does.
     launchMoved(s, before, again);
+    // Those just moved or launched are left to the next beat; every other item at a station with
+    // a session must have one.
+    holdSessionless(
+      new Set(
+        Object.keys(before).filter(
+          (id) =>
+            again.has(id) ||
+            s.items[id]?.station !== before[id].station ||
+            !!s.items[id]?.waiting !== !!before[id].waiting,
+        ),
+      ),
+    );
   },
 
   // The heartbeat (README, "Using it"): waits on kim for events (the owner's decisions, ranking
