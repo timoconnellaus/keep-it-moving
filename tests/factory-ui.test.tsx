@@ -85,6 +85,7 @@ import {
   undoLeft,
   UNDO_MS,
   waitingNote,
+  shortReason,
   writeFloorView,
 } from "../src/web/factory/logic.js";
 import { StageOrder } from "../src/web/factory/StageOrder.js";
@@ -670,6 +671,12 @@ describe("a decision gate's logic", () => {
     expect(
       waitingNote({ gate: null, gateType: null, reason: "Blocked: no key" }),
     ).toBe("Blocked: no key");
+    const long = `It stopped. ${"The verifier found the wrong total again. ".repeat(6)}`;
+    const short = waitingNote({ gate: null, gateType: null, reason: long })!;
+    expect(short.endsWith(".…")).toBe(true);
+    expect(long.startsWith(short.slice(0, -1))).toBe(true);
+    expect(short.length).toBeLessThanOrEqual(161);
+    expect(shortReason("x".repeat(300))).toBe("x".repeat(300));
   });
 
   it("says what was chosen", () => {
@@ -1305,6 +1312,81 @@ describe("the mockup gate", () => {
   });
 });
 
+describe("the Waiting-for-you box", () => {
+  const decided = (extra: Partial<FactoryDecision>): FactoryDecision => ({
+    gate: "f114-decision",
+    item: "F-114",
+    round: 1,
+    type: "decision",
+    decision: "choose",
+    option: "send-back",
+    comment: null,
+    comments: [],
+    at: new Date().toISOString(),
+    undoUntil: new Date(Date.now() + UNDO_MS).toISOString(),
+    ...extra,
+  });
+
+  it("answers a decision in place, with a comment where an option needs one, and keeps Undo", async () => {
+    render(<Item factory="fac" item="F-114" />);
+    const box = await screen.findByRole("region", { name: "Waiting for you" });
+    expect(box).toHaveTextContent(
+      "Verify failed 3 times on the same criterion. What should the factory do?",
+    );
+    // The report is folded, closed, and Markdown.
+    const report = box.querySelector("details")!;
+    expect(report).not.toHaveAttribute("open");
+    expect(within(box).getByText("Full report").tagName).toBe("SUMMARY");
+    expect(report.querySelector("strong")).toHaveTextContent(
+      "Acceptance criterion 4",
+    );
+
+    const back = within(box).getByRole("button", {
+      name: /Send back to build/,
+    });
+    expect(back).toHaveAttribute("aria-pressed", "true");
+    expect(back).toHaveTextContent("Recommended");
+    const carry = within(box).getByRole("button", { name: /Carry on anyway/ });
+    expect(carry).toHaveAttribute("aria-pressed", "false");
+    const send = within(box).getByRole("button", { name: "Send" });
+    expect(send).toBeEnabled();
+
+    fireEvent.click(carry);
+    expect(carry).toHaveAttribute("aria-pressed", "true");
+    expect(back).toHaveAttribute("aria-pressed", "false");
+    expect(send).toBeDisabled();
+    const comment = within(box).getByRole("textbox", { name: /^Comment/ });
+    expect(comment).toHaveAccessibleDescription(/needed/);
+    fireEvent.change(comment, { target: { value: "The spec is wrong" } });
+    expect(send).toBeEnabled();
+    fireEvent.click(back);
+
+    const decision = decided({});
+    respond = () => decision;
+    await act(async () => {
+      fireEvent.click(send);
+    });
+    expect(calls[0]).toMatchObject({
+      method: "POST",
+      url: "/api/browser/factories/fac/gates/f114-decision/decision",
+      body: { decision: "choose", option: "send-back" },
+    });
+    // The server leaves the decided item out of waiting: the box stays, with Undo.
+    await push(
+      example({
+        waiting: example().waiting.filter((thing) => thing.item !== "F-114"),
+        owner: { ranking: null, comments: [], decisions: [decision] },
+      }),
+    );
+    const after = screen.getByRole("region", { name: "Waiting for you" });
+    expect(within(after).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(within(after).queryByRole("textbox")).toBeNull();
+    expect(
+      within(after).getByRole("button", { name: /^Undo/ }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("the decision gate", () => {
   const decided = (extra: Partial<FactoryDecision>): FactoryDecision => ({
     gate: "f114-decision",
@@ -1446,7 +1528,7 @@ describe("the walkthrough gate", () => {
     );
     expect(calls).toHaveLength(0);
 
-    const note = screen.getByLabelText("At 0:00 · Part 1 · Desktop");
+    const note = screen.getByLabelText("Comment at 0:00 · Part 1 · Desktop");
     fireEvent.change(note, { target: { value: "Sort A to Z" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
@@ -1493,7 +1575,7 @@ describe("the walkthrough gate", () => {
       screen.getByRole("button", { name: "Comment 1 at 0:51, phone" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText("At 0:51 · Part 2 · Phone"),
+      screen.getByLabelText("Comment at 0:51 · Part 2 · Phone"),
     ).toBeInTheDocument();
 
     respond = () => ({
@@ -1551,10 +1633,13 @@ describe("the item page", () => {
 
   it("offers the decision an item waits for", async () => {
     render(<Item factory="fac" item="F-114" />);
-    const decide = await screen.findByRole("link", { name: "Decide" });
-    expect(decide).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+    const box = await screen.findByRole("region", { name: "Waiting for you" });
+    expect(within(box).queryByRole("link", { name: "Decide" })).toBeNull();
+    expect(within(box).queryByRole("button", { name: "Decide" })).toBeNull();
+    expect(box).toHaveTextContent("Stuck after 3 bounces at verify");
+    expect(within(box).getByRole("button", { name: "Send" })).toBeVisible();
     expect(
-      screen.getByText("Stuck after 3 bounces at verify"),
+      within(box).getByRole("textbox", { name: /^Comment/ }),
     ).toBeInTheDocument();
     const gates = screen.getByRole("region", { name: "Your gates" });
     expect(gates).toHaveTextContent("Decision");

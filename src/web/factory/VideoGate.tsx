@@ -450,7 +450,8 @@ export function VideoGate({
               }}
             >
               <label htmlFor={noteId} className="at-chip">
-                At {clock(time)} · Part {partNumber} · {WIDTH_WORD[width]}
+                Comment at {clock(time)} · Part {partNumber} ·{" "}
+                {WIDTH_WORD[width]}
               </label>
               <textarea
                 ref={noteField}

@@ -849,6 +849,14 @@ const decidedHere = new Map<string, number>();
 export const noteDecided = (decision: FactoryDecision) =>
   decidedHere.set(`${decision.gate}#${decision.round}`, Date.now());
 
+/** Whether a decision can still be undone, by this device's clock when it was made here. */
+export const undoable = (decision: FactoryDecision, now = Date.now()) =>
+  undoLeft(
+    decision,
+    now,
+    decidedHere.get(`${decision.gate}#${decision.round}`),
+  ) > 0;
+
 /**
  * A decision, once made: what it did, and Undo while the engine doesn't
  * have it yet (the service holds it for ten seconds).
