@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { P } from "./context.mjs";
 import { mockupDir, mockupRoundOf } from "./floor.mjs";
+import { overlapLines } from "./open-prs.mjs";
 import { interfaceText, mapText } from "./scenarios.mjs";
 import { paths } from "./store.mjs";
 import { REPORT_MAX } from "./verify.mjs";
@@ -111,6 +112,11 @@ export function rolePrompt(item, r, mode = null) {
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
     ...(r === "verifier" ? verifyBrief(item, mode ?? "review") : []),
+    // Other open PRs that also change the item's files (open-prs.mjs, kept on the item when
+    // `built` or `fixed` brought it here): the verifier checks the change still fits them.
+    ...(r === "verifier" && item.openOverlaps?.length
+      ? ["", ...overlapLines(item.openOverlaps)]
+      : []),
     ...(r === "contract" && last?.event === "scenarios-wrong"
       ? [
           "",

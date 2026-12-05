@@ -21,6 +21,7 @@ import {
   TransitionError,
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
+import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
 import { waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
@@ -348,6 +349,31 @@ export const itemCommands = {
       issue: issues[0] ?? null,
     });
     if (type === "verify-pass") next = adoptScenarios(next);
+    // Other open PRs on the item's files (open-prs.mjs): one deleting or moving a file it changes
+    // holds it for the owner at verify; one only editing them is named in the verifier's prompt.
+    // gh failing doesn't refuse the event.
+    if (checked && next.station === "verify" && !next.waiting) {
+      const found = item.worktree
+        ? readOpenPrOverlaps(next, f.pr ? Number(f.pr) : (next.pr ?? null))
+        : { holds: [], edits: [] };
+      if (found.error) {
+        console.error(`(couldn't check the open PRs: ${found.error})`);
+        next = { ...next, openOverlaps: null };
+      } else {
+        next = {
+          ...next,
+          openOverlaps: found.edits.length ? found.edits : null,
+        };
+        if (found.holds.length)
+          next = apply(next, {
+            type: "open-pr-overlap",
+            reason: overlapReason(found.holds),
+            detail: found.holds
+              .map((h) => `#${h.pr} ${h.verb} ${h.files.join(", ")}`)
+              .join("; "),
+          });
+      }
+    }
     // The owner's gates open in kim; the push after this command shows them.
     if (next.waiting?.reason === "watch the walkthrough")
       next = { ...next, gate: openWalkthroughGate(s, next) };
