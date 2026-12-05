@@ -70,6 +70,32 @@ Everything else happens on its own: each station's session starts when the item 
 the item's Orca workspace. `factory merge <id>` merges once the verdict and green CI are for the
 same commit.
 
+### The engine stays on main's
+
+`factory install` records what it installed in `engine.json` in the engine's home: the commit
+of the checkout it ran from (`commit`) and that commit's `factory/` tree (`tree`, `git rev-parse
+<commit>:factory`). Each `reconcile`, before it moves anything, fetches `origin/<mainBranch>`
+into the engine's own checkout of main (`main/` in the state folder) and, for a project whose
+main has a `factory/` folder (`engine-fresh.mjs`, issue #98):
+
+- main's `factory/` tree is the installed one (main moved, but not its engine): nothing runs;
+- it differs: `npm run test:factory` runs once in that checkout of main. Passing, the engine is
+  installed from there (`factory/factory.mjs install --project <checkout> --no-agent`: a changed
+  launchd agent still needs the owner's `factory install`) and reconcile prints
+  `reinstalled the engine from origin/main (<sha>)`; a line the engine's failure had stopped runs
+  again. Failing, nothing is installed and the line stops (`stopped: the engine on main fails its
+tests (<sha>) …`, kim's line banner). The same commit isn't tested again; the next commit on
+  main is, so a fixed main is installed by the next reconcile.
+
+While the installed engine's tree isn't the one the last reconcile saw on main (its tests
+failed), no command starts a session: `feed` (even with the line run again), `start`, `launch`,
+`event`'s launch of the next station and reconcile's own launches each print `starts no session:
+the installed engine (<sha>) is behind origin/main (<sha>)`, and the item stays where it is (a
+queued item stays queued, with no workspace). An event still moves its item; its session, and any
+other refused launch, starts at the reconcile that finds the engine up to date. `factory status`
+shows `engine: installed from <sha>, up to date with origin/main` (or `behind origin/main
+(<sha>)`). A project whose main has no `factory/` folder is none of this.
+
 ## Projects
 
 A project is a repository with a `.factory/config.mjs`. The `factory` command works for one
@@ -863,7 +889,7 @@ factory kim              # the floor's link in kim
 factory kim --init       # make the factory in kim and its GitHub webhook (once)
 factory kim push --dry-run     # the snapshot a push would send, sending nothing
 factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
-factory reconcile        # catch up with GitHub (the heartbeat runs it)
+factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures

@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modelFor, P, sh } from "./context.mjs";
+import { EngineBehind, heldForEngine, sessionBar } from "./engine-fresh.mjs";
 import { FINISHED, role, troubles, verifierModel } from "./machine.mjs";
 import { pick } from "./models.mjs";
 import {
@@ -159,6 +160,13 @@ export function launch(item, { dryRun, mode = null } = {}) {
     throw new Error(`${item.id} has no workspace yet: run start`);
   if (mode && !["review", "judge", "reverify"].includes(mode))
     throw new Error(`--mode is review, judge or reverify, not ${mode}`);
+  // No session on an engine main has moved past (issue #98): the reconcile that installs it
+  // launches it then.
+  const bar = dryRun ? null : sessionBar();
+  if (bar) {
+    heldForEngine(item.id);
+    throw new EngineBehind(`${item.id} ${bar}`);
+  }
   // Its scenario run comes first; any session still live for the item stops now, not when the
   // run's verifier starts.
   if (r === "verifier" && !mode && !dryRun) {
