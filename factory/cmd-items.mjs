@@ -22,7 +22,7 @@ import {
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
 import { overlapReason, readOpenPrOverlaps } from "./open-prs.mjs";
-import { checkPr, mergedMainSince } from "./pr-check.mjs";
+import { behindMainProblem, checkPr, mergedMainSince } from "./pr-check.mjs";
 import { waitsOn } from "./plan.mjs";
 import {
   dropIfClosed,
@@ -221,6 +221,21 @@ export const itemCommands = {
       });
       if (taken.length)
         throw new TransitionError(reservedRefusal(id, type, taken));
+    }
+    // A branch behind origin/main is refused (issue #76): the scenarios and CI would check its
+    // merge with main, not the commit the session checked. `--skip-checks` doesn't skip this.
+    if (
+      ["built", "fixed"].includes(type) &&
+      item.worktree &&
+      existsSync(item.worktree)
+    ) {
+      const behind = behindMainProblem({
+        cwd: item.worktree,
+        commit: f.sha ?? "HEAD",
+        main: P.mainBranch,
+        type,
+      });
+      if (behind) throw new TransitionError(behind);
     }
     // The PR's body ends with the item's trailer and its head is the event's commit (issues
     // #101, #110), or the event is refused while its session can still put it right.

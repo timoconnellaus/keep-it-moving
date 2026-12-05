@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { modelFor, P, sh } from "./context.mjs";
 import { FINISHED, role, troubles, verifierModel } from "./machine.mjs";
 import { pick } from "./models.mjs";
+import { mergeMainForBuild } from "./pr-check.mjs";
 import {
   digest,
   NOTES,
   readFirst,
+  conflictLine,
   resumePrompt,
   rolePrompt,
 } from "./prompts.mjs";
@@ -169,6 +171,16 @@ export function launch(item, { dryRun, mode = null } = {}) {
   const model = P.models.ids[ROLE_MODEL(item, r, mode)];
   const prev = r === "builder" ? lastBuilder(item) : null;
   const resume = prev?.resume ? prev.record.sessionId : null;
+  // Every builder starts on a branch brought up to origin/main (issue #76): a clean merge is
+  // committed here; a conflicting one is aborted and left to the builder, first thing.
+  const merge =
+    r === "builder" && !dryRun
+      ? mergeMainForBuild({ cwd: item.worktree, main: P.mainBranch })
+      : null;
+  const prompt = [
+    ...(merge === "conflict" ? [conflictLine(P.mainBranch), ""] : []),
+    resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
+  ].join("\n");
   const args = [
     "agent",
     "launch",
@@ -180,7 +192,7 @@ export function launch(item, { dryRun, mode = null } = {}) {
     model,
     ...effortArgs(mode && mode !== "review" ? mode : r),
     "--prompt",
-    resume ? resumePrompt(item, r) : rolePrompt(item, r, mode),
+    prompt,
     "--json",
   ];
   const advisor = advisorOf(item, r);

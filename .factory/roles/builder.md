@@ -60,6 +60,11 @@ test:factory 2>&1 | tail -40`. Run the whole suite once, at the end.
   project's checks (`checks.built` in `.factory/config.mjs`) in your workspace first, and refuses
   the event if one fails, with its output and the fix to run. Run the fix, commit, and send
   `built` again. Never ask for `--skip-checks`: if a check can't pass in this item, send `blocked`.
+  `built` is refused, too, while the branch is behind origin/main: merge it
+  (`git merge origin/main`), resolve, run the checks, commit, push, and send `built` again. Your
+  session starts on a branch the engine has already brought up to main (push that merge commit
+  with your work); if that merge conflicted, your prompt says so first: merge and resolve it
+  before anything else.
 
 **On a bounce,** the verifier's or the design check's findings are in the item's history
 (`factory status`). Fix the cause, not the symptom, then send `built` again. If a finding can't

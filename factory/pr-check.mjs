@@ -86,3 +86,77 @@ export function mergedMainSince({ cwd, from, to, main }) {
     return false;
   }
 }
+
+// Fetches origin's main in the workspace. A fetch that fails (no network, no remote) leaves the
+// last fetched origin/<main>, so the checks below still read what they can.
+export function fetchMain({ cwd, main }) {
+  try {
+    sh("git", ["fetch", "--quiet", "origin", main], { cwd });
+    return true;
+  } catch (err) {
+    console.error(
+      `(couldn't fetch origin ${main}: ${
+        String(err.stderr || err.message)
+          .trim()
+          .split("\n")[0]
+      })`,
+    );
+    return false;
+  }
+}
+
+// Whether `commit` holds origin/<main>'s head, or null when there is no origin/<main> to ask.
+export function holdsMain({ cwd, commit, main }) {
+  try {
+    sh("git", ["rev-parse", "--verify", "--quiet", `origin/${main}^{commit}`], {
+      cwd,
+    });
+  } catch {
+    return null;
+  }
+  try {
+    sh("git", ["merge-base", "--is-ancestor", `origin/${main}`, commit], {
+      cwd,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Why `built` or `fixed` can't take a commit behind origin/<main> (issue #76), or null. The
+// scenarios and CI run on the PR's merge with main, so a branch behind it is checked as something
+// it isn't.
+export function behindMainProblem({ cwd, commit, main, type }) {
+  fetchMain({ cwd, main });
+  if (holdsMain({ cwd, commit, main }) !== false) return null;
+  return `the branch is behind origin/${main}: merge it (git merge origin/${main}), resolve, run the checks, commit, push, and send ${type} again. Nothing was saved`;
+}
+
+// Brings the builder's branch up to origin/<main> before its session starts (issue #76). Returns
+// "merged", "current" (it already holds main's head, or main can't be read) or "conflict" (the
+// merge was aborted: the branch and its files are as they were).
+export function mergeMainForBuild({ cwd, main }) {
+  fetchMain({ cwd, main });
+  if (holdsMain({ cwd, commit: "HEAD", main }) !== false) return "current";
+  // A workspace with no committer of its own still gets its merge commit.
+  let who = [];
+  try {
+    sh("git", ["config", "user.email"], { cwd });
+  } catch {
+    who = ["-c", "user.name=factory", "-c", "user.email=factory@localhost"];
+  }
+  try {
+    sh("git", [...who, "merge", "--no-edit", "--quiet", `origin/${main}`], {
+      cwd,
+    });
+    return "merged";
+  } catch {
+    try {
+      sh("git", ["merge", "--abort"], { cwd });
+    } catch {
+      // Nothing to abort (the merge refused before it started, e.g. local changes in the way).
+    }
+    return "conflict";
+  }
+}

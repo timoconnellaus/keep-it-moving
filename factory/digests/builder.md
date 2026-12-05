@@ -6,7 +6,11 @@
 - `factory event <id> built --pr <N>` takes your commit from HEAD. It first runs the project's
   checks (`checks.built`) in your workspace and refuses the event if one fails, naming the check,
   its fix and its output: run the fix, commit, send `built` again. Only the coordinator may skip
-  them. The checks, and the scenario runs, use CI's Node (the project's `.nvmrc`): run your tests
+  them. It is refused, too, while your branch is behind origin/main: merge it
+  (`git merge origin/main`), resolve, run the checks, commit, push, send `built` again. Your
+  session starts on a branch the engine has already merged main into (push that merge with your
+  work); when that merge conflicted, your prompt says so first: merge and resolve before anything
+  else. The checks, and the scenario runs, use CI's Node (the project's `.nvmrc`): run your tests
   on it too, as your prompt says.
 - Tests: name your tests after what they test, never `factory-<id>` (those names are reserved for the factory's scenarios).
   `built` and `fixed` refuse a build with a file at one of them.

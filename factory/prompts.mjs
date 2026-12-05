@@ -223,6 +223,11 @@ export const NOTES = "notes.md";
 
 // The prompt for a builder session that resumes its last one: the conversation already holds
 // its role, the item and the rules, so it gets only why it was called again.
+// The builder's first instruction when the engine's merge of main into its branch conflicted
+// (launch.mjs, issue #76): the merge was aborted, so the branch is as the last session left it.
+export const conflictLine = (main) =>
+  `Before anything else: this branch conflicts with origin/${main}. The factory tried to merge it before your session and aborted the merge, so the branch is as it was. Merge it first (\`git merge origin/${main}\`), resolve the conflicts, run the checks and commit the merge, then go on with your work. \`built\` is refused while the branch is behind origin/${main}.`;
+
 export function resumePrompt(item, r) {
   const last = item.history.at(-1);
   return [

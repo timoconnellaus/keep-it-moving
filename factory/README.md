@@ -545,6 +545,22 @@ nothing saved or launched, unless:
 gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the event goes on.
 `--skip-checks` doesn't skip this.
 
+**Main, too** (issue #76). Before the PR check, `built` and `fixed` fetch `origin <mainBranch>` in
+the item's workspace and are refused, with nothing saved, merged or launched, unless the event's
+commit holds origin/main's head (`git merge-base --is-ancestor`): the scenarios and CI check the
+PR's merge with main, not the commit the session checked. The refusal says "the branch is behind
+origin/main: merge it (git merge origin/main), resolve, run the checks, commit, push, and send
+built again" (or `fixed`). A fetch that fails is reported and the last fetched origin/main is
+used; with none, the event isn't refused. `--skip-checks` doesn't skip this.
+
+So that a builder rarely meets it, **every builder launch starts on a branch brought up to main**
+(`launch.mjs`, `mergeMainForBuild`): before the session starts, the engine fetches origin/main in
+the workspace and, unless the branch already holds its head, merges it (`git merge --no-edit`). A
+clean merge is committed (the builder pushes it with its work); a conflicting one is aborted
+(`git merge --abort`, the branch and its files as they were), and the builder's prompt opens by
+saying the branch conflicts with origin/main and must be merged first. This runs at contract-ok,
+every return to build and any relaunch at build, resumed or fresh; not for a dry run.
+
 ## CI's Node
 
 A project names the Node major its CI uses in an `.nvmrc` at the root of its checkout (`22`, or
@@ -909,7 +925,8 @@ half of it the owner's own setup):
   with `--fork-session`, under Orca's new session id) if its context was under 120k tokens and it
   spoke within 55 minutes (the prompt cache's life; past it a resume rewrites the whole context at
   the hour's price). Its prompt is then only why it was called. Otherwise it starts fresh, told to
-  read `notes.md` first.
+  read `notes.md` first. Either way, its branch is first brought up to origin/main ("Checks before
+  built", issue #76), and a merge that conflicted opens its prompt.
 
 ## Sessions in kim
 
