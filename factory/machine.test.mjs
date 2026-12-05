@@ -538,3 +538,26 @@ test("CI fix rounds: after the limit without CI passing, no next fixer; CI passi
   assert.equal(passed.ciRounds, 0);
   assert.equal(passed.ciFixes, 1);
 });
+
+test("an item dropped before it started has no troubles; one dropped after it started, or blocked while queued, has them", () => {
+  const queued = newItem({
+    id: "i93",
+    kind: "bug",
+    title: "A bug",
+    source: { issue: 93 },
+  });
+  const drop = { type: "drop", detail: "#93 is already closed" };
+  assert.deepEqual(troubles(run(queued, drop)), []);
+  assert.deepEqual(troubles(run(queued, "start", drop)), [
+    "the item was dropped",
+  ]);
+  const blocked = run(
+    queued,
+    { type: "blocked", class: "spec", detail: "unclear", summary: "unclear" },
+    drop,
+  );
+  assert.ok(
+    troubles(blocked).some((t) => t.startsWith("a session was blocked")),
+    String(troubles(blocked)),
+  );
+});
