@@ -53,6 +53,8 @@ import {
   historyMatches,
   itemState,
   lineView,
+  parallelPreview,
+  parallelView,
   listOrder,
   heldThrough,
   heldOn,
@@ -371,6 +373,74 @@ describe("a held item", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Agent working")).toBeNull();
+  });
+});
+
+describe("the number at a time", () => {
+  const stations = [
+    { id: "queued", label: "Backlog", terminal: false },
+    { id: "build", label: "Build", terminal: false },
+    { id: "done", label: "Done", terminal: true },
+  ];
+  const items = (running: number, queued: number, done = 2) =>
+    [
+      ...Array(running).fill("build"),
+      ...Array(queued).fill("queued"),
+      ...Array(done).fill("done"),
+    ].map((station, n) => ({ id: `i${n}`, station }));
+  const at = (parallel: number, since: string | null, running = 3) => ({
+    line: { ...EXAMPLE.line, parallel, parallelSince: since },
+    state: {
+      stations,
+      items: items(running, 6),
+      machine: { pools: [], sessions: { busy: 18, max: 20 } },
+    } as never,
+  });
+  it("is pending while the owner's number is newer than the engine's", () => {
+    const owner = { to: 5, at: "2026-12-03T04:00:00Z" };
+    expect(
+      parallelView({ ...at(3, "2026-12-03T03:00:00Z"), ownerParallel: owner }),
+    ).toMatchObject({ now: 3, pending: 5, wanted: 5, running: 3, backlog: 6 });
+    expect(
+      parallelView({ ...at(3, null), ownerParallel: owner })?.pending,
+    ).toBe(5);
+    // The machine's own `factory parallel`, newer, wins.
+    expect(
+      parallelView({ ...at(3, "2026-12-03T05:00:00Z"), ownerParallel: owner }),
+    ).toMatchObject({ pending: null, wanted: 3 });
+    // Taken.
+    expect(
+      parallelView({ ...at(5, "2026-12-03T04:00:01Z"), ownerParallel: owner })
+        ?.pending,
+    ).toBeNull();
+    expect(parallelView({ line: null, state: null })).toBeNull();
+  });
+  it("counts how many must finish while more run than the number", () => {
+    expect(parallelView(at(3, null, 5))?.draining).toBe(2);
+    expect(parallelView(at(3, null, 3))?.draining).toBeNull();
+  });
+  it("names the machine's cap when it is lower than the number", () => {
+    const view = at(6, null, 4);
+    (view.state as { machine: unknown }).machine = {
+      pools: [],
+      sessions: { busy: 4, max: 4 },
+    };
+    expect(parallelView(view)?.machineCap).toBe(4);
+    expect(parallelView(at(3, null))?.machineCap).toBeNull();
+  });
+  it("says what saving would do", () => {
+    const view = parallelView(at(3, null))!;
+    expect(parallelPreview(view, 5, true)).toEqual({
+      lead: "2 more items start right away,",
+      rest: " from the 6 in the backlog.",
+    });
+    expect(parallelPreview(parallelView(at(5, null, 5))!, 3, true)?.rest).toBe(
+      " The 5 running carry on; no new items start until 2 finish.",
+    );
+    expect(parallelPreview(view, 5, false)?.rest).toBe(
+      " It fills to 5 when it runs again.",
+    );
+    expect(parallelPreview(view, 3, true)).toBeNull();
   });
 });
 

@@ -15,7 +15,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { watchCi } from "./bot.mjs";
 import { gh, P, sh } from "./context.mjs";
-import { applyFix, listChanges } from "./changes.mjs";
+import { applyFix, listChanges, setParallel } from "./changes.mjs";
 import { deploy } from "./deploy.mjs";
 import {
   closeGate,
@@ -28,7 +28,7 @@ import {
   walkthroughGate,
   walkthroughParts,
 } from "./gates.mjs";
-import { gateFiles, ownerEvent, toSnapshot } from "./kim.mjs";
+import { gateFiles, ownerEvent, parallelTo, toSnapshot } from "./kim.mjs";
 import { launchMoved, machineNow, open, print } from "./line.mjs";
 import { apply, decisionOptions, TransitionError } from "./machine.mjs";
 import { measures, reworkLinks, tokenTotals } from "./measures.mjs";
@@ -401,9 +401,18 @@ export function applyEvents(s, batch) {
   let github = 0;
   // The owner's Deploy (or Retry): one deploy a batch, however often it was pressed.
   let deployAsked = null;
+  // The owner's number at a time: only the batch's latest is applied, as `factory parallel <n>`.
+  let parallelAsked = null;
   for (const e of batch.events ?? []) {
     try {
       if (e.type === "deploy.requested") deployAsked ??= e;
+      else if (e.type === "parallel.changed") {
+        if (parallelTo(e.payload?.to) === null)
+          console.log(
+            `(parallel ${JSON.stringify(e.payload?.to ?? null)} from kim ignored: not a whole number, 1 or more)`,
+          );
+        else parallelAsked = e;
+      }
       // The owner's apply of a retro's fix: a slots action sets the pool and logs the change, once.
       else if (e.type === "fix.requested")
         console.log(applyFix(s, String(e.payload?.item ?? "")));
@@ -426,6 +435,11 @@ export function applyEvents(s, batch) {
         `(event ${e.id} ${e.type} failed: ${err.message.split("\n")[0]})`,
       );
     }
+  }
+  if (parallelAsked) {
+    const to = parallelAsked.payload.to;
+    setParallel(s, to, { project: P.name, by: "owner" });
+    console.log(`parallel ${to}, set in kim`);
   }
   if (github) console.log(`${github} GitHub event(s): reconciling`);
   if (batch.cursor != null) s.kim = { ...s.kim, cursor: batch.cursor };

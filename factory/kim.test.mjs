@@ -147,6 +147,7 @@ test("the line: running or stopped with its reason, and the sessions working now
     reason: null,
     since: "2026-12-01T00:00:00.000Z",
     parallel: 2,
+    parallelSince: null, // never set by factory parallel or the owner
     working: 1, // s91-2 at build; the drift is held, s89-1 is queued
   });
   const stopped = toSnapshot({ ...s, line: "stopped: main is red" }, { plan });

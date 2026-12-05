@@ -64,9 +64,10 @@ const shown = (c) => ({
   kind: c.kind,
   text: c.text,
   verdict: c.verdict ?? null,
+  ...(c.by ? { by: c.by } : {}),
 });
 
-function append(log, { kind, text, project = null, at }) {
+function append(log, { kind, text, project = null, at, by = null }) {
   if (!CHANGE_KINDS.includes(kind)) throw new Error(`no change kind ${kind}`);
   const n = Math.max(0, ...log.changes.map((c) => c.n)) + 1;
   const change = {
@@ -76,6 +77,7 @@ function append(log, { kind, text, project = null, at }) {
     text: String(text).split("\n")[0],
     verdict: null,
     ...(PROJECT_KINDS.has(kind) && project ? { project } : {}),
+    ...(by ? { by } : {}),
   };
   log.changes.push(change);
   return change;
@@ -85,10 +87,35 @@ function append(log, { kind, text, project = null, at }) {
 export const logChange = (change) =>
   shown(update((log) => append(log, change)));
 
-// A setting's change, as `<setting> <from> → <to>`; nothing when it didn't change.
-export function logSetting({ kind, setting, from, to, project = null }) {
+// A setting's change, as `<setting> <from> → <to>`; nothing when it didn't change. `by` names who
+// made it when it wasn't the machine itself ("owner": from kim's floor).
+export function logSetting({
+  kind,
+  setting,
+  from,
+  to,
+  project = null,
+  by = null,
+}) {
   if (from === to) return null;
-  return logChange({ kind, text: `${setting} ${from} → ${to}`, project });
+  return logChange({ kind, text: `${setting} ${from} → ${to}`, project, by });
+}
+
+// Sets how many items a project works at once (`factory parallel <n>`, or the owner's number from
+// kim's floor with by "owner"): the number, when it was set, and the change logged. Returns the
+// change, or null when the number didn't change.
+export function setParallel(s, n, { project = null, by = null, now } = {}) {
+  const from = s.parallel;
+  s.parallel = n;
+  s.parallelSince = now ?? new Date().toISOString();
+  return logSetting({
+    kind: "parallel",
+    setting: "parallel",
+    from,
+    to: n,
+    project,
+    by,
+  });
 }
 
 // Sets a slot pool's size (as `factory slots <pool> <n>`), logging the change when it differs from

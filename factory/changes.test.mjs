@@ -348,6 +348,55 @@ test("the owner's apply from kim sets the pool once and logs it; others change n
   assert.equal(item("i54").retro, null);
 });
 
+test("the owner's number at a time from kim: the batch's latest is set, logged by the owner and pushed", () => {
+  const p = project();
+  // Several in one batch, one not a whole number: only the latest whole one is applied.
+  const r = p.events([
+    { type: "parallel.changed", payload: { to: 4 } },
+    { type: "parallel.changed", payload: { to: 2.5 } },
+    { type: "parallel.changed", payload: { to: 6 } },
+  ]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /parallel 2\.5 from kim ignored/);
+  const s = p.state();
+  assert.equal(s.parallel, 6);
+  assert.ok(Date.parse(s.parallelSince) > 0);
+  assert.deepEqual(
+    p
+      .changes()
+      .filter((c) => c.kind === "parallel")
+      .map((c) => [c.text, c.by ?? null]),
+    [["parallel 3 → 6", "owner"]],
+  );
+  // The snapshot carries the number and when it was set.
+  const dry = p.run(["kim", "push", "--dry-run"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  const line = JSON.parse(dry.stdout).line;
+  assert.equal(line.parallel, 6);
+  assert.equal(line.parallelSince, s.parallelSince);
+  // A refused one alone changes nothing.
+  assert.equal(
+    p.events([{ type: "parallel.changed", payload: { to: 0 } }]).status,
+    0,
+  );
+  assert.equal(p.state().parallel, 6);
+  // The machine's own `factory parallel` sets the time too, with no `by`.
+  assert.equal(p.run(["parallel", "2"]).status, 0);
+  const after = p.state();
+  assert.equal(after.parallel, 2);
+  assert.ok(after.parallelSince >= s.parallelSince);
+  assert.deepEqual(
+    p
+      .changes()
+      .filter((c) => c.kind === "parallel")
+      .map((c) => [c.text, c.by ?? null]),
+    [
+      ["parallel 3 → 6", "owner"],
+      ["parallel 6 → 2", null],
+    ],
+  );
+});
+
 test("parseAction and toRetro", () => {
   assert.deepEqual(parseAction('{"kind":"issue","number":3}'), {
     kind: "issue",
