@@ -751,7 +751,9 @@ describe("the inbox, as the assignee's agent", () => {
   }, 20_000);
 });
 
-describe("design", { timeout: 30_000 }, () => {
+// Each step starts the CLI, which starts git a few times: on a loaded Mac, or in the factory's
+// checks sandbox, a process takes most of a second to start, and a test here takes over a minute.
+describe("design", { timeout: 120_000 }, () => {
   /** A repo with a data model in .kim/, and kim run from inside it. */
   /** The built design viewer, served as the Worker does: open to sandboxed frames. */
   const viewerFiles = (request: Request) => {
@@ -912,7 +914,7 @@ describe("design", { timeout: 30_000 }, () => {
     const svg = readFileSync(join(dir, ".kim/designs/data-model.svg"), "utf8");
     expect(svg).toMatch(/^<svg/);
     expect(svg).toContain("users");
-  }, 60_000);
+  }, 120_000);
 
   it("screenshots a design the way its frame draws it", async (context) => {
     let browser: string;
@@ -940,7 +942,7 @@ describe("design", { timeout: 30_000 }, () => {
     expect(shot).toEqual({ file, width: 1280, height: 800, revision: 1 });
     const png = readFileSync(file);
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 800]);
-  }, 60_000);
+  }, 120_000);
 
   it("leaves the interview running when the repo file changed since the copy", async () => {
     const { dir, run, attempt } = await repoWithDesigns();
