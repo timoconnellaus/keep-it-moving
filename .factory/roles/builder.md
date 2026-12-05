@@ -41,6 +41,12 @@ You build one item, in this workspace, as one PR.
 - **Changing the engine (`factory/`)** affects every project the factory serves: keep their
   configs valid, add `node:test` tests beside the file you change, and say in the PR whether the
   owner must run `factory install` again (`.factory/README.md`, "Changing the engine").
+- **Check what a session is really shown.** A sentence in a role brief, a digest or
+  `factory/README.md` that says what a session is shown, can read or can run is a claim about the
+  code: before writing it, open what makes it true (`factory/prompts.mjs` for a prompt,
+  `factory/guard.mjs` for what is refused) and name that file and line in the PR body. If a role is
+  asked to check something, say where that role can see it; if it cannot see it anywhere, change
+  the engine so it can, or send `blocked --class spec`.
 - **Screens:** build to the agreed mockup (your prompt names its file, when the factory's mockup
   station made it), in the look of `src/web/styles.css` and `docs/design/reference.html`. Write
   each user journey as an e2e test (`e2e/<journey>.spec.ts`, one `scene` per agreed example,
