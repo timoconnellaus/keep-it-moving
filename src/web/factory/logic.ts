@@ -633,19 +633,19 @@ export const GATE_NAMES: Record<FactoryGate["type"], string> = {
   decision: "Decision",
 };
 
-/** The button that opens a gate an item waits at: "Decide" for a decision. */
+/** The button for a gate an item waits at: "Answer" for a decision (it opens the item's sheet). */
 export const gateAction = (
   thing: Pick<FactoryWaiting, "gateType" | "reason" | "approval">,
 ): string =>
   thing.approval
     ? "Approve"
     : thing.gateType === "decision"
-      ? "Decide"
+      ? "Answer"
       : thing.reason;
 
 /**
  * Why an item waits, when its row should say so: it is blocked, or it
- * waits at a decision (whose button only says "Decide"). A walkthrough's
+ * waits at a decision (whose button only says "Answer"). A walkthrough's
  * or mockup's button says it already.
  */
 export const waitingNote = (

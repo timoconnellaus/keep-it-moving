@@ -866,12 +866,15 @@ export function Decided({
   decision,
   text,
   onUndone,
+  onOver,
 }: {
   view: FactoryView;
   decision: FactoryDecision;
   text: string;
   /** Called once the server has taken the decision back. */
   onUndone?: () => void;
+  /** Called when Undo's time runs out. */
+  onOver?: () => void;
 }) {
   const local = decidedHere.get(`${decision.gate}#${decision.round}`);
   const [over, setOver] = useState(
@@ -880,8 +883,11 @@ export function Decided({
   const now = useNow(250, !over);
   const left = over ? 0 : undoLeft(decision, now, local);
   useEffect(() => {
-    if (!over && left <= 0) setOver(true);
-  }, [left, over]);
+    if (!over && left <= 0) {
+      setOver(true);
+      onOver?.();
+    }
+  }, [left, over, onOver]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const undo = async () => {

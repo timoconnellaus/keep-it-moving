@@ -663,7 +663,7 @@ describe("a decision gate's logic", () => {
       gateType: "decision" as const,
       reason: "Stuck after 3 bounces",
     };
-    expect(gateAction(decision)).toBe("Decide");
+    expect(gateAction(decision)).toBe("Answer");
     expect(waitingNote(decision)).toBe("Stuck after 3 bounces");
     const video = { ...decision, gateType: "video" as const, reason: "Watch" };
     expect(gateAction(video)).toBe("Watch");
@@ -900,8 +900,9 @@ describe("the floor", () => {
       within(waiting).getByRole("link", { name: "Choose a mockup" }),
     ).toHaveAttribute("href", "/f/fac/gates/f115-mockup");
     expect(
-      within(waiting).getByRole("link", { name: "Decide" }),
-    ).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+      within(waiting).getByRole("link", { name: "Answer" }),
+    ).toHaveAttribute("href", "/f/fac?item=f114");
+    expect(within(waiting).queryByRole("link", { name: "Decide" })).toBeNull();
     expect(waiting).toHaveTextContent("Stuck after 3 bounces at verify");
     expect(
       screen.getByRole("navigation", { name: "Items at each station" }),
@@ -1661,6 +1662,43 @@ describe("the item page", () => {
     const gates = screen.getByRole("region", { name: "Your gates" });
     expect(gates).toHaveTextContent("Decision");
     expect(gates).toHaveTextContent("Waiting for you");
+  });
+
+  it("once answered, says so with Undo, and goes when Undo runs out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Item factory="fac" item="F-114" />);
+    const box = await screen.findByRole("region", { name: "Waiting for you" });
+    const decision: FactoryDecision = {
+      gate: "f114-decision",
+      item: "F-114",
+      round: 1,
+      type: "decision",
+      decision: "choose",
+      option: "send-back",
+      comment: null,
+      comments: [],
+      at: new Date().toISOString(),
+      undoUntil: new Date(Date.now() + UNDO_MS).toISOString(),
+    };
+    respond = () => decision;
+    await act(async () => {
+      fireEvent.click(
+        within(box).getByRole("button", { name: "Send", exact: true }),
+      );
+    });
+    const answered = screen.getByRole("region", { name: "Waiting for you" });
+    expect(
+      within(answered).getByRole("heading", { name: "Your answer" }),
+    ).toBeInTheDocument();
+    expect(answered).toHaveTextContent("You chose “Send back to build”.");
+    expect(within(answered).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(
+      within(answered).getByRole("button", { name: /^Undo/ }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UNDO_MS + 1000);
+    });
+    expect(screen.queryByRole("region", { name: "Waiting for you" })).toBeNull();
   });
 });
 
@@ -2807,7 +2845,7 @@ describe("the floor's sheet, folds and cards", () => {
       within(stations).getByRole("link", {
         name: /Waiting for you\s*Stuck after 3 bounces at verify/,
       }),
-    ).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+    ).toHaveAttribute("href", "/f/fac?item=f114");
     // A card nobody waits on says nothing of the kind.
     const card = within(stations)
       .getByRole("link", { name: "Trades product: menu and words" })

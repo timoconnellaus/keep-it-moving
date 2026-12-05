@@ -8,7 +8,7 @@ import type {
   FactoryWaiting,
 } from "../../shared/factory.js";
 import { choiceReady, decisionWord, gateUrl } from "./logic.js";
-import { Decided, noteDecided } from "./parts.js";
+import { Decided, noteDecided, OutIcon, undoable } from "./parts.js";
 import { send, sealText } from "./useFactory.js";
 
 /** One choice in the box: what its button says, and what Send posts for it. */
@@ -87,6 +87,13 @@ function decidedText(decision: FactoryDecision, gate: FactoryGate): string {
     return "You sent it back with your comment.";
   if (decision.decision === "choose")
     return `You chose “${decisionWord(decision, gate)}”. The factory carries on from there.`;
+  if (decision.decision === "pick" && decision.option) {
+    const option = gate.mockup?.rounds
+      .find((round) => round.round === decision.round)
+      ?.options.find((known) => known.id === decision.option);
+    const label = option?.label ?? decision.option.toUpperCase();
+    return `You chose ${label}${option?.title ? `, “${option.title}”` : ""}. The factory carries on from there.`;
+  }
   return `${decisionWord(decision, gate)}. The factory carries on from there.`;
 }
 
@@ -109,9 +116,33 @@ export function WaitingBox({
   decision: FactoryDecision | undefined;
 }) {
   const [sent, setSent] = useState<FactoryDecision | null>(null);
+  // Set when Undo's ten seconds run out: the box goes (the item's gates list keeps the answer).
+  const [over, setOver] = useState(false);
   const done = decision ?? sent;
   const reason = waiting?.reason;
   const question = gate?.decision?.question;
+  if (gate && done) {
+    if (over || !undoable(done)) return null;
+    // Answered: no longer waiting, so a plain panel with its own heading.
+    return (
+      <section
+        className="waiting-box waiting-box-answered"
+        aria-label="Waiting for you"
+      >
+        <h2 className="waiting-box-head">Your answer</h2>
+        {question && <p className="waiting-box-question">{question}</p>}
+        <div className="waiting-box-decided">
+          <Decided
+            view={view}
+            decision={done}
+            text={decidedText(done, gate)}
+            onUndone={() => setSent(null)}
+            onOver={() => setOver(true)}
+          />
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="waiting-box" aria-label="Waiting for you">
       <h2 className="waiting-box-head">Waiting for you</h2>
@@ -129,18 +160,9 @@ export function WaitingBox({
           </div>
         </details>
       )}
-      {gate && done ? (
-        <div className="waiting-box-decided">
-          <Decided
-            view={view}
-            decision={done}
-            text={decidedText(done, gate)}
-            onUndone={() => setSent(null)}
-          />
-        </div>
-      ) : gate && gate.status === "open" ? (
+      {gate && gate.status === "open" && (
         <Answer view={view} gate={gate} onSent={setSent} />
-      ) : null}
+      )}
     </section>
   );
 }
@@ -192,6 +214,8 @@ function Answer({
     }
   };
 
+  // A walkthrough's or mockup's comment goes to the builder; a decision's to the factory.
+  const forBuilder = !gate.decision;
   const link =
     gate.type === "video"
       ? "Open the walkthrough"
@@ -230,15 +254,17 @@ function Answer({
       </div>
       {link && (
         <a className="waiting-box-link" href={gateUrl(view.id, gate.id)}>
-          {link}
+          {link} <OutIcon />
         </a>
       )}
       <label htmlFor={commentId} className="answer-label">
         Comment{" "}
         <span>
           {chosen?.needsComment
-            ? "required: say why, for the factory"
-            : "optional, goes to the factory with your choice"}
+            ? forBuilder
+              ? "required: say what to change, for the builder"
+              : "required: say why, for the factory"
+            : `optional, goes to the ${forBuilder ? "builder" : "factory"} with your choice`}
         </span>
       </label>
       <textarea
@@ -248,7 +274,7 @@ function Answer({
         maxLength={5000}
         required={chosen?.needsComment ?? false}
         aria-describedby={hintId}
-        placeholder="Anything the factory should know"
+        placeholder={`Anything the ${forBuilder ? "builder" : "factory"} should know`}
         value={comment}
         onChange={(event) => setComment(event.target.value)}
       />

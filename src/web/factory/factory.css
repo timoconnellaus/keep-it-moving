@@ -2227,6 +2227,11 @@ a.session:hover {
   background: var(--card);
   box-shadow: 0 0 0 3px rgb(255 210 63 / 0.25);
 }
+/* Answered: it no longer waits, so the plain panel, without the yellow frame. */
+.waiting-box.waiting-box-answered {
+  border-color: var(--line);
+  box-shadow: none;
+}
 .waiting-box-head {
   margin: 0;
   font-size: 11px;
@@ -2289,10 +2294,18 @@ a.session:hover {
   box-shadow: 0 0 0 3px rgb(31 107 255 / 0.15);
 }
 .waiting-box-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   width: fit-content;
+  min-height: 24px;
   color: var(--blue);
   font-size: 13px;
   font-weight: 600;
+  text-decoration: none;
+}
+.waiting-box-link:hover {
+  text-decoration: underline;
 }
 .waiting-box-answer .answer-label {
   margin: 4px 0 0;

@@ -252,10 +252,27 @@ const floorItems = (view: FactoryView) => {
 function WaitingAction({
   view,
   thing,
+  open,
 }: {
   view: FactoryView;
   thing: FactoryView["waiting"][number];
+  open: Open;
 }) {
+  // A decision is answered in the item's own Waiting-for-you box, on its sheet.
+  if (thing.gate && thing.gateType === "decision" && !thing.approval)
+    return (
+      <a
+        className="submit"
+        href={sheetUrl(view.id, thing.item)}
+        onClick={(event) => {
+          if (!plain(event)) return;
+          event.preventDefault();
+          open(thing.item);
+        }}
+      >
+        {gateAction(thing)}
+      </a>
+    );
   if (thing.approval)
     return (
       <a className="submit" href={sessionUrl(view.id, thing.approval.session)}>
@@ -349,7 +366,7 @@ function Row({
           <FullLink view={view} item={item} />
         </span>
       </span>
-      {thing && <WaitingAction view={view} thing={thing} />}
+      {thing && <WaitingAction view={view} thing={thing} open={open} />}
     </div>
   );
 }
@@ -543,7 +560,12 @@ function Card({
         <FullLink view={view} item={item} />
       </div>
       {things.map((thing) => (
-        <CardWaiting key={waitingKey(thing)} view={view} thing={thing} />
+        <CardWaiting
+          key={waitingKey(thing)}
+          view={view}
+          thing={thing}
+          open={open}
+        />
       ))}
       <SheetLink
         view={view}
@@ -570,15 +592,20 @@ function Card({
 
 /**
  * On a card that waits for the owner: that it does, and what it waits for
- * ("Watch the walkthrough", "Decide"), opening the gate or the session.
+ * ("Watch the walkthrough", "Answer"), opening the gate, the session, or for
+ * a decision the item's sheet.
  */
 function CardWaiting({
   view,
   thing,
+  open,
 }: {
   view: FactoryView;
   thing: FactoryView["waiting"][number];
+  open: Open;
 }) {
+  // A decision opens the item's sheet, where its box answers it.
+  const sheet = !!thing.gate && thing.gateType === "decision" && !thing.approval;
   const href = thing.approval
     ? sessionUrl(view.id, thing.approval.session)
     : thing.gate
@@ -590,6 +617,21 @@ function CardWaiting({
       <span>{waitingNote(thing) ?? gateAction(thing)}</span>
     </>
   );
+  if (sheet)
+    return (
+      <a
+        className="card-waiting"
+        href={sheetUrl(view.id, thing.item)}
+        onClick={(event) => {
+          if (!plain(event)) return;
+          event.preventDefault();
+          open(thing.item);
+        }}
+      >
+        {inner}
+        <RightIcon />
+      </a>
+    );
   return href ? (
     <a className="card-waiting" href={href}>
       {inner}
