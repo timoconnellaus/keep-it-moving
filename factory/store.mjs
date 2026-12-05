@@ -90,6 +90,16 @@ const empty = () => ({
 // The factory in kim is the config's (kim.factory) when it names one; a state that names another
 // is refused rather than pushed to the wrong place.
 export function load() {
+  const s = readState();
+  loaded = clone(s);
+  return s;
+}
+
+// The state as it is in the file, for a look only: unlike `load`, it doesn't change what a later
+// `save` of this process takes as its base.
+export const peek = () => readState();
+
+function readState() {
   const file = paths.state();
   const s = existsSync(file)
     ? { ...empty(), ...JSON.parse(readFileSync(file, "utf8")) }
@@ -100,7 +110,6 @@ export function load() {
       `the config's kim factory (${id}) isn't the state's (${s.kim.id}): fix kim.factory in the config`,
     );
   if (id && !s.kim?.id) s.kim = { ...s.kim, id, cursor: s.kim?.cursor ?? null };
-  loaded = clone(s);
   return s;
 }
 
@@ -112,16 +121,14 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Several processes write the state at once (every session's `factory event`, the heartbeat,
 // feed): a plain write-what-I-loaded loses another's change made in between (2026-12-04: i711's
 // `built` was lost, so its verifier ran while the state said build). A save merges instead:
-// for each item and each other top-level key, what this process changed wins, and everything
-// else is taken from the file as it is now.
+// for each top-level key, and within each item for each of its fields, what this process changed
+// since it loaded wins, and everything else is taken from the file as it is now. So a stale copy
+// that changed one field of an item (a stopping session's note) never moves the item back or
+// drops another's event from its history (i185). An item's history only grows: the entries this
+// process added go after those the file has, so two writers that each added one keep both.
 export function mergeState(base, mine, disk) {
   if (!base) return mine;
-  const out = { ...disk };
-  for (const k of new Set([...Object.keys(mine), ...Object.keys(base)]))
-    if (k !== "items" && !same(mine[k], base[k])) {
-      if (mine[k] === undefined) delete out[k];
-      else out[k] = mine[k];
-    }
+  const out = mergeFields(base, mine, disk, (k) => k === "items");
   const items = { ...(disk.items ?? {}) };
   const ids = new Set([
     ...Object.keys(mine.items ?? {}),
@@ -129,12 +136,47 @@ export function mergeState(base, mine, disk) {
   ]);
   for (const id of ids) {
     const m = mine.items?.[id];
-    if (same(m, base.items?.[id])) continue;
+    const b = base.items?.[id];
+    if (same(m, b)) continue;
     if (m === undefined) delete items[id];
-    else items[id] = m;
+    else if (b === undefined || items[id] === undefined) items[id] = m;
+    else items[id] = mergeItem(b, m, items[id]);
   }
   out.items = items;
   return out;
+}
+
+// The keys of `mine` that changed since `base`, over `disk` (`skip` names keys left as on disk).
+function mergeFields(base, mine, disk, skip = () => false) {
+  const out = { ...disk };
+  for (const k of new Set([...Object.keys(mine), ...Object.keys(base)]))
+    if (!skip(k) && !same(mine[k], base[k])) {
+      if (mine[k] === undefined) delete out[k];
+      else out[k] = mine[k];
+    }
+  return out;
+}
+
+function mergeItem(base, mine, disk) {
+  const out = mergeFields(base, mine, disk, (k) => k === "history");
+  if (!same(mine.history, base.history))
+    out.history = mergeHistory(base.history, mine.history, disk.history);
+  return out;
+}
+
+// What this process appended goes after what the file has (an entry already there isn't added
+// twice); a history this process rewrote some other way is written as it is.
+function mergeHistory(base = [], mine = [], disk = []) {
+  const prefix = (a) =>
+    Array.isArray(a) &&
+    a.length >= base.length &&
+    same(a.slice(0, base.length), base);
+  if (!prefix(mine) || !prefix(disk)) return mine;
+  const theirs = disk.slice(base.length);
+  const added = mine
+    .slice(base.length)
+    .filter((e) => !theirs.some((d) => same(d, e)));
+  return [...disk, ...added];
 }
 
 // A short lock around read-merge-write: a folder made atomically, taken back from a holder that
@@ -173,10 +215,31 @@ export function save(state) {
       ? JSON.parse(readFileSync(file, "utf8"))
       : null;
     const merged = disk ? mergeState(loaded, state, disk) : state;
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`);
-    renameSync(tmp, file); // atomic, so the plugin never reads half a file
+    write(file, merged);
     loaded = clone(merged);
+  });
+}
+
+function write(file, state) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(tmp, file); // atomic, so the plugin never reads half a file
+}
+
+// A change applied to the state as it is in the file, under the lock: `fn` gets the state read
+// there, changes it in place and its result is returned; the state is written unless `fn`
+// throws. For a writer that applies an event to an item (`factory event`), so two events on one
+// item land one after the other, each on the item as the other left it (i185). Do the slow work
+// (checks, gh) before: the lock is short. What this process loaded stays the base of a later
+// `save`, so that save writes only the fields it changed itself, and keeps this.
+export function update(fn) {
+  mkdirSync(shared(), { recursive: true });
+  const file = paths.state();
+  return withLock(file, () => {
+    const s = readState();
+    const result = fn(s);
+    write(file, s);
+    return result;
   });
 }
 
