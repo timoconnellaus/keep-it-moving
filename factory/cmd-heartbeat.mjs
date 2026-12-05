@@ -55,6 +55,7 @@ export const heartbeatCommands = {
         )
           next = apply(next, {
             type: "conflict",
+            sha: pr.headRefOid,
             detail: `the PR conflicts with ${P.mainBranch}, so CI can't run: merge origin/${P.mainBranch} and resolve it`,
           });
         else if (next.station === "ci" && !next.waiting) {

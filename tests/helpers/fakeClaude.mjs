@@ -1,6 +1,12 @@
 // A stand-in for `claude` in stream-json mode, for the relay's tests: it
 // prints the lines Claude Code prints (an init line, assistant messages, a
 // permission request, a result) and records every line it reads.
+//
+// Each line of a turn after the first is its own write, `FAKE_LINE_GAP_MS`
+// (default 25) after the one before, so the relay sees them as separate
+// chunks in order, as from Claude Code, and a test that waits on an earlier
+// line than the one it asserts on fails every time (issue #61). 0 writes a
+// turn's lines in one tick.
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { createInterface } from "node:readline";
@@ -13,13 +19,34 @@ const named = (flag) => {
 };
 const session = named("--session-id") ?? named("--resume") ?? "fake-session-1";
 const log = process.env.FAKE_LOG;
-const say = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
-const assistant = (content) =>
-  say({
-    type: "assistant",
-    message: { role: "assistant", content },
-    session_id: session,
+const gap = Number(process.env.FAKE_LINE_GAP_MS ?? 25);
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+// Lines go out one after another, across turns. `together` sends a line with
+// no gap before it (the bulk turn's lines).
+let queue = Promise.resolve();
+let first = true;
+const say = (value, { together = false } = {}) => {
+  const line = `${JSON.stringify(value)}\n`;
+  const wait = !first && !together && gap > 0;
+  first = false;
+  queue = queue.then(async () => {
+    if (wait) await pause(gap);
+    process.stdout.write(line);
   });
+};
+// A new turn: its first line goes with no gap.
+const turn = () => {
+  first = true;
+};
+const assistant = (content, options) =>
+  say(
+    {
+      type: "assistant",
+      message: { role: "assistant", content },
+      session_id: session,
+    },
+    options,
+  );
 const result = (text) =>
   say({
     type: "result",
@@ -44,6 +71,7 @@ input.on("line", (line) => {
     const answer = message.response?.response ?? {};
     const id = waiting;
     waiting = null;
+    turn();
     say({
       type: "user",
       message: {
@@ -64,6 +92,7 @@ input.on("line", (line) => {
     return;
   }
   if (message.type !== "user") return;
+  turn();
   if (process.argv.includes("--replay-user-messages"))
     say({ ...message, session_id: session, isReplay: true });
   const text = message.message?.content;
@@ -106,6 +135,7 @@ input.on("line", (line) => {
         session_id: session,
       });
     setTimeout(() => {
+      turn();
       assistant([{ type: "text", text: "The slow tests are fixed." }]);
       result("The slow tests are fixed.");
     }, 300);
@@ -113,7 +143,9 @@ input.on("line", (line) => {
   }
   if (text === "many") {
     for (let n = 0; n < 300; n++)
-      assistant([{ type: "text", text: `line ${n} ${"x".repeat(n * 7)}` }]);
+      assistant([{ type: "text", text: `line ${n} ${"x".repeat(n * 7)}` }], {
+        together: n > 0,
+      });
     result("many done");
     return;
   }
@@ -125,5 +157,8 @@ input.on("line", (line) => {
   assistant([{ type: "text", text: `You said: ${text}` }]);
   result(`You said: ${text}`);
 });
-input.on("close", () => process.exit(Number(process.env.FAKE_EXIT ?? 0)));
+input.on("close", () => {
+  // Whatever is still to be written goes first.
+  void queue.then(() => process.exit(Number(process.env.FAKE_EXIT ?? 0)));
+});
 say({ type: "system", subtype: "init", session_id: session, tools: ["Bash"] });

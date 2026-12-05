@@ -478,19 +478,27 @@ function transition(item, e) {
     }
 
     // The PR conflicts with main, so GitHub runs no CI on it: the CI fixer merges main and
-    // resolves it. Not a CI failure (main moved), so it has its own count.
+    // resolves it. Not a CI failure (main moved), so it has its own count: the conflicts in a row
+    // that no merge of main has resolved (issue #112). A `fixed` that merged main starts it again,
+    // so a busy main doesn't hold an item whose every conflict was resolved. `conflictSha` is the
+    // PR's head at the conflict, from which the merge is looked for.
     case "conflict": {
       expect(item, "ci", "merge");
       const conflicts = (item.conflicts ?? 0) + 1;
+      const conflictSha = e.sha ?? item.conflictSha ?? null;
       if (conflicts > LIMITS.conflicts)
         return hold(
-          { ...item, conflicts },
+          { ...item, conflicts, conflictSha },
           `stuck: the PR conflicted with main ${LIMITS.conflicts} times`,
           "conflict",
           e.detail,
           { class: "factory" },
         );
-      return move(item, "ci-fix", "conflict", { conflicts, detail: e.detail });
+      return move(item, "ci-fix", "conflict", {
+        conflicts,
+        conflictSha,
+        detail: e.detail,
+      });
     }
 
     // No check has started on the PR for a long time (a workflow that never triggered, say):
@@ -509,7 +517,11 @@ function transition(item, e) {
         return move(item, "ci", "fixed", {
           detail: `a re-run of ${e.sha}, no new commit`,
         });
-      return move(item, "verify", "fixed", { verdict: null, detail: e.sha });
+      return move(item, "verify", "fixed", {
+        verdict: null,
+        detail: e.sha,
+        ...(e.mergedMain ? { conflicts: 0, conflictSha: null } : {}),
+      });
 
     case "head-moved":
       // Reconcile saw a new commit on the PR that the verdict doesn't cover.
