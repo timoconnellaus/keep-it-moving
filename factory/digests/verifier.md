@@ -9,7 +9,8 @@
   - **the re-verify** (a CI fix on a reviewed build): read only the diff since the reviewed commit.
 
   Don't run `factory scenarios` yourself unless you have a reason to run them again. The run's
-  full log stays closed to you.
+  full log stays closed to you. A test you run yourself runs in the foreground, with a timeout;
+  never poll a background run.
 
 - `verify-pass --sha <S>` is refused without a passing scenario run at exactly S. A new commit on
   the PR after your verdict sends the item back to verify.
