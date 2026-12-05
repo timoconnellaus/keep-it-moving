@@ -783,7 +783,28 @@ export function toSnapshot(
       .sort((a, b) => a.openedAt.localeCompare(b.openedAt))
       .slice(-200),
     deploy: toDeploy(state, kept),
+    backlog: toBacklog(state, { repo, waits: plan.waits ?? {} }),
   };
+}
+
+// The Backlog: the open factory issues the engine last read (`openIssues`, queue.mjs) that are not
+// yet items (an item at any station keeps its issue out), in the order feed takes them: bugs, then
+// factory fixes, then the rest, each group in GitHub's order (order() is a stable sort).
+export function toBacklog(state, { repo = null, waits = {} } = {}) {
+  const open = (state.openIssues ?? []).filter(
+    (x) => Number.isInteger(x.issue) && !state.items?.[`i${x.issue}`],
+  );
+  return order(open)
+    .slice(0, 500)
+    .map((x) => ({
+      issue: x.issue,
+      title: cut(x.title ?? "", 300),
+      kind: ["bug", "factory"].includes(x.kind) ? x.kind : "change",
+      screens: Boolean(x.screens),
+      mockupAgreed: Boolean(x.mockupAgreed),
+      waits: waits[`i${x.issue}`] ? cut(waits[`i${x.issue}`], 300) : null,
+      url: repo ? `https://github.com/${repo}/issues/${x.issue}` : null,
+    }));
 }
 
 // The open issues waiting on others by their blocked-by links (blockers.mjs), lowest first: each
