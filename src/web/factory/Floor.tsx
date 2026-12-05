@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
+import { LOCKED } from "../../shared/crypto.js";
 import type { FactoryItem, FactoryView } from "../../shared/factory.js";
 import { relativeTime } from "../overview.js";
 import { ItemSheet } from "./ItemSheet.js";
@@ -22,6 +23,10 @@ import {
   sheetItem,
   sheetUrl,
   shownFloorView,
+  backlogOf,
+  backlogUrl,
+  nextInBacklog,
+  runsFromIssues,
   stageLists,
   stagesUrl,
   stepsBuiltWords,
@@ -370,6 +375,7 @@ function List({
   return (
     <>
       <LineBar view={view} />
+      <BacklogNow view={view} />
       <nav
         className="pipeline"
         aria-label="Items at each station"
@@ -628,6 +634,32 @@ function StageNow({ view }: { view: FactoryView }) {
   );
 }
 
+// A project that runs from issues: what the factory adds next, and the link to its Backlog.
+function BacklogNow({ view }: { view: FactoryView }) {
+  if (!runsFromIssues(view)) return null;
+  const backlog = backlogOf(view);
+  const next = nextInBacklog(backlog) ?? backlog[0];
+  const title = next
+    ? next.title.includes(LOCKED) && next.issue
+      ? `Issue #${next.issue}`
+      : next.title
+    : null;
+  return (
+    <div className="stage-now backlog-now">
+      <span className="eyebrow">Next to add</span>
+      {title ? (
+        <span className="stage-now-name">{title}</span>
+      ) : (
+        <span className="stage-now-steps">Nothing is waiting to be added</span>
+      )}
+      <span className="spacer" />
+      <a className="stage-now-link" href={backlogUrl(view.id)}>
+        Backlog · {backlog.length} <RightIcon />
+      </a>
+    </div>
+  );
+}
+
 function Board({
   view,
   open,
@@ -646,6 +678,7 @@ function Board({
       <LineBar view={view} />
       <Measures view={view} />
       <StageNow view={view} />
+      <BacklogNow view={view} />
       {waiting.length > 0 && (
         <section
           className="home-list waiting-lane"

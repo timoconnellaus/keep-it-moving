@@ -17,6 +17,7 @@ import {
   FactorySnapshotSchema,
   type FactoryDecision,
   type FactorySnapshot,
+  type FactoryBacklogEntry,
   type FactoryView,
 } from "../src/shared/factory.js";
 import { Floor } from "../src/web/factory/Floor.js";
@@ -87,6 +88,7 @@ import {
   writeFloorView,
 } from "../src/web/factory/logic.js";
 import { StageOrder } from "../src/web/factory/StageOrder.js";
+import { Backlog } from "../src/web/factory/Backlog.js";
 import { Stage } from "../src/web/factory/Stage.js";
 import { Home } from "../src/web/Home.js";
 
@@ -2755,5 +2757,104 @@ describe("a gate's summary", () => {
       "STRONG",
     );
     expect(screen.queryByText(/\*\*/)).toBeNull();
+  });
+});
+
+describe("the backlog", () => {
+  const entry = (
+    issue: number,
+    kind: "bug" | "factory" | "change",
+    extra: Partial<FactoryBacklogEntry> = {},
+  ): FactoryBacklogEntry => ({
+    issue,
+    title: `Issue title ${issue}`,
+    kind,
+    screens: false,
+    mockupAgreed: false,
+    waits: null,
+    url: `https://github.com/o/r/issues/${issue}`,
+    stage: null,
+    step: null,
+    ...extra,
+  });
+  const issuesView = (backlog: FactoryBacklogEntry[]) => {
+    const next = example();
+    next.state = { ...next.state!, stages: [], backlog };
+    return next;
+  };
+  const BACKLOG = [
+    entry(61, "bug"),
+    entry(36, "factory"),
+    entry(71, "factory", { waits: "waits on #70" }),
+    entry(65, "change", { screens: true }),
+    entry(64, "change", { screens: true, mockupAgreed: true }),
+  ];
+
+  it("lists the issues in the feed's order, grouped, each row with one link to its issue", async () => {
+    view = issuesView(BACKLOG);
+    const { container } = render(<Backlog factory="fac" />);
+    await screen.findByRole("heading", { level: 1, name: "Backlog" });
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Bugs 1", "Factory fixes 2", "Changes 2"]);
+    const rows = [...container.querySelectorAll("[data-issue]")];
+    expect(rows.map((row) => row.getAttribute("data-issue"))).toEqual([
+      "61",
+      "36",
+      "71",
+      "65",
+      "64",
+    ]);
+    for (const [at, row] of rows.entries()) {
+      const links = within(row as HTMLElement).getAllByRole("link");
+      expect(links).toHaveLength(1);
+      expect(links[0]).toHaveAttribute("href", BACKLOG[at]!.url);
+      expect(links[0]).toHaveTextContent(BACKLOG[at]!.title);
+    }
+    expect(rows[2]).toHaveTextContent("Waits on #70");
+    expect(rows[3]).toHaveTextContent("Needs a mockup");
+    expect(rows[4]).not.toHaveTextContent("Needs a mockup");
+    expect(rows[0]).toHaveTextContent("Next");
+    expect(screen.queryByText(/No stages are waiting to be worked/)).toBeNull();
+  });
+
+  it("leaves out an empty group", async () => {
+    view = issuesView([entry(65, "change", { screens: true })]);
+    render(<Backlog factory="fac" />);
+    await screen.findByRole("heading", { level: 1, name: "Backlog" });
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Changes 1"]);
+  });
+
+  it("says nothing waits when the backlog is empty", async () => {
+    view = issuesView([]);
+    render(<Backlog factory="fac" />);
+    expect(
+      await screen.findByText(/Nothing is waiting to be added/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No stages are waiting/)).toBeNull();
+  });
+
+  it("links the backlog from an issue project's floor, with its count", async () => {
+    view = issuesView(BACKLOG);
+    render(<Floor factory="fac" />);
+    expect(
+      await screen.findByRole("link", { name: "Backlog · 5" }),
+    ).toHaveAttribute("href", "/f/fac/backlog");
+  });
+
+  it("links an empty backlog as Backlog · 0", async () => {
+    view = issuesView([]);
+    render(<Floor factory="fac" />);
+    expect(
+      await screen.findByRole("link", { name: "Backlog · 0" }),
+    ).toHaveAttribute("href", "/f/fac/backlog");
+  });
+
+  it("keeps a stages project's floor without a backlog link", async () => {
+    render(<Floor factory="fac" />);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("link", { name: /^Backlog/ })).toBeNull();
   });
 });
