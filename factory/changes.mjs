@@ -103,14 +103,26 @@ export function logSetting({
 
 // Sets how many items a project works at once (`factory parallel <n>`, or the owner's number from
 // kim's floor with by "owner"): the number, when it was set, and the change logged. Returns the
-// change, or null when the number didn't change.
-export function setParallel(s, n, { project = null, by = null, now } = {}) {
-  const from = s.parallel;
-  s.parallel = n;
-  s.parallelSince = now ?? new Date().toISOString();
+// change, or null when the number didn't change. `factory` names the factory whose number it is
+// (factories.mjs): main's is the state's `parallel` (and `parallels.main`), another's only
+// `parallels.<id>`; `from` is its number before, when the caller knows it better than the state.
+export function setParallel(
+  s,
+  n,
+  { project = null, by = null, now, factory = "main", from: before } = {},
+) {
+  const when = now ?? new Date().toISOString();
+  const main = factory === "main";
+  const from = before ?? (main ? s.parallel : s.parallels?.[factory]) ?? null;
+  if (main) {
+    s.parallel = n;
+    s.parallelSince = when;
+  }
+  s.parallels = { ...s.parallels, [factory]: n };
+  s.parallelsSince = { ...s.parallelsSince, [factory]: when };
   return logSetting({
     kind: "parallel",
-    setting: "parallel",
+    setting: main ? "parallel" : `parallel ${factory}`,
     from,
     to: n,
     project,

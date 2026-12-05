@@ -1,12 +1,13 @@
 // The commands that fill and order the line: queue, add, next, feed, parallel, screens, rank, line.
 
+import { factoriesOf, parallelOf } from "./factories.mjs";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { keepBlockers, openBlockers, readBlockers } from "./blockers.mjs";
 import { setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
 import { sessionBar } from "./engine-fresh.mjs";
-import { noRoom, open, print, waitForRoom } from "./line.mjs";
+import { fullFor, noRoom, open, print, waitForRoom } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
 import {
   examplesProblem,
@@ -34,17 +35,37 @@ import {
 } from "./queue.mjs";
 import { load, paths, save, sessionsCap } from "./store.mjs";
 
+// The unfinished item from an issue whose work an engine issue may repeat, unnamed in its body:
+// { issue (the other's), text }, or null.
+function overlapOf(items, id, title, body) {
+  const unfinished = items.filter(
+    (i) => i.id !== id && i.source?.issue && !FINISHED.includes(i.station),
+  );
+  const found = unnamedOverlap(title, body, unfinished);
+  if (!found) return null;
+  const { id: other, station, source } = found.item;
+  return {
+    issue: source.issue,
+    text: `overlaps ${other} (#${source.issue}, at ${station}): shares "${found.word}"`,
+  };
+}
+
 // An engine issue that may repeat an unfinished item's work isn't added until its body names it.
 function refuseOverlap(s, item, body) {
-  const unfinished = Object.values(s.items).filter(
-    (i) => i.id !== item.id && i.source?.issue && !FINISHED.includes(i.station),
-  );
-  const found = unnamedOverlap(item.title, body, unfinished);
+  const found = overlapOf(Object.values(s.items), item.id, item.title, body);
   if (!found) return;
-  const { id, station, source } = found.item;
   throw new Error(
-    `overlaps ${id} (#${source.issue}, at ${station}): shares "${found.word}". Check each example against that item and origin/${P.mainBranch}, drop what it covers, then name #${source.issue} in the body.`,
+    `${found.text}. Check each example against that item and origin/${P.mainBranch}, drop what it covers, then name #${found.issue} in the body.`,
   );
+}
+
+// Why feed holds an engine issue that isn't an item yet, for such an overlap (issue #187):
+// { issue (the other's), reason }, or null.
+function heldOverlap(items, x) {
+  if (x.kind !== "factory") return null;
+  const id = `i${x.issue}`;
+  const found = overlapOf(items, id, x.title, x.body);
+  return found && { issue: found.issue, reason: `${id} ${found.text}` };
 }
 
 export const queueCommands = {
@@ -74,6 +95,7 @@ export const queueCommands = {
       .map((x) => ({
         ...issueItem(x),
         waits: plan.waits[`i${x.issue}`] ?? null,
+        held: heldOverlap(Object.values(s.items), x)?.reason,
       }));
     const all = order(
       [...issues, ...steps],
@@ -86,7 +108,7 @@ export const queueCommands = {
       const pulled =
         i.source?.stage && plan.pulls[`${i.source.stage}.${i.source.step}`];
       const frees = plan.unblocks?.[i.source?.issue];
-      return `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${frees && !i.waits ? `  (frees ${frees} waiting)` : ""}${i.waits ? `  (${i.waits})` : ""}${note}`;
+      return `${i.id.padEnd(8)} ${i.kind.padEnd(7)} ${i.title}${i.held ? `  (${i.held})` : ""}${pulled ? `  (pulled forward: ${pulledForLabel(pulled)} waits on it)` : ""}${frees && !i.waits ? `  (frees ${frees} waiting)` : ""}${i.waits ? `  (${i.waits})` : ""}${note}`;
     };
     for (const i of all.filter((x) => !x.waits)) console.log(line(i));
     // What waits, in its own section (issue #70): the issues not yet items, and the queued items
@@ -269,12 +291,15 @@ export const queueCommands = {
     refreshNeeds(s);
     const plan = stagePlan(s);
     const queued = open(s).filter((i) => i.station === "queued");
-    const [first] = order(
+    // The first in order whose factory has room; when none has, the first's factory is full.
+    const ready = order(
       queued.filter((i) => !plan.waits[i.id]),
       plan.ranking,
       plan.pulls,
       plan.unblocks,
     );
+    const first = ready.find((i) => !fullFor(s, i));
+    if (!first && ready.length) return console.log(fullFor(s, ready[0]));
     const waiting = queued
       .filter((i) => plan.waits[i.id])
       .map((i) => `${i.id} ${plan.waits[i.id]}`);
@@ -327,7 +352,12 @@ export const queueCommands = {
     };
     // The first queued item in order whose issue is still open (issue #115): one whose issue was
     // closed is dropped and the next is tried; one whose issue can't be read waits, with a line.
+    // A queued item whose factory is full is passed over for one whose factory has room; the
+    // first one passed over says why, when nothing can start.
     let item;
+    let passed = null;
+    // The items a dry run would drop: they hold no issue back, as once dropped they wouldn't.
+    const wouldDrop = new Set();
     for (const next of order(
       open(s).filter(
         (i) =>
@@ -339,6 +369,11 @@ export const queueCommands = {
       plan.pulls,
       plan.unblocks,
     )) {
+      const full = fullFor(s, next);
+      if (full) {
+        passed ??= full;
+        continue;
+      }
       if (f["no-gh"] || next.source?.issue === undefined) {
         item = next;
         break;
@@ -355,6 +390,7 @@ export const queueCommands = {
       const why = checked.history.at(-1).detail;
       if (f["dry-run"]) {
         console.log(`would drop ${next.id}: ${why}`);
+        wouldDrop.add(next.id);
         continue;
       }
       s.items[next.id] = checked;
@@ -362,6 +398,14 @@ export const queueCommands = {
       console.log(`dropped ${next.id}: ${why}`);
     }
     if (!item) {
+      // What is added comes in as main's (factories.mjs): it waits while main is full.
+      const mainFull = fullFor(s, { factory: "main" });
+      if (mainFull) {
+        sayWaiting();
+        const why = passed ?? mainFull;
+        waitForRoom(s, why);
+        return console.log(why);
+      }
       const ranked = new Set(plan.ranking);
       // A step not yet an item, or a dropped one whose spec (its words or needs) has changed
       // since it was added (issue #43): that is added afresh, its old record kept under
@@ -406,6 +450,18 @@ export const queueCommands = {
       const issues = (linkError ? [] : (openIssues ?? []))
         .filter((x) => !s.items[`i${x.issue}`])
         .filter((x) => !plan.waits[`i${x.issue}`])
+        // An engine issue that overlaps an unfinished item isn't added (issue #187), and is said.
+        .filter((x) => {
+          const held = heldOverlap(
+            Object.values(s.items).filter((i) => !wouldDrop.has(i.id)),
+            x,
+          );
+          if (!held) return true;
+          console.log(
+            `${held.reason}. Name #${held.issue} in the body, or close #${x.issue}`,
+          );
+          return false;
+        })
         .map(issueItem);
       [item] = order(
         [...issues, ...candidates],
@@ -413,6 +469,8 @@ export const queueCommands = {
         plan.pulls,
         plan.unblocks,
       );
+      // Queued items wait only for their factories' room: say the first one's.
+      if (!item && passed) return (waitForRoom(s, passed), console.log(passed));
       if (!item)
         return console.log(
           `Nothing to feed: no ready step in a ranked stage${waiting.length ? `, and ${waiting.join("; ")}` : ""}.`,
@@ -434,15 +492,28 @@ export const queueCommands = {
 
   // How many items this project works at once: `factory parallel 10`. Every project together
   // works at most `factory sessions` (machine-wide).
+  // `factory parallel 1 fast` sets one factory's number (factories.mjs); main's by default.
   parallel(f) {
     const n = Number(f._[0]);
     if (!Number.isInteger(n) || n < 1)
-      throw new Error("factory parallel <n>, n at least 1");
+      throw new Error("factory parallel <n> [<factory>], n at least 1");
+    const id = f._[1] === undefined ? "main" : String(f._[1]);
+    const factory = factoriesOf(P).find((x) => x.id === id);
+    if (!factory)
+      throw new Error(
+        `no factory ${id}: this project's are ${factoriesOf(P)
+          .map((x) => x.id)
+          .join(", ")}`,
+      );
     const s = load();
-    setParallel(s, n, { project: P.name });
+    setParallel(s, n, {
+      project: P.name,
+      factory: id,
+      from: parallelOf(s, factory),
+    });
     save(s);
     console.log(
-      `${n} items at a time; every project on this machine ${sessionsCap()} at a time`,
+      `${n} items at a time${id === "main" ? "" : ` in ${id}`}; every project on this machine ${sessionsCap()} at a time`,
     );
   },
 

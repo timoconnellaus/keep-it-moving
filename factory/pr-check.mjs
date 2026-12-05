@@ -86,3 +86,64 @@ export function mergedMainSince({ cwd, from, to, main }) {
     return false;
   }
 }
+
+// The builder's launch brings its branch up to the main branch (i75): fetch origin/<main> and
+// merge it in. A conflict is aborted, so the workspace is as it was, and its files are returned
+// for the builder's prompt. Anything else that fails leaves the launch to go on (`built` refuses
+// a branch behind main). `merged` is whether a merge commit was made.
+export function mergeMain({ cwd, main }) {
+  const git = (...a) => sh("git", a, { cwd }).trim();
+  try {
+    git("fetch", "--quiet", "origin", main);
+  } catch {
+    return { merged: false, conflicts: [] };
+  }
+  let before;
+  try {
+    before = git("rev-parse", "HEAD");
+    git("merge", "--no-edit", `origin/${main}`);
+    return { merged: git("rev-parse", "HEAD") !== before, conflicts: [] };
+  } catch {
+    let conflicts = [];
+    try {
+      conflicts = git("diff", "--name-only", "--diff-filter=U")
+        .split("\n")
+        .filter(Boolean);
+    } catch {
+      // No list: the merge failed before it started.
+    }
+    try {
+      git("merge", "--abort");
+    } catch {
+      // No merge in progress (it refused to start, a dirty tree): nothing to undo.
+    }
+    return { merged: false, conflicts };
+  }
+}
+
+// How many commits origin/<main> has that `sha` hasn't, after fetching it: 0 when the main
+// branch's head is in `sha`, or when git can't say (the PR's checks and CI still guard it).
+export function behindMain({ cwd, sha, main }) {
+  const git = (...a) => sh("git", a, { cwd }).trim();
+  try {
+    git("fetch", "--quiet", "origin", main);
+  } catch {
+    // Offline: check against the origin/<main> already fetched.
+  }
+  try {
+    git("merge-base", "--is-ancestor", `origin/${main}`, sha);
+    return 0;
+  } catch (e) {
+    // Exit 1 is "not an ancestor"; anything else is git unable to answer.
+    if (e?.status !== 1) return 0;
+  }
+  try {
+    return Number(git("rev-list", "--count", `${sha}..origin/${main}`)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+// The refusal of a `built` on a branch behind the main branch, with the fix.
+export const behindRefusal = ({ id, n, main }) =>
+  `${id}'s branch is behind ${main}: origin/${main} is ${n} ${n === 1 ? "commit" : "commits"} ahead of the built commit. Bring it up to ${main} first: git merge origin/${main}, resolve any conflicts, run the tests, commit, then send built again.`;

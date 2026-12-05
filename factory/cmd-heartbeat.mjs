@@ -1,6 +1,7 @@
 // The heartbeat's commands: reconcile, watch, deploy, merge, and kim (the floor's link, push and
 // events).
 
+import { stationsOf } from "./factories.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -93,7 +94,11 @@ export const heartbeatCommands = {
               fixRounds: P.ci.fixRounds,
             });
           else if (done)
-            next = apply(next, { type: "ci-passed", sha: pr.headRefOid });
+            next = apply(next, {
+              type: "ci-passed",
+              sha: pr.headRefOid,
+              stations: stationsOf(P, next),
+            });
         }
       }
       if (next !== item) {
