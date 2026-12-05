@@ -19,6 +19,7 @@ import {
   needsStages,
   readySteps,
   refreshNeeds,
+  screensDataProblem,
   stagePlan,
   stagesFromMain,
   stepId,
@@ -126,6 +127,11 @@ export const queueCommands = {
           `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
         );
       const has = (name) => labels.some((l) => l.name === name);
+      // A screens issue says where each piece of data its page shows is (issue #136).
+      if (has("screens")) {
+        const problem = screensDataProblem(issue, body);
+        if (problem) throw new Error(problem);
+      }
       item = newItem({
         id: `i${issue}`,
         kind:

@@ -302,6 +302,21 @@ factory, item, session, issue, when, only, with, that, from and into. It says, o
 origin/main, drop what it covers, then name #49 in the body.` It catches only overlaps that show
 in titles.
 
+**A screens issue says where its data is** (`plan.mjs`, `parseData` and `dataProblem`; issue
+#136). An issue labelled `screens` has a `## Data` section (to the next `## ` heading): one list
+item per piece of data its page shows, each ending either `on main: <repo path>` (bare or in
+backticks) or `Needs: #<n>`, the issue that will record it:
+`- station time — on main: factory/measures.mjs`, `- tokens by kind: Needs: #133`. Check main
+before writing `on main:`. `factory add issue` refuses it, adding nothing, when the section is
+missing or has no list items, a line ends in neither, an `on main:` path isn't a file on
+`origin/<mainBranch>` (fetched, as the stages are read: never the installed checkout's working
+tree), or a `Needs: #<n>` names no issue or the issue itself; it names every bad line and says to
+file the work that records the data as its own item first. `start` reads the issue again and
+refuses a queued screens item the same way, so it stays queued. A Data line's `Needs: #<n>` is
+only checked, not waited on, and is never read as a stage `Needs:` line (those start the line).
+The check proves every piece of data was accounted for and the named file exists, not that the
+file records that value: the contract still catches a wrong claim.
+
 ## Stations
 
 `machine.mjs` is the state machine. A script owns the state, not a model.

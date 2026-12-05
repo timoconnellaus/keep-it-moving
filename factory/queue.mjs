@@ -1,10 +1,11 @@
 // What the factory could work on: the stages read from the main branch, their ready steps, the open
 // factory issues and the steps they need, and the plan that orders them (plan.mjs).
 
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { gh, P, ROOT } from "./context.mjs";
 import { newItem } from "./machine.mjs";
-import { effectiveRanking, parseNeeds, planOf } from "./plan.mjs";
+import { dataProblem, effectiveRanking, parseNeeds, planOf } from "./plan.mjs";
 import { readMainStages } from "./stages.mjs";
 import { save, shared } from "./store.mjs";
 
@@ -92,6 +93,65 @@ export function stagePlan(s, issues) {
 
 // The steps an issue needs (its body's `Needs:` line, plan.mjs), read from GitHub; null when it
 // can't be read.
+// Why a screens issue can't be added or started for its `## Data` section (issue #136), or null.
+// Each `on main:` path is looked up on origin/<main> as GitHub has it now (fetched once, as the
+// stages are read since #73), never in the installed checkout's working tree; each `Needs: #<n>`
+// must be an issue (`gh issue view`), and not this one. The needs are only checked, not waited on.
+export function screensDataProblem(issue, body) {
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  let fetched = null;
+  const onMain = (path) => {
+    if (fetched === null) {
+      try {
+        git("fetch", "-q", "origin", P.mainBranch);
+        fetched = true;
+      } catch (err) {
+        const why =
+          String(err.stderr ?? err.message)
+            .trim()
+            .split("\n")
+            .at(-1) || "unknown error";
+        throw new Error(`git fetch origin ${P.mainBranch} failed: ${why}`);
+      }
+    }
+    try {
+      return (
+        git(
+          "cat-file",
+          "-t",
+          `refs/remotes/origin/${P.mainBranch}:${path}`,
+        ).trim() === "blob"
+      );
+    } catch {
+      return false;
+    }
+  };
+  const issueExists = (n) => {
+    try {
+      const x = JSON.parse(
+        gh(["issue", "view", String(n), "--json", "number"]),
+      );
+      return (
+        !!x &&
+        typeof x === "object" &&
+        (x.number === undefined || Number(x.number) === n)
+      );
+    } catch {
+      return false;
+    }
+  };
+  return dataProblem(issue, body, {
+    onMain,
+    issueExists,
+    mainBranch: P.mainBranch,
+  });
+}
+
 export function issueNeeds(issue) {
   try {
     const { body } = JSON.parse(

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { factoryIssue, watchCi } from "./bot.mjs";
 import { checkRefusal, runChecks } from "./checks.mjs";
-import { P, sh } from "./context.mjs";
+import { gh, P, sh } from "./context.mjs";
 import {
   mockupRoundOf,
   openMockupGate,
@@ -22,7 +22,7 @@ import {
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
 import { waitsOn } from "./plan.mjs";
-import { issueNeeds, needsStages } from "./queue.mjs";
+import { issueNeeds, needsStages, screensDataProblem } from "./queue.mjs";
 import {
   interfaceProblem,
   overwrites,
@@ -50,6 +50,28 @@ export const itemCommands = {
         throw new TransitionError(
           `${item.id} ${waits}: it starts once that is built (factory feed starts it then)`,
         );
+      // A screens issue says where each piece of data its page shows is (issue #136), read
+      // again, so a section edited since it was added counts.
+      if (item.screens) {
+        let body;
+        try {
+          ({ body } = JSON.parse(
+            gh([
+              "issue",
+              "view",
+              String(item.source.issue),
+              "--json",
+              "title,labels,body",
+            ]),
+          ));
+        } catch (err) {
+          throw new TransitionError(
+            `${item.id} can't start: issue ${item.source.issue} wasn't read, so its ## Data section can't be checked (${String(err.message).split("\n")[0]})`,
+          );
+        }
+        const problem = screensDataProblem(item.source.issue, body);
+        if (problem) throw new TransitionError(problem);
+      }
     }
     const branch = `factory/${item.id}`;
     let worktree = f.worktree;
