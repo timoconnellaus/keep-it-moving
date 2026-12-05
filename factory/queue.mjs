@@ -1,10 +1,19 @@
 // What the factory could work on: the stages read from the main branch, their ready steps, the open
 // factory issues and the steps they need, and the plan that orders them (plan.mjs).
 
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { gh, P, ROOT } from "./context.mjs";
-import { newItem } from "./machine.mjs";
-import { effectiveRanking, parseNeeds, planOf } from "./plan.mjs";
+import { apply, newItem } from "./machine.mjs";
+import {
+  dataProblem,
+  effectiveRanking,
+  parseNeeds,
+  planOf,
+  stepNeeds,
+  stepOf,
+  waitsOn,
+} from "./plan.mjs";
 import { readMainStages } from "./stages.mjs";
 import { save, shared } from "./store.mjs";
 
@@ -92,6 +101,65 @@ export function stagePlan(s, issues) {
 
 // The steps an issue needs (its body's `Needs:` line, plan.mjs), read from GitHub; null when it
 // can't be read.
+// Why a screens issue can't be added or started for its `## Data` section (issue #136), or null.
+// Each `on main:` path is looked up on origin/<main> as GitHub has it now (fetched once, as the
+// stages are read since #73), never in the installed checkout's working tree; each `Needs: #<n>`
+// must be an issue (`gh issue view`), and not this one. The needs are only checked, not waited on.
+export function screensDataProblem(issue, body) {
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  let fetched = null;
+  const onMain = (path) => {
+    if (fetched === null) {
+      try {
+        git("fetch", "-q", "origin", P.mainBranch);
+        fetched = true;
+      } catch (err) {
+        const why =
+          String(err.stderr ?? err.message)
+            .trim()
+            .split("\n")
+            .at(-1) || "unknown error";
+        throw new Error(`git fetch origin ${P.mainBranch} failed: ${why}`);
+      }
+    }
+    try {
+      return (
+        git(
+          "cat-file",
+          "-t",
+          `refs/remotes/origin/${P.mainBranch}:${path}`,
+        ).trim() === "blob"
+      );
+    } catch {
+      return false;
+    }
+  };
+  const issueExists = (n) => {
+    try {
+      const x = JSON.parse(
+        gh(["issue", "view", String(n), "--json", "number"]),
+      );
+      return (
+        !!x &&
+        typeof x === "object" &&
+        (x.number === undefined || Number(x.number) === n)
+      );
+    } catch {
+      return false;
+    }
+  };
+  return dataProblem(issue, body, {
+    onMain,
+    issueExists,
+    mainBranch: P.mainBranch,
+  });
+}
+
 export function issueNeeds(issue) {
   try {
     const { body } = JSON.parse(
@@ -134,6 +202,69 @@ export function refreshNeeds(s, issues = null, useGh = true) {
   if (changed) save(s);
   return s;
 }
+
+// An issue's state on GitHub: "open", "closed", or null with the reason when GitHub can't be read.
+export function issueState(issue) {
+  try {
+    const { state } = JSON.parse(
+      gh(["issue", "view", String(issue), "--json", "state"]),
+    );
+    // Only a call that fails means GitHub can't be read: an issue not said to be closed is open.
+    return {
+      state: String(state ?? "").toUpperCase() === "CLOSED" ? "closed" : "open",
+      error: null,
+    };
+  } catch (err) {
+    return {
+      state: null,
+      error: String(err?.message ?? err).split("\n")[0],
+    };
+  }
+}
+
+// A queued item from an issue that is closed on GitHub has nothing left to build (issue #115):
+// it is dropped before it starts, with no workspace and (machine.mjs, troubles) no retro.
+// Gives { item } (dropped, or unchanged when the issue is open), or { error } when GitHub can't
+// be read, so the item stays queued and the caller says why. Other items are left alone.
+export function dropIfClosed(item) {
+  if (item.station !== "queued" || item.source?.issue === undefined)
+    return { item };
+  const n = item.source.issue;
+  const { state, error } = issueState(n);
+  if (!state)
+    return {
+      item,
+      error: `${item.id} stays queued: issue #${n} couldn't be read on GitHub, so whether it is closed isn't known (${error})`,
+    };
+  if (state === "open") return { item };
+  return {
+    item: apply(item, { type: "drop", detail: `#${n} is already closed` }),
+  };
+}
+
+// What a stage-step item waits on by its spec as the stages say now (issue #43), in the owner's
+// words ("waits on 39.4"), or null: when it isn't a stage step, its spec needs nothing unbuilt, or
+// the stages weren't read (nothing is moved on a failed fetch).
+export function specWaits(item, stages = needsStages()) {
+  if (item.source?.stage === undefined || stages === null) return null;
+  return waitsOn(
+    stepNeeds(stages, item.source.stage, item.source.step),
+    stages,
+  );
+}
+
+// A stage step's spec as an item keeps it (issue #43): its words and needs when it was added, so
+// feed can tell when a dropped step's spec has changed since.
+export function stepSpec(stages, stage, step) {
+  const st = stepOf(stages, stage, step);
+  return {
+    text: st?.text ?? null,
+    needs: stepNeeds(stages, stage, step).map((n) => n.raw),
+  };
+}
+
+export const sameSpec = (a, b) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 export function factoryIssues() {
   try {

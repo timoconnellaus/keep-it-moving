@@ -54,7 +54,6 @@ export function Session({
             ]
           : [{ label: "Session" }]),
       ]}
-      wide
     >
       {(view) =>
         found ? (

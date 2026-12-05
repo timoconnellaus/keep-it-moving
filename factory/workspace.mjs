@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { P, ROOT, sh } from "./context.mjs";
 import { NOTES } from "./prompts.mjs";
 import { forget, isLive, readRecords, stopSession } from "./sessions.mjs";
+import { keepSessions } from "./times.mjs";
 import { engineHome, home, paths, shared } from "./store.mjs";
 
 // The first absolute "path" in Orca's JSON reply, wherever its shape puts it.
@@ -49,8 +50,10 @@ export function cleanUp(item) {
       return item;
     }
   }
-  for (const rec of readRecords(shared(), item.id).filter((r) => isLive(r)))
-    stopSession(rec);
+  const records = readRecords(shared(), item.id);
+  for (const rec of records.filter((r) => isLive(r))) stopSession(rec);
+  // Its sessions' time still counts in the measures (times.mjs).
+  keepSessions(shared(), item.id, records);
   forget(shared(), item.id);
   rmSync(paths.scenarios(item.id), { recursive: true, force: true });
   rmSync(join(shared(), "gates", item.id), { recursive: true, force: true });

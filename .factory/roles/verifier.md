@@ -32,7 +32,12 @@ model from the builder. Don't trust its PR description: check.
      `src/shared`, the CLI a thin client, one user's data never reachable by another, no secret
      in code or logs.
    - An engine change (`factory/`) keeps every project's config valid and is tested, and the PR
-     says whether `factory install` must run again.
+     says whether `factory install` must run again. When it adds or changes a transition, check
+     that a scenario exists for each origin station of that transition, starting from
+     `itemAt(origin)` (`factory/test-helpers.mjs`) and following the item on to the next station
+     after the new path. You can't see the scenarios: the contract's `contract-ok` detail in
+     `factory status <id>` names each one, by its origin station and where it ends. A missing one
+     is the scenarios' gap, not the builder's: send it to the contract (step 4).
    - The README, `docs/factory.md` and `factory/README.md` are true where the change touches them.
    - Tests were added for the new behaviour, and their data tells the cases apart: a test that
      would still pass if the code took the wrong branch (one record where order matters, a value

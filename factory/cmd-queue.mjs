@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { logSetting } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
-import { noRoom, open, print } from "./line.mjs";
+import { noRoom, open, print, waitForRoom } from "./line.mjs";
 import { FINISHED, newItem, order } from "./machine.mjs";
 import {
   looksLikeScreens,
@@ -14,14 +14,19 @@ import {
   unnamedOverlap,
 } from "./plan.mjs";
 import {
+  dropIfClosed,
   factoryIssues,
   issueItem,
   needsStages,
   readySteps,
+  readStages,
   refreshNeeds,
+  sameSpec,
+  screensDataProblem,
   stagePlan,
   stagesFromMain,
   stepId,
+  stepSpec,
 } from "./queue.mjs";
 import { load, paths, save, sessionsCap } from "./store.mjs";
 
@@ -126,6 +131,11 @@ export const queueCommands = {
           `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
         );
       const has = (name) => labels.some((l) => l.name === name);
+      // A screens issue says where each piece of data its page shows is (issue #136).
+      if (has("screens")) {
+        const problem = screensDataProblem(issue, body);
+        if (problem) throw new Error(problem);
+      }
       item = newItem({
         id: `i${issue}`,
         kind:
@@ -166,8 +176,16 @@ export const queueCommands = {
         builderModel: f.builder ?? P.models.roles.builder,
         builderPinned: typeof f.builder === "string",
       });
+      // The step's spec as it is now, so feed can tell when a dropped step's spec has changed
+      // (issue #43).
+      item.spec = stepSpec(readStages(), stage, step);
     }
-    if (s.items[item.id]) throw new Error(`${item.id} is already an item`);
+    const old = s.items[item.id];
+    // A dropped stage step that is ready again is added afresh, its old record kept under
+    // `previous` (issue #43); any other item already there is refused.
+    if (old && !(old.station === "dropped" && item.source?.stage !== undefined))
+      throw new Error(`${item.id} is already an item`);
+    if (old) item.previous = old;
     item.urgent = !!f.urgent;
     s.items[item.id] = item;
     save(s);
@@ -179,7 +197,8 @@ export const queueCommands = {
     if (s.line !== "running")
       return console.log(`The line is stopped (${s.line}). factory line run`);
     const full = noRoom(s);
-    if (full) return console.log(full);
+    // The next item's wait for room is its time waiting for a slot (times.mjs).
+    if (full) return (waitForRoom(s, full), console.log(full));
     refreshNeeds(s);
     const plan = stagePlan(s);
     const queued = open(s).filter((i) => i.station === "queued");
@@ -204,8 +223,14 @@ export const queueCommands = {
   feed(f) {
     const s = load();
     if (s.line !== "running")
-      return console.log(`The line is stopped (${s.line}).`);
+      return (
+        waitForRoom(s, null),
+        console.log(`The line is stopped (${s.line}).`)
+      );
     const full = noRoom(s);
+    // The next item's wait for room is its time waiting for a slot (times.mjs); with room, the
+    // wait (if any) ends now, as it starts.
+    waitForRoom(s, full);
     if (full) return console.log(full);
     // Open factory issues (bugs, the retros' factory fixes) go before stage steps. One that needs
     // a step not yet built waits (issue #48), queued or not, until the step is built.
@@ -218,15 +243,51 @@ export const queueCommands = {
     const sayWaiting = () => {
       for (const w of waiting) console.log(`${w} (not fed until then)`);
     };
-    let [item] = order(
+    // The first queued item in order whose issue is still open (issue #115): one whose issue was
+    // closed is dropped and the next is tried; one whose issue can't be read waits, with a line.
+    let item;
+    for (const next of order(
       open(s).filter((i) => i.station === "queued" && !plan.waits[i.id]),
       plan.ranking,
       plan.pulls,
-    );
+    )) {
+      if (f["no-gh"] || next.source?.issue === undefined) {
+        item = next;
+        break;
+      }
+      const { item: checked, error } = dropIfClosed(next);
+      if (error) {
+        console.log(`${error} (not fed until it can be)`);
+        continue;
+      }
+      if (checked === next) {
+        item = next;
+        break;
+      }
+      const why = checked.history.at(-1).detail;
+      if (f["dry-run"]) {
+        console.log(`would drop ${next.id}: ${why}`);
+        continue;
+      }
+      s.items[next.id] = checked;
+      save(s);
+      console.log(`dropped ${next.id}: ${why}`);
+    }
     if (!item) {
       const ranked = new Set(plan.ranking);
+      // A step not yet an item, or a dropped one whose spec (its words or needs) has changed
+      // since it was added (issue #43): that is added afresh, its old record kept under
+      // `previous`. A dropped step whose spec is the same, or wasn't recorded, stays dropped.
+      const changedDrop = (x) => {
+        const old = s.items[stepId(x.stage, x.step)];
+        return (
+          old?.station === "dropped" &&
+          !!old.spec &&
+          !sameSpec(old.spec, stepSpec(plan.stages, x.stage, x.step))
+        );
+      };
       const candidates = plan.ready
-        .filter((x) => !s.items[stepId(x.stage, x.step)])
+        .filter((x) => !s.items[stepId(x.stage, x.step)] || changedDrop(x))
         .filter(
           (x) =>
             ranked.has(x.stage) ||
@@ -245,7 +306,15 @@ export const queueCommands = {
             source: { stage: x.stage, step: x.step },
             builderModel: P.models.roles.builder,
           }),
-        );
+        )
+        .map((item) => {
+          const old = s.items[item.id];
+          return {
+            ...item,
+            spec: stepSpec(plan.stages, item.source.stage, item.source.step),
+            ...(old ? { previous: old } : {}),
+          };
+        });
       const issues = (openIssues ?? [])
         .filter((x) => !s.items[`i${x.issue}`])
         .filter((x) => !plan.waits[`i${x.issue}`])
@@ -266,7 +335,8 @@ export const queueCommands = {
       if (f["dry-run"])
         return console.log(`would start ${item.id}: ${item.title}`);
     }
-    commands.start({ _: [item.id] });
+    // With --no-gh the issue wasn't checked here, and start doesn't check it either.
+    commands.start({ _: [item.id], "no-gh": f["no-gh"] });
   },
 
   // How many items this project works at once: `factory parallel 10`. Every project together

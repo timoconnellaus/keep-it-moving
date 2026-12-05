@@ -11,7 +11,10 @@ locally, in Orca, on the owner's Claude subscription, and kim is where the owner
 ([`docs/factory.md`](../docs/factory.md) is kim's side of the contract).
 
 It is plain Node (22 or later), with no dependencies, and is not part of the published `kim`
-package. Its tests: `npm run test:factory`.
+package. Its tests: `npm run test:factory`. A test that needs an item at a station, as a real
+item is there (its project, workspace, branch, PR, origin, verdict and hidden scenarios), starts
+from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
+`factory` command.
 
 ## Using it
 
@@ -42,6 +45,12 @@ package. Its tests: `npm run test:factory`.
    the agent's plist to `~/Library/LaunchAgents/` and prints the `launchctl` commands that load
    it; it never loads one itself. To stop it, `launchctl bootout gui/$(id -u)/<label>`. To stop
    the line but keep the heartbeat, `factory line stop` (or stop it in kim).
+
+A stage step whose spec now needs a step not yet built goes back to queued, with no hold, before
+anything is built for it ("Items", issue #43). A queued item whose issue was closed on GitHub has nothing left to build: `reconcile`, `feed` and
+`start` drop it before it starts (history: `#<n> is already closed`), with no workspace, and feed
+starts the next queued item instead. When GitHub can't be read the item stays queued, with a line
+saying why.
 
 When an item merges or is dropped, the factory removes its Orca workspace and branch, and its
 hidden scenarios (merged, they are regression tests in the repo). Its brief, walkthroughs and
@@ -153,7 +162,7 @@ export default {
 | `docs.readme`                                  | the project's own factory rules, which every session reads first (the engine's own reach it as its role's digest, "Sessions")                                                                                                                                                                                                                                                                                                                                                                                                              | none                                                                                           |
 | `docs.roles`                                   | the folder of role briefs ("Roles")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `.factory/roles`                                                                               |
 | `models.ids`, `models.roles`                   | the model ids by name, and each role's model (`contract`, `designer`, `builder`, `design`, `ci-fixer`, `retro`). The builder's is a default: an item can name its own (`--builder`). The verifier is the other of `opus` and `fable` from the builder, unless `models.roles.verifier` names one. `judge` is the verifier's short session on a failed scenario run, and `reverify` its session on a CI fix after a reviewed build ("Verify").                                                                                               | opus, fable for design and the designer, sonnet for CI fixes and the re-verify; the judge opus |
-| `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the scenarios' commit; it must leave them passing the project's `lint`, so a fixer such as `biome check --write`, not a formatter alone that leaves imports unsorted).                                                                                                                                                               | none                                                                                           |
+| `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the stored scenarios at `contract-ok` and on the scenarios' commit, where failing holds the item; it must leave them passing the project's `lint`, so a fixer such as `biome check --write`, not a formatter alone that leaves imports unsorted).                                                                                    | none                                                                                           |
 | `scenarios.setup`                              | sets up the clean checkout a scenario run uses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `commands.install`                                                                             |
 | `scenarios.listTests`                          | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed                                                                                                                                                                                                                                                                                                                                                             | none                                                                                           |
 | `run`                                          | what `factory run <name>` may run: `{ run: [command, ...args], slot }`. A command with a `slot` waits for one in that pool ("Slots and sessions"), in a session and in a scenario run, and the guard refuses running it directly in an item's workspace. `browser` is the old name: there `{ run, chromium }`, where `chromium` (true unless false) means `slot: "browser"`.                                                                                                                                                               | none                                                                                           |
@@ -255,7 +264,9 @@ workspace, and each role runs as a session tab in it, taking turns.
 
 **Order** (`factory next`, `factory queue`): bugs first, then factory fixes from a retro, then
 items the owner marks urgent, then stages in the owner's ranking (dragged into order in kim, or
-`factory rank 91 29 …`), then step number. The factory works `parallel` items at once
+`factory rank 91 29 …`), then step number. Items that tie on all that and came from issues go
+oldest issue (lowest number) first, whatever order GitHub lists them in, so a filed factory fix
+is never passed over by newer ones; a tied private brief keeps its place among them. The factory works `parallel` items at once
 (`factory parallel 10`), and every project on the machine together at most `sessions` (`factory
 sessions 20`): see "Slots and sessions". Two rules shape the ranking (`plan.mjs`, agreed
 2026-12-03):
@@ -301,6 +312,23 @@ and start, so an edited line counts. Feed and queue keep the open issues' needs 
 (`issueNeeds`), so next, status and kim's floor plan from them without asking GitHub; `feed
 --no-gh` asks GitHub nothing.
 
+**A stage step waits on what its spec needs now** (issue #43). A step's spec can gain a need
+after it became an item (the stage's page is edited on main). A queued stage-step item whose
+step needs a step not yet `built` waits as an issue with a `Needs:` line does: status, next and
+`factory queue` show "waits on 39.4", feed and start skip it, saying so, and once the step is
+built the next feed starts it. `reconcile` sends one at the contract with no PR (held or not)
+back to queued, with no hold (event `spec-waits`, its history saying "waits on 39.4"), so it
+asks the owner nothing and takes no place on the line, and closes its decision gate if one is
+open. A step past the contract, or with a PR, is left where it is, and when the stages weren't
+read reconcile moves none.
+
+An item added from a stage step (by `add` or `feed`) keeps the step's spec as it was then
+(`spec`: its words and needs). A dropped step comes back: `factory add 39.6` adds it afresh when
+it is ready (refused, as any step, when it isn't), and `feed` takes it as a candidate again once
+its spec has changed since it was added and it is ready in a ranked stage; one whose spec is the
+same (or was never recorded) stays dropped. Either way the new item keeps the old one's whole
+record under `previous`. Any other item already there is refused (`s39-6 is already an item`).
+
 `factory add issue` also refuses an engine item (`--kind factory`, or the `factory-fix` label
 with no `--kind`) whose title shares a word with the title of an unfinished item that came from an
 issue (`queued` through `merge`; not `deployable`, `done` or `dropped`), unless its body names that
@@ -310,6 +338,21 @@ factory, item, session, issue, when, only, with, that, from and into. It says, o
 `overlaps i49 (#49, at verify): shares "slot". Check each example against that item and
 origin/main, drop what it covers, then name #49 in the body.` It catches only overlaps that show
 in titles.
+
+**A screens issue says where its data is** (`plan.mjs`, `parseData` and `dataProblem`; issue
+#136). An issue labelled `screens` has a `## Data` section (to the next `## ` heading): one list
+item per piece of data its page shows, each ending either `on main: <repo path>` (bare or in
+backticks) or `Needs: #<n>`, the issue that will record it:
+`- station time — on main: factory/measures.mjs`, `- tokens by kind: Needs: #133`. Check main
+before writing `on main:`. `factory add issue` refuses it, adding nothing, when the section is
+missing or has no list items, a line ends in neither, an `on main:` path isn't a file on
+`origin/<mainBranch>` (fetched, as the stages are read: never the installed checkout's working
+tree), or a `Needs: #<n>` names no issue or the issue itself; it names every bad line and says to
+file the work that records the data as its own item first. `start` reads the issue again and
+refuses a queued screens item the same way, so it stays queued. A Data line's `Needs: #<n>` is
+only checked, not waited on, and is never read as a stage `Needs:` line (those start the line).
+The check proves every piece of data was accounted for and the named file exists, not that the
+file records that value: the contract still catches a wrong claim.
 
 ## Stations
 
@@ -379,6 +422,18 @@ this>"`, kept on the hold (`waiting.prevent`) and its history entry.
   stage). `factory status` and kim's snapshot (`waiting.behind`) list them; the rest of the line
   keeps moving.
 - **Measures** count holds per station and class, and returns per station ("Measures").
+- **Open PRs on the item's files** (issue #36, `open-prs.mjs`). When `built` or `fixed` brings an
+  item to verify, after the project's checks pass, the factory reads the item's changed files
+  (`git diff --name-only origin/<main>...HEAD` in its workspace, no fetch), the other open PRs
+  against main (`gh pr list`, leaving out the item's own) and each one's files with their change
+  type (`gh api repos/<repo>/pulls/<n>/files`; `gh pr list --json files` has none, and lists a
+  rename only by its new path). A PR that deletes or moves one of the item's files holds it at
+  verify as a product hold (`open-pr-overlap`), before any verifier starts: "PR #<n> deletes
+  <file>, which this item changes: wait for it, rebase onto its branch, or drop" ("moves <old>
+  (to <new>)" for a move; several PRs' parts joined). Carry on (`resolve`) launches the verifier.
+  A PR that only edits them (an edit removing lines included) is kept on the item
+  (`openOverlaps`) and named in the verifier's prompt ("Verify"). gh failing doesn't refuse the
+  event: it says "couldn't check the open PRs" and the item goes on unheld.
 
 **Wrong scenarios go back to the contract.** When the verifier or the CI fixer finds the hidden
 scenarios themselves wrong (they assert what the agreed examples never said, or don't typecheck),
@@ -395,6 +450,20 @@ only those files (and the package.json list, `scenarios.listTests`). After a `sc
 the scenarios are already in the PR, so the next verdict's commit changes only what the contract
 fixed, and takes out a scenario file the factory added before that the manifest no longer names
 (renamed or removed). The commit is checked before it is pushed.
+
+**The scenarios are formatted as the repo formats** (`commands.format`, issue #123): when the
+contract stores them, `contract-ok` formats each stored file at its place in the item's workspace
+(put back as it was afterwards) and stores the result, so the adopted copy is already tidy; the
+commit that adopts them formats them again. A format that exits non-zero or can't run (no
+node_modules, say) refuses `contract-ok` with its output, and at the adoption holds the item at
+verify as a factory problem, "the format step failed: <its output>", with the workspace put back
+and nothing committed.
+
+**Conflicts count only while unresolved** (issue #112). A PR that conflicts with main goes to the
+CI fixer, who merges main. The hold, "stuck: the PR conflicted with main 3 times", counts the
+conflicts in a row that no merge of main resolved: a `fixed` whose commits since the conflict's
+head (`conflictSha`) include a merge with a parent from `origin/<main>` starts the count again, so a
+busy main doesn't hold an item whose every conflict was resolved.
 
 ## Models
 
@@ -457,6 +526,40 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
 
 A project with no `checks.built` is unchanged.
 
+**The PR, too** (`pr-check.mjs`, issues #101 and #110). Before the project's checks, `built` and
+`fixed` read the item's PR once (`gh pr view <n> --json body,headRefOid`) and are refused, with
+nothing saved or launched, unless:
+
+- **its body's last non-empty line is exactly `Factory-Item: <id>`.** The refusal quotes the
+  trailer it found ("PR #87's body ends `Factory-Item: s39-8`, not `Factory-Item: i68`") or says
+  there is none, and says to write the body to a file of the session's own, `gh pr edit <n>
+--body-file <file>` and read it back. (i68 posted another project's body from the shared temp
+  folder.)
+- **its head is the event's commit** (the workspace's HEAD, or `--sha`). The refusal names both
+  commits and says to push, with github.com in the command's allowed domains. A head behind is read
+  again a few times, 2 s apart (`FACTORY_PR_RETRY_MS`), so GitHub can catch up after a push.
+
+gh failing doesn't refuse the event: it says "couldn't read PR #<n>" and the event goes on.
+`--skip-checks` doesn't skip this.
+
+## CI's Node
+
+A project names the Node major its CI uses in an `.nvmrc` at the root of its checkout (`22`, or
+`v22`), and its CI reads it (`actions/setup-node`'s `node-version-file: .nvmrc`), so one file says
+it for both (`node.mjs`). The engine finds the newest install of that major under
+`$NVM_DIR/versions/node/` (`~/.nvm` when `NVM_DIR` is unset), compared numerically, and uses it:
+
+- **A scenario run** reads the `.nvmrc` at the commit it checks out, and runs the setup, every
+  command and the walkthrough with that install's `bin` first on the PATH. The run's log's first
+  line names the version.
+- **The checks before built** run with it first on the PATH, in place of the engine's own Node.
+- **The builder's, verifier's and CI fixer's prompts** name it and its `bin` folder, with how to
+  run the tests on it (`PATH=<bin>:$PATH npm test`).
+
+When that major isn't installed, nothing runs on another Node: the run fails, or the checks refuse
+the event, saying `Node 22 isn't installed` and to run `nvm install 22`. A project with no
+`.nvmrc` is unchanged.
+
 ## Verify
 
 The contract session writes the item's scenarios to `<home>/scenarios/<item>/` with a
@@ -466,8 +569,10 @@ width in `screens.widths`). Each `to` carries the item's id in its file name
 (`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
 overwrites a file of the builder's: the run and the adoption after the verdict refuse, before
 changing anything, a `to` the build already has at its commit that isn't one of the item's own
-scenario files (adopted before). The runner checks out the commit in a fresh worktree under the home,
-sets it up (`scenarios.setup`), copies the scenarios in and runs the commands: a pass means "this
+scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
+so the builder renames it in its own session: nothing is saved or launched, the refusal names only
+the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
+sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands: a pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
 
@@ -482,7 +587,17 @@ role uses it.
 **The map of the work.** Beside it the contract writes `map.md`: the files to change, the existing
 pattern to copy (file:line), the tests to run and how, and the commands, from the code it read
 while writing the scenarios. Its text goes into the builder's prompt only, labelled a hint, not a
-rule, so the builder needn't explore the same code again. `contract-ok` goes without it.
+rule, so the builder needn't explore the same code again, and followed by: "Everything in the
+interface and the item is required, whether or not a hidden scenario checks it; nothing in the map
+makes any of it optional." `contract-ok` goes without a map, but is refused while a line of it calls
+work optional (`optionally`, `is optional`, `if time` or `nice to have`, case ignored; the bare word
+`optional`, as in an optional flag, passes), quoting the line: drop the word, or drop the behaviour
+from `interface.md` if the agreed examples don't ask for it.
+
+**Open PRs on the same files.** The verifier's prompt has a line for each other open PR that also
+edits the item's files when `built` or `fixed` brought it here ("Holds", open PRs): "PR #21 (open)
+also changes engine/shared.mjs: check this item's change still fits it." One that deletes or
+moves them held the item for the owner instead.
 
 **The engine runs the scenarios first.** No verifier session starts before the scenarios have run:
 whenever the item comes to verify (`built`, `fixed`, `contract-ok` back from a scenarios-wrong, a
@@ -529,7 +644,8 @@ The run's full log, every step, stays in the home (`runs/`), closed to the verif
   the owner; if it is one of the item's own scenarios, back to the contract (`scenarios-wrong`).
 - **No session changes its own Claude settings.**
 - **`factory` and `gh` run as plain commands**, which run outside the sandbox: a compound call
-  would run inside it and fail, so the guard refuses it with the reason.
+  would run inside it and fail, so the guard refuses it with the reason, adding that nothing in the
+  command ran, not even a file it would have written.
 - **A red main stops the line** (`factory line stop`).
 - **Browser and heavy work runs through the factory.** Chromium can't start in a session's
   sandbox (it registers a macOS service at launch), and many sessions running heavy tests at
@@ -638,7 +754,8 @@ Replay the fix against the commit that failed, to show it would have caught it. 
   itself, in a standing `factory-retro` workspace on main. It finds the root cause, opens the fix
   as an issue labelled `factory` and `factory-fix` (which the line takes before the next step),
   and records `factory retro <id> --cause <class> --issue <n> --fix "<the fix in words>"
---action '<json>'`. A clean item gets none.
+--action '<json>'`. A clean item gets none, and so does one dropped before it started (its
+  issue closed while it was queued) with no other trouble.
 - **A fix the owner can apply:** `--action` is a structured fix, JSON: `{"kind":"slots",
 "pool":"browser","to":3}` when more slots would have helped, or `{"kind":"issue","number":140}`
   naming the factory-fix issue it filed. Anything else is refused and the retro isn't recorded;
@@ -690,6 +807,27 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **Holds and returns:** every item's holds, per station and class, and its returns, per station
   (over every item in the state, since a held item isn't merged), so changes to the factory can be
   judged by them.
+- **Time at each station:** every item's time at each station (from the entry that brought it
+  there to the next, or to now), split four ways, per item and summed per station (`time` in
+  `factory measures --json`; one line per station in the text, in minutes):
+  - **waiting for the owner:** while a `product` hold (a gate included) is open there, as last
+    reclassed, to the next entry that isn't a `reclass`;
+  - **waiting for a slot:** the item's `slot` spans there: a scenario run or `factory run` waiting
+    in a slot pool, and the item that would start next (`queued`) while the line or the machine
+    has no room (`noRoom`; `feed`, `next` and the heartbeat keep `times/no-room.json`, which
+    item and since when, and record the wait when there is room again or another item is next);
+  - **working:** its `working` spans there (a scenario run, `factory run`, from when it had its
+    slot) and its sessions of that station, from `startedAt` to the earliest of `endedAt` (set by
+    the relay when its Claude exits), the item leaving the station, and now;
+  - **idle:** the rest, never below 0 (a `factory` or `spec` hold's time is idle).
+
+  Time at a finished station isn't counted. The spans are in the state folder,
+  `times/<item>.jsonl` (`times.mjs`), one line each, appended. A finished item's cleanup removes
+  its session records, so it keeps their station, `startedAt` and `endedAt` in
+  `times/<item>.sessions.json` first, and its sessions still count as working. The entry of the event that answers
+  a `product` hold (anything but `reclass`) carries `answerMs`, how long the owner took, and
+  `holdsOf` gives it on each answered hold.
+
 - **Tokens:** every recorded session's tokens (`sessions/<item>/*.json`, over every item in the
   state, merged or not; each transcript found as `transcriptOf` finds it, and counted once), by
   kind (input, cache write, cache read, output), by item, model (`opus`, `fable`, `sonnet`,
@@ -844,6 +982,7 @@ Hidden scenarios and private briefs never go to kim.
 | `store.mjs`                  | where things are, and the state file                                                                         |
 | `changes.mjs`                | the machine's change log (`changes.json`), the verdicts, and the retro fixes the owner applies from kim      |
 | `machine.mjs`                | the state machine: stations, events, limits, order                                                           |
+| `pr-check.mjs`               | the item's PR read at `built` and `fixed` (its trailer and head), and a merge of main since a conflict       |
 | `plan.mjs`                   | the stage ranking's rules                                                                                    |
 | `stages.mjs`                 | the stages read from the main branch, fetched, in the engine's own worktree                                  |
 | `scenarios.mjs`              | the scenario runner                                                                                          |
@@ -854,6 +993,7 @@ Hidden scenarios and private briefs never go to kim.
 | `sessions.mjs`               | the live sessions' records: one per item and station, stopping them, resuming a builder                      |
 | `digests/`                   | each role's digest of this README, in its prompt                                                             |
 | `measures.mjs`, `tokens.mjs` | the measures, and an item's tokens                                                                           |
+| `times.mjs`                  | an item's time spans (working, waiting for a slot) and each station's time split                             |
 | `models.mjs`                 | each station's model by the item's work, and the builder's advisor                                           |
 | `args.mjs`                   | the command line's flags                                                                                     |
 

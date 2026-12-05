@@ -2,111 +2,17 @@
 // scenarios-wrong from their item's workspace (the builder may not), and the contract session that
 // follows is told the finding in its prompt.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import { newItem } from "./machine.mjs";
+import { itemAt } from "./test-helpers.mjs";
 
-const FACTORY = join(import.meta.dirname, "factory.mjs");
 const FINDING =
   "scenario 4 asserts a `waiting.reason` wording the issue never agreed";
 
-const tmp = (name) => realpathSync(mkdtempSync(join(tmpdir(), `${name}-`)));
-
-// A project (a git repository with a config), its state with one item at `station`, and the
-// item's workspace folder.
-function setup(station, extra = {}) {
-  const base = tmp("i30-cli");
-  const root = join(base, "repo");
-  mkdirSync(join(root, ".factory"), { recursive: true });
-  writeFileSync(
-    join(root, ".factory", "config.mjs"),
-    `export default {
-  name: "thirty",
-  repo: "me/thirty",
-  paths: { state: ${JSON.stringify(join(base, "state"))}, home: ${JSON.stringify(join(base, ".home"))} },
-};
-`,
-  );
-  const git = (...a) => execFileSync("git", a, { cwd: root, stdio: "ignore" });
-  git("init", "-q", "-b", "main");
-  git(
-    "-c",
-    "user.email=f@x",
-    "-c",
-    "user.name=f",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "start",
-  );
-  const worktree = join(base, "workspace");
-  mkdirSync(worktree, { recursive: true });
-  const item = {
-    ...newItem({
-      id: "i30",
-      kind: "factory",
-      title: "Scenarios wrong",
-      source: { issue: 30 },
-    }),
-    station,
-    branch: "factory/i30",
-    worktree,
-    pr: 31,
-    ...extra,
-  };
-  // The contract's interface.md, which contract-ok needs (i63).
-  mkdirSync(join(base, ".home", "scenarios", "i30"), { recursive: true });
-  writeFileSync(
-    join(base, ".home", "scenarios", "i30", "interface.md"),
-    "# Interface\n\n- `app.run(input)` returns the result.\n",
-  );
-  mkdirSync(join(base, "state"), { recursive: true });
-  writeFileSync(
-    join(base, "state", "state.json"),
-    JSON.stringify(
-      {
-        version: 1,
-        items: { i30: item },
-        ranking: [],
-        line: "running",
-        parallel: 1,
-      },
-      null,
-      2,
-    ),
-  );
-  const env = {
-    ...process.env,
-    FACTORY_ENGINE_HOME: join(base, "engine"),
-    FACTORY_NO_RETRO: "1",
-  };
-  for (const k of [
-    "FACTORY_HOME",
-    "FACTORY_SHARED",
-    "FACTORY_PROJECT",
-    "FACTORY_REPO",
-  ])
-    delete env[k];
-  const factory = (cwd, ...args) =>
-    spawnSync(process.execPath, [FACTORY, ...args, "--project", root], {
-      cwd,
-      env,
-      encoding: "utf8",
-    });
-  const state = () =>
-    JSON.parse(readFileSync(join(base, "state", "state.json"), "utf8")).items
-      .i30;
-  return { base, root, worktree, factory, state };
+// A project with item i30 at `station`, as a real item is there (test-helpers.mjs), and its
+// `factory` command returning { status, stdout, stderr }.
+function setup(station) {
+  const p = itemAt(station, { id: "i30", item: { pr: 31 } });
+  return { ...p, base: p.dir, worktree: p.work, factory: p.run };
 }
 
 const sendWrong = (p, cwd = p.worktree, finding = FINDING) =>
@@ -135,10 +41,7 @@ test("1. Given an item at verify, when the verifier sends scenarios-wrong from i
 });
 
 test("2. Given an item at ci-fix, when the CI fixer sends scenarios-wrong from its workspace, then the item is at the contract", () => {
-  const p = setup("ci-fix", {
-    verdict: { sha: "b17263ea9d5c", model: "fable", at: "x" },
-    ciFixes: 1,
-  });
+  const p = setup("ci-fix");
   const r = sendWrong(p);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(p.state().station, "contract");

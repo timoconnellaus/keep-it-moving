@@ -78,8 +78,9 @@ function classOf(e) {
 }
 
 // The item's holds, oldest first, from its history: where each was raised, its class (as the
-// coordinator last reclassed it), the commit the item was at, and whether anything new arrived
-// after it (an answer, a merged fix, the owner's words).
+// coordinator last reclassed it), the commit the item was at, whether anything new arrived
+// after it (an answer, a merged fix, the owner's words), and for an answered product hold,
+// `answerMs`: how long the owner took.
 export function holdsOf(item) {
   const out = [];
   for (const h of item.history ?? []) {
@@ -95,7 +96,12 @@ export function holdsOf(item) {
       });
     else if (!out.length) continue;
     else if (h.event === "reclass" && h.class) out.at(-1).class = h.class;
-    else if (h.news) out.at(-1).news = true;
+    else {
+      if (h.news) out.at(-1).news = true;
+      // The entry that answered a product hold says how long the owner took (apply, answered).
+      if (typeof h.answerMs === "number" && out.at(-1).answerMs === undefined)
+        out.at(-1).answerMs = h.answerMs;
+    }
   }
   return out;
 }
@@ -250,10 +256,29 @@ export function apply(item, e) {
     isSha(e.sha) && e.type !== "merged" && item.head !== e.sha
       ? { ...item, head: e.sha }
       : item;
-  const next = transition(head, e);
+  const next = answered(item, e, transition(head, e));
   return item.verdict?.sha && !next.verdict
     ? { ...next, verified: item.verdict.sha }
     : next;
+}
+
+// An event that ends a product hold (anything but `reclass`: resolve, the owner's choices, a
+// gate's answer, drop) carries `answerMs` on its history entry: how long the owner took, from the
+// hold's entry to it.
+function answered(item, e, next) {
+  const w = item.waiting;
+  if (!w || ["reclass", "spec-waits"].includes(e.type) || next.waiting === w)
+    return next;
+  if ((w.class ?? "product") !== "product") return next;
+  const n = item.history?.length ?? 0;
+  const entry = next.history?.[n];
+  const held = [...(item.history ?? [])].reverse().find((h) => h.hold);
+  const from = Date.parse(held?.at ?? w.since ?? "");
+  const to = Date.parse(entry?.at ?? "");
+  if (!entry || !Number.isFinite(from) || !Number.isFinite(to)) return next;
+  const history = [...next.history];
+  history[n] = { ...entry, answerMs: Math.max(0, to - from) };
+  return { ...next, history };
 }
 
 // The event that last brought the item to verify (built, fixed, contract-ok, head-moved,
@@ -469,19 +494,27 @@ function transition(item, e) {
     }
 
     // The PR conflicts with main, so GitHub runs no CI on it: the CI fixer merges main and
-    // resolves it. Not a CI failure (main moved), so it has its own count.
+    // resolves it. Not a CI failure (main moved), so it has its own count: the conflicts in a row
+    // that no merge of main has resolved (issue #112). A `fixed` that merged main starts it again,
+    // so a busy main doesn't hold an item whose every conflict was resolved. `conflictSha` is the
+    // PR's head at the conflict, from which the merge is looked for.
     case "conflict": {
       expect(item, "ci", "merge");
       const conflicts = (item.conflicts ?? 0) + 1;
+      const conflictSha = e.sha ?? item.conflictSha ?? null;
       if (conflicts > LIMITS.conflicts)
         return hold(
-          { ...item, conflicts },
+          { ...item, conflicts, conflictSha },
           `stuck: the PR conflicted with main ${LIMITS.conflicts} times`,
           "conflict",
           e.detail,
           { class: "factory" },
         );
-      return move(item, "ci-fix", "conflict", { conflicts, detail: e.detail });
+      return move(item, "ci-fix", "conflict", {
+        conflicts,
+        conflictSha,
+        detail: e.detail,
+      });
     }
 
     // No check has started on the PR for a long time (a workflow that never triggered, say):
@@ -500,7 +533,11 @@ function transition(item, e) {
         return move(item, "ci", "fixed", {
           detail: `a re-run of ${e.sha}, no new commit`,
         });
-      return move(item, "verify", "fixed", { verdict: null, detail: e.sha });
+      return move(item, "verify", "fixed", {
+        verdict: null,
+        detail: e.sha,
+        ...(e.mergedMain ? { conflicts: 0, conflictSha: null } : {}),
+      });
 
     case "head-moved":
       // Reconcile saw a new commit on the PR that the verdict doesn't cover.
@@ -574,6 +611,15 @@ function transition(item, e) {
         issues,
       });
     }
+
+    // Another open PR deletes or moves a file the item changes (open-prs.mjs, checked when
+    // `built` or `fixed` brings it to verify): held for the owner before the verifier starts,
+    // to wait for that PR, rebase onto it, or drop the item. `resolve` launches the verifier.
+    case "open-pr-overlap":
+      expect(item, "verify");
+      return hold(item, e.reason, "open-pr-overlap", e.detail, {
+        class: "product",
+      });
 
     // The coordinator classes a hold again (a "factory" hold that is really the owner's choice).
     case "reclass": {
@@ -671,6 +717,17 @@ function transition(item, e) {
     case "drop":
       return move(item, "dropped", "drop", { detail: e.detail });
 
+    // A stage step whose spec now needs a step not yet built (issue #43): back to queued (or kept
+    // there) with no hold, so it neither asks the owner nor takes a place on the line; the plan
+    // says what it waits on, and feed starts it once that is built. Only before anything is
+    // built for it: at the contract with no PR, or queued.
+    case "spec-waits":
+      if (!["queued", "contract"].includes(item.station) || item.pr)
+        throw new TransitionError(
+          `${item.id} is at ${item.station}${item.pr ? ` with PR #${item.pr}` : ""}: only a queued item, or one at the contract with no PR, goes back to wait`,
+        );
+      return move(item, "queued", "spec-waits", { detail: e.detail });
+
     default:
       throw new TransitionError(`unknown event ${e.type}`);
   }
@@ -679,7 +736,10 @@ function transition(item, e) {
 // Which item goes next: bugs, then factory fixes from a retro, then items marked urgent, then
 // stages in the owner's ranking (unranked stages after, by number), then step number. A step
 // another stage waits on (`pulls`, from plan.mjs) takes that stage's rank and goes before its
-// own steps.
+// own steps. Items that tie on all that and came from issues go oldest issue (lowest number)
+// first, whatever order they came in (`gh issue list` gives newest first), so a filed fix is
+// never passed over by newer ones. Items without an issue number (private briefs, steps) keep
+// their places among them.
 export function order(items, ranking = [], pulls = {}) {
   // A step pulled for an issue (its pull is "#<n>", plan.mjs) goes before every ranked stage.
   const pos = (stage) =>
@@ -708,13 +768,31 @@ export function order(items, ranking = [], pulls = {}) {
       i.source?.step ?? 0,
     ];
   };
-  return [...items].sort((a, b) => {
-    const ra = rank(a);
-    const rb = rank(b);
+  const cmp = (ra, rb) => {
     for (let k = 0; k < ra.length; k++)
       if (ra[k] !== rb[k]) return ra[k] - rb[k];
     return 0;
-  });
+  };
+  const sorted = [...items]
+    .map((item) => ({ item, r: rank(item) }))
+    .sort((a, b) => cmp(a.r, b.r));
+  // Within each run of ties, the issue items are put in issue order in the places issue items
+  // held; the rest (private briefs, steps) keep their places. A pairwise tiebreak can't do this:
+  // it would not be transitive once an issue-less item sits between two issue items.
+  for (let start = 0; start < sorted.length;) {
+    let end = start + 1;
+    while (end < sorted.length && cmp(sorted[start].r, sorted[end].r) === 0)
+      end++;
+    const slots = [];
+    for (let k = start; k < end; k++)
+      if (sorted[k].item.source?.issue !== undefined) slots.push(k);
+    const byIssue = slots
+      .map((k) => sorted[k])
+      .sort((a, b) => a.item.source.issue - b.item.source.issue);
+    slots.forEach((k, n) => (sorted[k] = byIssue[n]));
+    start = end;
+  }
+  return sorted.map((x) => x.item);
 }
 
 // What a session in an item's workspace may do, from the item's station. Only the contract
@@ -761,7 +839,9 @@ export function troubles(item) {
       : "",
     seen("blocked") ? `a session was blocked ${seen("blocked")} time(s)` : "",
     seen("contract-drift") ? "the contract drifted from the spec" : "",
-    item.station === "dropped" ? "the item was dropped" : "",
+    // An item dropped before it started (its issue closed while it was queued) cost nothing, so
+    // the drop alone is no trouble (issue #115).
+    item.station === "dropped" && seen("start") ? "the item was dropped" : "",
   ].filter(Boolean);
 }
 

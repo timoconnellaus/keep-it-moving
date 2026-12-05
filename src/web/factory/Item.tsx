@@ -55,7 +55,6 @@ export function Item({ factory, item }: { factory: string; item: string }) {
       page={page}
       title={`${item} history`}
       crumbs={[...(page.view ? [floorCrumb(page.view)] : []), { label: item }]}
-      wide
     >
       {(view) => {
         if (!view.state) return <NoState />;

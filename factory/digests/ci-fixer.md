@@ -7,3 +7,5 @@
   scenarios is `scenarios-wrong --detail "…"` (back to the contract); any other is `blocked`.
 - `factory event <id> fixed` takes your commit from HEAD, runs the project's checks first (a
   failure refuses it: fix, commit, send again), and sends the item back to verify.
+- Run the tests on CI's Node: when the project has an `.nvmrc`, your prompt names its install and
+  how to put it first on the PATH (`PATH=<bin>:$PATH npm test`); the checks use it too.

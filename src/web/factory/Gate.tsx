@@ -46,7 +46,6 @@ export function Gate({ factory, gate }: { factory: string; gate: string }) {
       page={page}
       title={`${GATE_NAMES[found?.type ?? "video"]} gate`}
       crumbs={[...(page.view ? [floorCrumb(page.view)] : []), { label }]}
-      wide
     >
       {(view) => {
         if (!view.state) return <NoState />;

@@ -6,10 +6,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gh, P, ROOT, sh } from "./context.mjs";
 import { deploy } from "./deploy.mjs";
+import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { sweepSessions } from "./launch.mjs";
-import { launchMoved, noRoom, open, print } from "./line.mjs";
+import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
 import { apply, closeComment } from "./machine.mjs";
+import { dropIfClosed, specWaits, stagesFromMain } from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, save, shared } from "./store.mjs";
 
@@ -59,6 +61,7 @@ export const heartbeatCommands = {
         )
           next = apply(next, {
             type: "conflict",
+            sha: pr.headRefOid,
             detail: `the PR conflicts with ${P.mainBranch}, so CI can't run: merge origin/${P.mainBranch} and resolve it`,
           });
         else if (next.station === "ci" && !next.waiting) {
@@ -91,6 +94,48 @@ export const heartbeatCommands = {
       if (next !== item) {
         s.items[item.id] = next;
         console.log(print(next));
+      }
+    }
+    // A queued item whose issue was closed on GitHub is dropped before it starts (issue #115);
+    // when GitHub can't be read it stays queued, and the line says why.
+    for (const item of open(s).filter(
+      (i) => i.station === "queued" && i.source?.issue !== undefined,
+    )) {
+      const { item: next, error } = dropIfClosed(item);
+      if (error) console.error(error);
+      if (next !== item) {
+        s.items[item.id] = next;
+        console.log(print(next));
+      }
+    }
+    // A stage step whose spec now needs a step not yet built (issue #43) goes back to queued, or
+    // stays there, with no hold: nothing for the owner to decide, no place on the line, and its
+    // decision gate (if one is open) closed. Only before anything is built for it (queued, or at
+    // the contract with no PR), and only when the stages were read: a failed fetch moves nothing.
+    if (P.stages && !stagesFromMain().error) {
+      for (const item of open(s).filter(
+        (i) =>
+          i.source?.stage !== undefined &&
+          (i.station === "queued" || (i.station === "contract" && !i.pr)),
+      )) {
+        const waits = specWaits(item);
+        if (!waits) continue;
+        const last = item.history?.at(-1);
+        if (
+          item.station === "queued" &&
+          !item.waiting &&
+          last?.event === "spec-waits" &&
+          last.detail === waits
+        )
+          continue; // already says so
+        let next = apply(item, { type: "spec-waits", detail: waits });
+        const gate = s.gates?.[item.gate];
+        if (gate?.status === "open") {
+          s.gates[gate.id] = closeGate(gate, new Date().toISOString());
+          next = { ...next, gate: null };
+        }
+        s.items[item.id] = next;
+        console.log(print(next, waits));
       }
     }
     // A factory fault waits on its fix: when every issue it is linked to is closed, the item
@@ -185,7 +230,12 @@ export const heartbeatCommands = {
         for (let room = 0; room < 100; room++) {
           const s = load();
           const busy = open(s).filter((i) => i.station !== "queued").length;
-          if (s.line !== "running" || noRoom(s)) break;
+          const full = s.line === "running" ? noRoom(s) : null;
+          if (s.line !== "running" || full) {
+            // The next item's wait for room is its time waiting for a slot (times.mjs).
+            waitForRoom(s, full);
+            break;
+          }
           const before = Object.keys(s.items).length;
           step("feed");
           const after = load();

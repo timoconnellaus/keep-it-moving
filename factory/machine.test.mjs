@@ -177,6 +177,51 @@ test("order: bugs, factory fixes, urgent, the owner's ranking, then stage number
   );
 });
 
+test("order: issues that tie go oldest issue first, whatever order they came in", () => {
+  const mk = (n, kind, urgent = false) => ({
+    ...newItem({ id: `i${n}`, kind, title: `i${n}`, source: { issue: n } }),
+    urgent,
+  });
+  const items = [
+    mk(160, "change"),
+    mk(158, "factory"),
+    mk(157, "change"),
+    mk(155, "factory"),
+    mk(159, "bug"),
+    mk(150, "change", true),
+    mk(154, "bug"),
+    mk(149, "change"),
+  ];
+  assert.deepEqual(
+    order(items).map((i) => i.id),
+    ["i154", "i159", "i155", "i158", "i150", "i149", "i157", "i160"],
+  );
+  assert.deepEqual(
+    order([...items].reverse()).map((i) => i.id),
+    ["i154", "i159", "i155", "i158", "i150", "i149", "i157", "i160"],
+  );
+});
+
+test("order: a private brief tied among issues doesn't let a newer issue go first", () => {
+  const issue = (n) =>
+    newItem({
+      id: `i${n}`,
+      kind: "factory",
+      title: `i${n}`,
+      source: { issue: n },
+    });
+  const brief = (id) =>
+    newItem({ id, kind: "factory", title: id, source: { brief: true } });
+  const ids = (xs) => order(xs).map((i) => i.id);
+  assert.deepEqual(ids([issue(5), brief("p1"), issue(3)]), ["i3", "p1", "i5"]);
+  assert.deepEqual(ids([issue(3), brief("p1"), issue(5)]), ["i3", "p1", "i5"]);
+  const many = [issue(9), brief("p1"), issue(7), brief("p2"), issue(3)];
+  assert.deepEqual(ids(many), ["i3", "p1", "i7", "p2", "i9"]);
+  assert.deepEqual(ids([...many].reverse()), ["i3", "p2", "i7", "p1", "i9"]);
+  const issues = ids(many).filter((id) => id.startsWith("i"));
+  assert.deepEqual(issues, ["i3", "i7", "i9"]);
+});
+
 test("role follows the station", () => {
   assert.equal(role({ station: "contract" }), "contract");
   assert.equal(role({ station: "build" }), "builder");
@@ -492,4 +537,59 @@ test("CI fix rounds: after the limit without CI passing, no next fixer; CI passi
   );
   assert.equal(passed.ciRounds, 0);
   assert.equal(passed.ciFixes, 1);
+});
+
+test("an item dropped before it started has no troubles; one dropped after it started, or blocked while queued, has them", () => {
+  const queued = newItem({
+    id: "i93",
+    kind: "bug",
+    title: "A bug",
+    source: { issue: 93 },
+  });
+  const drop = { type: "drop", detail: "#93 is already closed" };
+  assert.deepEqual(troubles(run(queued, drop)), []);
+  assert.deepEqual(troubles(run(queued, "start", drop)), [
+    "the item was dropped",
+  ]);
+  const blocked = run(
+    queued,
+    { type: "blocked", class: "spec", detail: "unclear", summary: "unclear" },
+    drop,
+  );
+  assert.ok(
+    troubles(blocked).some((t) => t.startsWith("a session was blocked")),
+    String(troubles(blocked)),
+  );
+});
+
+test("spec-waits sends a stage step back to queued with no hold, from queued or from the contract without a PR", () => {
+  const detail = "waits on 39.4";
+  const queued = run(step(), { type: "spec-waits", detail });
+  assert.equal(queued.station, "queued");
+  assert.equal(queued.waiting, null);
+  assert.equal(queued.history.at(-1).event, "spec-waits");
+  assert.equal(queued.history.at(-1).detail, detail);
+  const held = run(step(), "start", {
+    type: "blocked",
+    class: "product",
+    detail: "which one?",
+    summary: "which one?",
+  });
+  assert.ok(held.waiting);
+  const back = run(held, { type: "spec-waits", detail });
+  assert.equal(back.station, "queued");
+  assert.equal(back.waiting, null);
+  assert.equal(back.history.at(-1).detail, detail);
+  assert.equal(back.history.at(-1).answerMs, undefined);
+  assert.throws(
+    () =>
+      run({ ...run(step(), "start"), pr: 12 }, { type: "spec-waits", detail }),
+    TransitionError,
+  );
+  const atBuild = run(step(), "start", { type: "contract-ok" });
+  assert.equal(atBuild.station, "build");
+  assert.throws(
+    () => run(atBuild, { type: "spec-waits", detail }),
+    TransitionError,
+  );
 });

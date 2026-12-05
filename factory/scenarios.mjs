@@ -39,8 +39,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WIDTHS } from "./gates.mjs";
 import { slotOf, slottedIn } from "./browser.mjs";
+import { projectNode } from "./node.mjs";
 import { takePoolSlot } from "./slots.mjs";
-import { home, paths } from "./store.mjs";
+import { home, paths, shared } from "./store.mjs";
+import { recordAtStation } from "./times.mjs";
 
 export function readManifest(id) {
   const file = join(paths.scenarios(id), "manifest.json");
@@ -92,7 +94,8 @@ export function interfaceText(id) {
 
 // The contract's map of the work (map.md beside interface.md): the files to change, the pattern to
 // copy (file:line), the tests to run and how, the commands. A hint for the builder, so it needn't
-// explore the code the contract already read; contract-ok goes without it. Null when missing or empty.
+// explore the code the contract already read; contract-ok goes without it, but not with one that
+// calls work optional (mapProblem). Null when missing or empty.
 export const mapFile = (id) => join(paths.scenarios(id), "map.md");
 export function mapText(id) {
   const file = mapFile(id);
@@ -107,6 +110,20 @@ export function interfaceProblem(id) {
   if (interfaceText(id)) return null;
   const file = interfaceFile(id);
   return `${file} ${existsSync(file) ? "is empty" : "is missing"}. Write interface.md beside the manifest: the interface the examples assume, which the builder and the verifier see (the scenarios stay hidden). Name each operation, route, component or command the examples call, with its inputs and outputs, in the project's own terms`;
+}
+
+// A map is a hint, so nothing in it may weaken the interface: a builder reads "optionally" and leaves
+// the work out (i161). The bare word "optional" describes fields and flags, so it passes.
+const OPTIONAL_WORK = /\b(optionally|is optional|if time|nice to have)/i;
+
+// Why contract-ok can't go yet for what the map says, as a sentence for the contract; null when no
+// line of it calls work optional.
+export function mapProblem(id) {
+  const line = mapText(id)
+    ?.split(/\r?\n/)
+    .find((l) => OPTIONAL_WORK.test(l));
+  if (!line) return null;
+  return `${mapFile(id)} calls work optional: "${line.trim()}". The builder reads the map, and everything in interface.md is required; drop the word, or drop the behaviour from the interface if the agreed examples don't ask for it`;
 }
 
 // The files an earlier adoption committed (its commit's message is the factory's), so a second run
@@ -153,10 +170,17 @@ export function overwriteRefusal(id, sha, files) {
   return `refused: ${files.join(", ")} ${files.length > 1 ? "are" : "is"} already in the build at ${sha.slice(0, 12)} and ${files.length > 1 ? "aren't" : "isn't"} one of ${id}'s scenario files, so adding the scenarios would overwrite the builder's file. Nothing was changed: the contract names each scenario's file factory-${id} and sends contract-ok again`;
 }
 
+// The same finding at `built` or `fixed`, worded for the session that can rename its file. It
+// names only files the build already has.
+export function reservedRefusal(id, type, files) {
+  return `refused: ${files.join(", ")}: names carrying factory-${id} are reserved for the factory's scenarios; rename your file, commit and send ${type} again`;
+}
+
 // `ports` is the project's (its config): the variable its e2e reads its port from, and where
 // the scenario runs' ports start. A run takes one at random, clear of the browser slots' ports.
 // Returns the command's whole output, and its exit (a signal's name when one stopped it).
-function run(cmd, cwd, logFile, ports = null) {
+// `bin` (the checkout's `.nvmrc` Node, node.mjs) goes first on the PATH when there is one.
+function run(cmd, cwd, logFile, ports = null, bin = null) {
   const port = ports
     ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
     : {};
@@ -170,7 +194,12 @@ function run(cmd, cwd, logFile, ports = null) {
     r = spawnSync("sh", ["-c", cmd], {
       cwd,
       stdio: ["ignore", fd, fd],
-      env: { ...process.env, CI: "1", ...port },
+      env: {
+        ...process.env,
+        CI: "1",
+        ...port,
+        ...(bin ? { PATH: `${bin}:${process.env.PATH ?? ""}` } : {}),
+      },
     });
   } finally {
     closeSync(fd);
@@ -232,16 +261,48 @@ export function runScenarios({
     cwd: repoRoot,
     stdio: "ignore",
   });
+  // CI's Node (node.mjs): the checkout's `.nvmrc` names it, and every step runs with its `bin`
+  // first on the PATH; the log's first line says which. When it isn't installed, nothing runs.
+  const node = projectNode(dir);
+  if (node?.bin)
+    writeFileSync(
+      log,
+      `Node ${node.version} (.nvmrc: ${node.major}), ${node.bin}\n`,
+    );
   let passed = false;
   let videos = null;
   // The step that failed, with its whole output: every failing test's name and message is in it,
   // however many there are (s89-5's verifier saw only the last 40 lines of the log).
   let failure = null;
   const whole = !slotsNamed(commands);
-  const step = (cmd, pool = whole ? null : stepPool(cmd, commands)) => {
-    const slot = pool ? takePoolSlot(pool, { label: `${id} scenarios` }) : null;
+  // The item's time (times.mjs): each wait for a slot is a `slot` span; the run around them is
+  // working time, from its first slot (or its start) to its end.
+  let workFrom = new Date().toISOString();
+  let worked = false;
+  const stateDir = (() => {
     try {
-      const r = run(cmd, dir, log, ports);
+      return shared();
+    } catch {
+      return null;
+    }
+  })();
+  const takeTimed = (pool) => {
+    const asked = new Date().toISOString();
+    if (worked) recordAtStation(stateDir, id, "working", workFrom, asked);
+    const slot = takePoolSlot(pool, { label: `${id} scenarios` });
+    if (slot.waited)
+      recordAtStation(stateDir, id, "slot", slot.waitedFrom ?? asked, slot.at, {
+        pool,
+        run: "scenarios",
+      });
+    if (worked || slot.waited) workFrom = slot.at ?? new Date().toISOString();
+    return slot;
+  };
+  const step = (cmd, pool = whole ? null : stepPool(cmd, commands)) => {
+    const slot = pool ? takeTimed(pool) : null;
+    worked = true;
+    try {
+      const r = run(cmd, dir, log, ports, node?.bin ?? null);
       if (!r.ok)
         failure = { command: r.command, exit: r.exit, output: r.output };
       return r.ok;
@@ -250,12 +311,18 @@ export function runScenarios({
     }
   };
   // A project that names no slotted command: the whole run holds a browser slot, as before.
-  const slot = whole
-    ? takePoolSlot("browser", { label: `${id} scenarios` })
-    : null;
+  const slot = whole ? takeTimed("browser") : null;
   try {
+    if (node?.missing) {
+      failure = {
+        command: `Node ${node.major} (the checkout's .nvmrc)`,
+        exit: "none",
+        output: node.missing,
+      };
+      writeFileSync(log, `${node.missing}\n`);
+    }
     // A clean checkout: set it up the way a contributor would.
-    passed = setup ? step(setup) : true;
+    passed = node?.missing ? false : setup ? step(setup) : true;
     for (const f of manifest.files) {
       const to = join(dir, f.to);
       mkdirSync(dirname(to), { recursive: true });
@@ -274,6 +341,16 @@ export function runScenarios({
     }
   } finally {
     slot?.release();
+    recordAtStation(
+      stateDir,
+      id,
+      "working",
+      workFrom,
+      new Date().toISOString(),
+      {
+        run: "scenarios",
+      },
+    );
     if (!keep)
       execFileSync("git", ["worktree", "remove", "--force", dir], {
         cwd: repoRoot,

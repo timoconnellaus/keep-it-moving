@@ -1,112 +1,23 @@
 // Issue #30, through the factory command: who may send scenarios-wrong, what the contract's
 // prompt says, and where contract-ok sends the item after it.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { newItem } from "./machine.mjs";
+import { itemAt } from "./test-helpers.mjs";
 
-const FACTORY = join(import.meta.dirname, "factory.mjs");
-const SHA = "b17263ea9d5c";
 const FINDING = "scenario 3 asserts a status field the examples never agreed";
 
-// A project with one item at `station`, its workspace a folder the item names.
-function project(station, extra = {}) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "scenarios-wrong-")));
-  const root = join(dir, "repo");
-  const work = join(dir, "work");
-  mkdirSync(join(root, ".factory", "roles"), { recursive: true });
-  mkdirSync(work);
-  writeFileSync(
-    join(root, ".factory", "config.mjs"),
-    `export default {
-  name: "sw",
-  repo: "me/sw",
-  paths: { state: ${JSON.stringify(join(dir, "state"))}, home: ${JSON.stringify(join(dir, "hidden"))} },
-};
-`,
-  );
-  writeFileSync(
-    join(root, ".factory", "roles", "contract.md"),
-    "# Role: contract\n",
-  );
-  const git = (...a) => execFileSync("git", a, { cwd: root, stdio: "ignore" });
-  git("init", "-q", "-b", "main");
-  git(
-    "-c",
-    "user.email=f@x",
-    "-c",
-    "user.name=f",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "start",
-  );
-  const item = {
-    ...newItem({
-      id: "i30",
-      kind: "factory",
-      title: "Scenarios wrong",
-      source: { issue: 30 },
-    }),
-    station,
-    worktree: work,
-    branch: "factory/i30",
-    pr: 31,
-    ...extra,
-  };
-  // The contract's interface.md, which contract-ok needs (i63).
-  mkdirSync(join(dir, "hidden", "scenarios", "i30"), { recursive: true });
-  writeFileSync(
-    join(dir, "hidden", "scenarios", "i30", "interface.md"),
-    "# Interface\n\n- `app.run(input)` returns the result.\n",
-  );
-  mkdirSync(join(dir, "state"), { recursive: true });
-  writeFileSync(
-    join(dir, "state", "state.json"),
-    JSON.stringify({ items: { i30: item } }),
-  );
-  const env = { ...process.env };
-  for (const k of Object.keys(env)) if (k.startsWith("FACTORY_")) delete env[k];
-  Object.assign(env, {
-    FACTORY_PROJECT: root,
-    FACTORY_ENGINE_HOME: join(dir, "engine"),
-    FACTORY_NO_RETRO: "1",
-  });
-  const factory = (cwd, ...args) =>
-    execFileSync(process.execPath, [FACTORY, ...args], {
-      cwd,
-      env,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
+// A project with item i30 at `station`, as a real item is there (test-helpers.mjs).
+function project(station, opts = {}) {
+  const p = itemAt(station, { id: "i30", ...opts, item: { pr: 31 } });
   const refused = (cwd, ...args) => {
-    try {
-      factory(cwd, ...args);
-    } catch (e) {
-      return String(e.stderr);
-    }
-    assert.fail(`factory ${args.join(" ")} was not refused`);
+    const r = p.run(cwd, ...args);
+    if (r.status === 0)
+      assert.fail(`factory ${args.join(" ")} was not refused`);
+    return r.stderr;
   };
-  const state = () =>
-    JSON.parse(readFileSync(join(dir, "state", "state.json"), "utf8")).items
-      .i30;
-  const save = (patch) => {
-    const file = join(dir, "state", "state.json");
-    const all = JSON.parse(readFileSync(file, "utf8"));
-    all.items.i30 = { ...all.items.i30, ...patch };
-    writeFileSync(file, JSON.stringify(all));
-  };
-  return { dir, root, work, factory, refused, state, save };
+  return { ...p, refused };
 }
 
 const send = [
@@ -129,10 +40,7 @@ test("the verifier may send scenarios-wrong: the item goes to the contract with 
 });
 
 test("the CI fixer may send scenarios-wrong", () => {
-  const p = project("ci-fix", {
-    ciFixes: 1,
-    verdict: { sha: SHA, model: "fable", at: "x" },
-  });
+  const p = project("ci-fix");
   p.factory(p.work, ...send);
   const i = p.state();
   assert.equal(i.station, "contract");
@@ -167,10 +75,7 @@ test("the contract's prompt carries the finding, and says the build stands", () 
 });
 
 test("from the CI fixer, the contract's prompt says the CI fixer found them wrong", () => {
-  const p = project("ci-fix", {
-    ciFixes: 1,
-    verdict: { sha: SHA, model: "fable", at: "x" },
-  });
+  const p = project("ci-fix");
   p.factory(p.work, ...send);
   const { args } = JSON.parse(p.factory(p.root, "launch", "i30", "--dry-run"));
   const prompt = args[args.indexOf("--prompt") + 1];
@@ -196,59 +101,17 @@ test("contract-ok from there returns to verify, not build", () => {
   assert.equal(i.bounces, 0);
 });
 
-// The workspace as a real clone with an origin, the two hidden scenarios already adopted into
-// the PR (as after the first verify-pass), and the item at ci-fix.
+// Item i30 at ci-fix with two hidden scenarios already adopted into the PR (as after the first
+// verify-pass), and the contract's fix driven on to ci: scenarios-wrong, contract-ok, a passing
+// scenario run at the PR's head, and verify-pass.
 function adopted(
   files = {
     "tests/factory-i30-a.test.js": "a1\n",
     "tests/factory-i30-b.test.js": "b1\n",
   },
 ) {
-  const p = project("ci-fix", { ciFixes: 1 });
-  const origin = join(p.dir, "origin.git");
-  const git = (...a) =>
-    execFileSync("git", a, { cwd: p.work, encoding: "utf8" }).trim();
-  execFileSync("git", ["init", "-q", "--bare", origin]);
-  git("init", "-q", "-b", "factory/i30");
-  git("config", "user.email", "f@x");
-  git("config", "user.name", "f");
-  git("remote", "add", "origin", origin);
-  writeFileSync(join(p.work, "app.js"), "built\n");
-  git("add", ".");
-  git("commit", "-q", "-m", "the build");
-  const hidden = join(p.dir, "hidden", "scenarios", "i30");
-  mkdirSync(join(p.work, "tests"), { recursive: true });
-  mkdirSync(hidden, { recursive: true });
-  const manifest = (names) =>
-    writeFileSync(
-      join(hidden, "manifest.json"),
-      JSON.stringify({
-        files: names.map((to) => ({ from: to.split("/").at(-1), to })),
-        commands: ["node --test tests"],
-      }),
-    );
-  const write = (to, text) => {
-    writeFileSync(join(hidden, to.split("/").at(-1)), text);
-  };
-  for (const [to, text] of Object.entries(files)) {
-    write(to, text);
-    writeFileSync(join(p.work, to), text);
-  }
-  manifest(Object.keys(files));
-  git("add", ".");
-  git(
-    "commit",
-    "-q",
-    "-m",
-    "Factory i30: the agreed scenarios as regression tests",
-  );
-  git("push", "-q", "origin", "HEAD");
-  const head = git("rev-parse", "HEAD");
-  p.save({
-    verdict: { sha: head, model: "fable", at: "x", scenariosAdded: true },
-    scenarioFiles: Object.keys(files),
-  });
-  // The contract's fix, contract-ok, a passing scenario run at the PR's head, and verify-pass.
+  const p = project("ci-fix", { files });
+  const head = p.head();
   const fixAndPass = () => {
     p.factory(p.work, ...send);
     p.factory(p.root, "event", "i30", "contract-ok", "--no-launch");
@@ -256,12 +119,15 @@ function adopted(
     p.save({ scenarioRun: { sha: head, passed: true } });
     p.factory(p.work, "event", "i30", "verify-pass", "--no-launch");
   };
-  const remoteHead = () =>
-    execFileSync("git", ["rev-parse", "factory/i30"], {
-      cwd: origin,
-      encoding: "utf8",
-    }).trim();
-  return { p, git, head, write, manifest, fixAndPass, remoteHead };
+  return {
+    p,
+    git: p.git,
+    head,
+    write: p.writeScenario,
+    manifest: p.manifest,
+    fixAndPass,
+    remoteHead: p.remoteHead,
+  };
 }
 
 test("a second adoption, after the contract fixes one of two scenarios, ends at ci with the verdict on the new commit", () => {

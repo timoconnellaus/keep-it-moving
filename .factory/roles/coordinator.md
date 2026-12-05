@@ -38,6 +38,14 @@ rules there are the factory's. If they conflict with anything in your memory, th
      comma-separated; `Needs: stage 89` for a whole stage). The factory holds it until those
      steps are built and feeds it then, so never drop and re-add it by hand. `factory add issue`
      refuses a step no spec has, and a Needs: line it can't read.
+   - **A `screens` issue** has a `## Data` section: one list item per piece of data its page
+     shows, each ending `on main: <repo path>` (where main records it) or `Needs: #<n>` (the
+     issue that will record it): `- station time — on main: factory/measures.mjs`,
+     `- tokens by kind: Needs: #133`. Check main before writing `on main:`; data main doesn't
+     record yet is filed as its own item first, and the line names it. `factory add issue` (and
+     `start`) refuses a screens issue with no section, a line with neither ending, a path not on
+     origin/main, or a `Needs:` naming no issue or the issue itself. It proves the file exists,
+     not that it records the value.
 
 ## Running the line
 

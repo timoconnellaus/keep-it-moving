@@ -77,6 +77,7 @@ const EVENTS = {
   reclass: ["Hold reclassed", "agent"],
   resolve: ["Dealt with", "owner"],
   drop: ["Dropped", "owner"],
+  "spec-waits": ["Waits for a step its spec needs", "engine"],
 };
 
 const MAX_HISTORY = 200;

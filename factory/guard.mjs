@@ -145,7 +145,7 @@ export function compoundCall(command) {
   const plain = /^\s*(factory|gh)\s/.test(bare) && !/[;&|<>`]|\$\(/.test(bare);
   return plain
     ? null
-    : "Run `factory` and `gh` as a plain command, on their own: no cd, pipe, redirect, `;`, `&&` or `$(...)`. Only a plain call runs outside the sandbox; this one would fail inside it. The commands already run in this workspace.";
+    : "Run `factory` and `gh` as a plain command, on their own: no cd, pipe, redirect, `;`, `&&` or `$(...)`. Only a plain call runs outside the sandbox; this one would fail inside it. The commands already run in this workspace. Nothing in this command ran, including any file it would have written.";
 }
 
 // A shell line that runs a slotted command directly (the config's `run`): the refusal, naming
