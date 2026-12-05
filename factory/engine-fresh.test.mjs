@@ -104,7 +104,7 @@ if (a[0] === "api" && a[1] === "graphql") {
   console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } }));
 } else if (a[0] === "issue" && a[1] === "view") {
   const n = a.slice(2).find((x, k, all) => String(Number(x)) === x && all[k - 1] !== "--repo");
-  console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body: ${JSON.stringify(withExamples(""))}, labels: [] }));
+  console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body: ${JSON.stringify(withExamples(""))}, labels: [{ name: "factory" }] }));
 } else console.log("[]");
 `,
   );

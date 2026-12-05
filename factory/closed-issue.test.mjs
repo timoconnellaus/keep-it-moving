@@ -31,7 +31,7 @@ const issueItem = (n, extra = {}) => ({
   ...extra,
 });
 
-// issues: { [n]: "OPEN" | "CLOSED" }; one not listed can't be read (gh fails). `ghDown` makes
+// issues: { [n]: "OPEN" | "CLOSED" | "OPEN-OFF" (open, its factory label taken off) }; one not listed can't be read (gh fails). `ghDown` makes
 // every gh call fail.
 function setup({ items = {}, issues = {}, ghDown = false, retro = false }) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "closed-")));
@@ -61,7 +61,8 @@ const issues = ${JSON.stringify(issues)};
 if (a[0] === "issue" && a[1] === "view") {
   const n = a.slice(2).find((x, k, all) => String(Number(x)) === x && all[k - 1] !== "--repo");
   if (!issues[n]) { console.error("could not resolve to an issue " + n); process.exit(1); }
-  console.log(JSON.stringify({ number: Number(n), state: issues[n], title: "Issue " + n, body: ${JSON.stringify(FIVE_EXAMPLES)}, labels: [] }));
+  const off = issues[n].endsWith("-OFF");
+  console.log(JSON.stringify({ number: Number(n), state: issues[n].replace("-OFF", ""), title: "Issue " + n, body: ${JSON.stringify(FIVE_EXAMPLES)}, labels: off ? [{ name: "bug" }] : [{ name: "factory" }] }));
 } else console.log("[]");
 `,
   );
@@ -221,4 +222,46 @@ test("start refuses when the issue can't be read, and the item stays queued", ()
   assert.match(out(r), /i93/);
   assert.equal(p.state().items.i93.station, "queued");
   assert.doesNotMatch(p.orcaCalls(), /worktree create/);
+});
+
+test("feed passes over an item whose issue was taken off the feed, says so, and starts the next", () => {
+  const p = setup({
+    items: {
+      i93: issueItem(93, { urgent: true }),
+      i94: issueItem(94),
+    },
+    issues: { 93: "OPEN-OFF", 94: "OPEN" },
+  });
+  const r = p.factory("feed");
+  ok(r);
+  const s = p.state();
+  assert.equal(s.items.i93.station, "queued");
+  assert.equal(s.items.i93.waiting, null);
+  assert.match(out(r), /i93.*taken off the feed/);
+  assert.equal(s.items.i94.station, "contract", out(r));
+  assert.doesNotMatch(p.orcaCalls(), /factory-i93/);
+});
+
+test("start refuses an item whose issue was taken off the feed, and leaves it queued with no workspace", () => {
+  const p = setup({
+    items: { i93: issueItem(93) },
+    issues: { 93: "OPEN-OFF" },
+  });
+  const r = p.factory("start", "i93");
+  assert.notEqual(r.status, 0);
+  assert.match(out(r), /taken off the feed/);
+  const i = p.state().items.i93;
+  assert.equal(i.station, "queued");
+  assert.equal(i.worktree ?? null, null);
+  assert.doesNotMatch(p.orcaCalls(), /worktree create/);
+});
+
+test("reconcile leaves a queued item taken off the feed queued, with no event", () => {
+  const p = setup({
+    items: { i93: issueItem(93) },
+    issues: { 93: "OPEN-OFF" },
+  });
+  const before = p.state().items.i93;
+  ok(p.factory("reconcile"));
+  assert.deepEqual(p.state().items.i93, before);
 });
