@@ -1,11 +1,13 @@
 // Factory item i185: no write of the state may drop another's event, and an item whose station
-// needs a session but has none is held as a factory problem after two beats.
+// needs a session but has none is held as a factory problem once relaunching it (issue #127) has
+// been tried three times.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -17,6 +19,18 @@ import { load, save } from "./store.mjs";
 import { itemAt } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
+
+// The item's three relaunches (issue #127) tried, the last over 40 minutes ago.
+function spendRelaunches(p) {
+  const file = join(p.dir, "state", "state.json");
+  const s = JSON.parse(readFileSync(file, "utf8"));
+  s.items[p.id].noSession = {
+    ...s.items[p.id].noSession,
+    tries: 3,
+    lastTry: new Date(Date.now() - 41 * 60_000).toISOString(),
+  };
+  writeFileSync(file, JSON.stringify(s, null, 2));
+}
 
 // Stand-ins for gh and orca, so nothing here reaches GitHub or starts a chat. gh answers a PR
 // view from the file $FAKE_PR names (written once the test knows the head), and files an issue as
@@ -193,11 +207,12 @@ test(
 );
 
 test(
-  '3. An item at contract with no live session and no hold for two beats: held as factory, "no session at contract"',
+  '3. An item at contract with no live session and no hold, relaunched three times: held as factory, "no session at contract"',
   { timeout: 300_000 },
   () => {
     const p = itemAt("contract", { item: { pr: null } });
     beat(p);
+    spendRelaunches(p);
     beat(p);
     const item = p.state();
     assert.equal(item.station, "contract");
@@ -220,7 +235,8 @@ test(
       null,
       "one beat without a session holds nothing",
     );
-    // The next beat, still with no session, does hold it.
+    // Once its relaunches are spent, the next beat, still with no session, does hold it.
+    spendRelaunches(p);
     beat(p);
     assert.match(p.state().waiting?.reason ?? "", /no session at contract/);
   },

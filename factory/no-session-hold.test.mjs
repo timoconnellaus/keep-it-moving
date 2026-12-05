@@ -1,8 +1,9 @@
 // The heartbeat's no-session check (i185): an item at a station with a session, not held, with no
-// live session of its role, is noted at one beat and held as a factory problem at the next.
+// live session of its role, is noted at one beat and relaunched at the next (issue #127). No guard
+// is installed here, so a relaunch fails and the item is held as a factory problem at that beat.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -43,6 +44,17 @@ after(() => {
 const at = (station, item = {}) =>
   itemAt(station, { item: { pr: null, ...item } });
 const beat = (p) => p.factory(p.root, "reconcile");
+// The item's three relaunches (issue #127) tried, the last over 40 minutes ago.
+function spendRelaunches(p) {
+  const file = join(p.dir, "state", "state.json");
+  const s = JSON.parse(readFileSync(file, "utf8"));
+  s.items[p.id].noSession = {
+    ...s.items[p.id].noSession,
+    tries: 3,
+    lastTry: new Date(Date.now() - 41 * 60_000).toISOString(),
+  };
+  writeFileSync(file, JSON.stringify(s, null, 2));
+}
 const holds = (p) =>
   p.state().history.filter((h) => h.event === "blocked").length;
 
@@ -103,6 +115,7 @@ test("an item already held keeps its hold, and one at ci is never held by the ch
 test("a failure to file the fix issue still holds the item, and the reconcile succeeds", () => {
   const p = at("build");
   beat(p);
+  spendRelaunches(p);
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   try {
     beat(p);
@@ -114,7 +127,7 @@ test("a failure to file the fix issue still holds the item, and the reconcile su
   assert.match(p.state().waiting.reason, /no session at build/);
 });
 
-test("an item at verify is not held while the engine's scenario run is alive, and is held once it is gone", () => {
+test("an item at verify is not held while the engine's scenario run is alive, and its run is relaunched once it is gone", () => {
   const p = at("verify");
   const mark = join(p.dir, "hidden", "runs", `${p.id}.verify-run.json`);
   mkdirSync(dirname(mark), { recursive: true });
@@ -124,7 +137,7 @@ test("an item at verify is not held while the engine's scenario run is alive, an
   assert.equal(p.state().waiting, null);
   assert.equal(p.state().noSession, undefined);
   assert.equal(holds(p), 0);
-  // The run's process is gone (a pid that has exited): two beats hold it.
+  // The run's process is gone (a pid that has exited): the second beat starts the run again.
   writeFileSync(
     mark,
     JSON.stringify({ pid: spawnSync(process.execPath, ["-e", ""]).pid }),
@@ -132,9 +145,12 @@ test("an item at verify is not held while the engine's scenario run is alive, an
   beat(p);
   assert.equal(p.state().waiting, null);
   beat(p);
-  assert.equal(p.state().waiting.class, "factory");
-  assert.match(p.state().waiting.reason, /no session at verify/);
-  assert.equal(holds(p), 1);
+  assert.equal(p.state().waiting, null);
+  assert.match(
+    p.state().history.findLast((h) => h.event === "relaunched")?.summary ?? "",
+    /nothing was running at verify/,
+  );
+  assert.equal(holds(p), 0);
 });
 
 test("a live session of another role does not keep an item from being held", () => {
