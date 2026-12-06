@@ -29,7 +29,10 @@
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
 //   verify-run <id> [--sha <sha>]   the engine's own scenario run at verify, before any verifier
 //                         session (launch starts it in the background; README, "Verify")
-//   reconcile             check every open item against GitHub
+//   reconcile             check every open item against GitHub; main's engine, when it differs
+//                         from the installed one, is checked in the background
+//   engine [--retest]     the installed engine against main's; --retest checks main's engine
+//                         again now (after a flaky failure, or a CI run again), logged in changes
 //   watch [--merge] [--feed] [--poll [--every <s>]]   the heartbeat: waits on kim's events (the
 //                         owner's decisions, ranking and line, GitHub's CI and merges) and
 //                         reconciles after each batch and every 30 minutes; --merge merges what is
