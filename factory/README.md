@@ -148,7 +148,8 @@ tests (<sha>): its CI failed: <jobs> (<run url>) …`, kim's line banner);
   - **CI can't say** (gh fails, no run, a cancelled run): the project's `commands.install`, then
     `npm run test:factory` with `CI=1`, there. A failing test file is run again alone, once, as a
     check before built is ("Checks before built"): passing alone, it is flaky and fails nothing.
-    Passing, the engine is installed as above; failing, the line stops naming the tests.
+    Passing, the engine is installed as above; failing, the line stops naming the tests. An
+    engine installed after a file passed alone is noted in the change log as `flaky`.
 
   While a check runs, each beat says so and starts no other; sessions still start, but no item
   counts as having lost its session until the check ends (the no-session table's
