@@ -355,9 +355,12 @@ export const heartbeatCommands = {
     // An issue item whose `factory` label was taken off is held where it is (issue #193), and
     // every live session of it stopped; put back, the hold ends and its station's session is
     // launched again. A queued one just stays queued (feed and start pass it over), and one whose
-    // labels can't be read is left as it is this beat.
+    // labels can't be read is left as it is this beat. One at retro is past its merge: its issue
+    // was closed then, so its labels say nothing about the feed and aren't read (issue #282).
     for (const item of open(s).filter(
-      (i) => i.station !== "queued" && i.source?.issue !== undefined,
+      (i) =>
+        !["queued", "retro"].includes(i.station) &&
+        i.source?.issue !== undefined,
     )) {
       const { onFeed, error } = feedLabel(item.source.issue);
       if (error) {

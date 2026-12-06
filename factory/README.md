@@ -82,7 +82,9 @@ stopped. Every launch of a station's session reads the label first too (a move s
 `reconcile` records `on-feed`: the hold ends (a hold the item had before comes back) and the
 station's session is launched again in the same workspace; at `ci` it just waits for CI. A queued
 item without the label stays queued: `feed` passes over it with a line and starts the next, and
-`start` refuses it. Drop a held item as any other (`factory event <id> drop`). A gh call that
+`start` refuses it. An item at `retro` is past its merge, its issue closed then: its labels
+aren't read and `off-feed` refuses it, so only its own "retro not recorded" hold can stop it. Drop
+a held item as any other (`factory event <id> drop`). A gh call that
 fails is "can't tell": nothing is recorded and no session starts on that pass; a launch it stopped
 is made by the next `reconcile`. Neither `off-feed` nor `on-feed` is a trouble (no retro) or a
 return.

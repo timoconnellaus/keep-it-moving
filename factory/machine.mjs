@@ -954,7 +954,8 @@ function transition(item, e) {
     // kept under the off-feed one and comes back with on-feed. Neither event is a trouble or a
     // return (troubles counts neither).
     case "off-feed": {
-      if (FINISHED.includes(item.station))
+      // At retro the item is past its merge and its issue closed: the feed no longer applies.
+      if (FINISHED.includes(item.station) || item.station === "retro")
         throw new TransitionError(`${item.id} is ${item.station}`);
       if (isOffFeed(item)) return item;
       const held = hold(item, OFF_FEED, "off-feed", e.detail, {

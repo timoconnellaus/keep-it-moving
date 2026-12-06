@@ -11,13 +11,15 @@ import { writeRecord } from "./sessions.mjs";
 import { itemAt } from "./test-helpers.mjs";
 
 // A fake gh and orca, first on the PATH of every factory command the tests run: gh files issue
-// #77 and logs its calls; anything else reads as nothing.
+// #77 and logs its calls; anything else reads as nothing. With NO_SESSION_CLOSED set, an issue
+// reads as closed with no labels, as an item's issue is once it has merged.
 const bin = mkdtempSync(join(tmpdir(), "no-session-bin-"));
 const log = join(bin, "gh.log");
 const GH = `#!/usr/bin/env node
 require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
 const a = process.argv.slice(2);
 if (a[0] === "issue" && a[1] === "create") process.stdout.write("https://github.com/me/p/issues/77\\n");
+else if (a[0] === "issue" && a[1] === "view" && process.env.NO_SESSION_CLOSED) process.stdout.write(JSON.stringify({ state: "CLOSED", labels: [] }));
 else if (a[0] === "issue" && a[1] === "view") process.stdout.write(JSON.stringify({ state: "OPEN" }));
 else process.stdout.write("[]");
 `;
@@ -263,4 +265,22 @@ test("a live retro session keeps an item at retro from being held", () => {
   beat(p);
   assert.equal(p.state().waiting, null);
   assert.equal(p.state().noSession, undefined);
+});
+
+test("an item at retro whose issue closed at the merge, with no factory label, is not taken off the feed, and is held as retro not recorded at the second beat", () => {
+  process.env.NO_SESSION_CLOSED = "1"; // read when the item's factory command is made
+  const p = atRetro();
+  try {
+    beat(p);
+    assert.equal(p.state().station, "retro");
+    assert.equal(p.state().waiting, null);
+    beat(p);
+    const item = p.state();
+    assert.equal(item.station, "retro");
+    assert.equal(item.waiting.class, "spec");
+    assert.match(item.waiting.reason, /retro not recorded/);
+    assert.ok(!item.history.some((h) => h.event === "off-feed"));
+  } finally {
+    delete process.env.NO_SESSION_CLOSED;
+  }
 });

@@ -70,6 +70,13 @@ test("the recorded retro moves the item from retro to done, or to deployable", (
   assert.throws(() => apply(at("merge"), { type: "retro-recorded" }));
 });
 
+test("an item at retro can't be taken off the feed: its issue closed at the merge", () => {
+  assert.throws(
+    () => apply(at("retro", { bounces: 1 }), { type: "off-feed" }),
+    /is retro/,
+  );
+});
+
 // --- `built` needs `Closes #<issue>` ---
 
 test("closesProblem asks an issue item's PR for a Closes line, and passes Part of", () => {
