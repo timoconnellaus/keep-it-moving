@@ -374,6 +374,17 @@ test("flaky under load", () => {
   );
   assert.equal(p.record().commit, main);
   assert.equal(p.state().line, "running");
+  const log = JSON.parse(
+    readFileSync(join(p.engineHome, "changes.json"), "utf8"),
+  );
+  const notes = log.changes.filter((c) => /flaky/.test(c.text));
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].kind, "engine");
+  assert.ok(notes[0].text.includes(main.slice(0, 7)), notes[0].text);
+  assert.ok(
+    notes[0].text.includes("checks/flaky.test.mjs: flaky under load"),
+    notes[0].text,
+  );
 });
 
 test("6, 7. factory engine --retest checks a failed main again and logs it; an engine installed by hand past main's clears the stop", () => {
