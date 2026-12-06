@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { doctorBeat } from "./cmd-heartbeat.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 import { checkState, countRefusal, FEED_REFUSALS } from "./doctor.mjs";
 import { apply, newItem } from "./machine.mjs";
 import { appendHistory, inOrder, mergeState, update } from "./store.mjs";
@@ -423,39 +424,29 @@ function project(items) {
   mkdirSync(join(base, "state"), { recursive: true });
   const file = join(base, "state", "state.json");
   writeFileSync(file, JSON.stringify(state(...items), null, 2));
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  const log = join(base, "gh.log");
-  writeFileSync(
-    join(bin, "gh"),
-    `#!${process.execPath}
-const args = process.argv.slice(2);
-require("node:fs").appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n");
-if (args[0] === "issue" && args[1] === "create") { console.log("https://github.com/me/doctor/issues/501"); process.exit(0); }
-if (args[0] === "issue" && args[1] === "list") { console.log("[]"); process.exit(0); }
-if (args[0] === "issue" && args[1] === "view") { console.log(JSON.stringify({ state: "OPEN", labels: [] })); process.exit(0); }
-console.log("[]");
-`,
-    { mode: 0o755 },
-  );
+  const fakes = fakeTools(base, {
+    gh: {
+      "": [],
+      "issue create": "https://github.com/me/doctor/issues/501",
+      "issue view": { state: "OPEN", labels: [] },
+    },
+  });
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith("FACTORY_")),
   );
   env.FACTORY_ENGINE_HOME = join(base, "engine");
-  env.PATH = `${bin}:${process.env.PATH}`;
+  env.PATH = `${fakes.bin}:${process.env.PATH}`;
   const factory = (...args) =>
     spawnSync(process.execPath, [FACTORY, ...args, "--project", root], {
       cwd: base,
       env,
       encoding: "utf8",
     });
-  const calls = () => {
-    try {
-      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
-    } catch {
-      return [];
-    }
-  };
+  const calls = () =>
+    fakes
+      .calls()
+      .filter((c) => c.tool === "gh")
+      .map((c) => c.args.join(" "));
   return { base, file, factory, calls, raw: () => readFileSync(file, "utf8") };
 }
 

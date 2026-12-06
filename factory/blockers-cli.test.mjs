@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 import { itemAt, withExamples } from "./test-helpers.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
@@ -29,60 +29,70 @@ const issue = (number, extra = {}) => ({
   ...extra,
 });
 
-// The stand-in gh: the world is { repo, issues, links: { "<n>": [m, ...] }, fail }.
-function standInGh(bin, worldFile, log) {
-  writeFileSync(
-    join(bin, "gh"),
-    `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n");
-const world = JSON.parse(fs.readFileSync(${JSON.stringify(worldFile)}, "utf8"));
-const find = (n) => world.issues.find((i) => i.number === Number(n));
-const node = (i) => ({
-  number: i.number,
-  title: i.title,
-  blockedBy: {
-    nodes: (world.links[i.number] ?? []).map((m) => ({
-      number: m,
-      state: find(m)?.state ?? "OPEN",
-      repository: { nameWithOwner: world.repo },
-    })),
-  },
-});
-const [a, b] = args;
-if (a === "api" && b === "graphql") {
-  if (world.fail) { console.error("HTTP 502: Bad Gateway (https://api.github.com/graphql)"); process.exit(1); }
-  const one = args.find((x) => x.startsWith("number="));
-  if (one) {
-    const i = find(one.slice(7));
-    console.log(JSON.stringify({ data: { repository: { issue: i ? node(i) : null } } }));
-  } else {
-    const open = world.issues.filter((i) => i.state === "OPEN" && i.labels.some((l) => l.name === "factory"));
-    console.log(JSON.stringify({ data: { repository: { issues: { nodes: open.map(node) } } } }));
+// The fake gh's answer to every call (test-fakes.mjs): the world, in world.json in the fakes'
+// folder, is { repo, issues, links: { "<n>": [m, ...] }, fail }. Written out as its source, so it
+// uses nothing from this file.
+function worldGh(args, { dir, require }) {
+  const fs = require("node:fs");
+  const file = require("node:path").join(dir, "world.json");
+  const world = JSON.parse(fs.readFileSync(file, "utf8"));
+  const find = (n) => world.issues.find((i) => i.number === Number(n));
+  const node = (i) => ({
+    number: i.number,
+    title: i.title,
+    blockedBy: {
+      nodes: (world.links[i.number] ?? []).map((m) => ({
+        number: m,
+        state: find(m)?.state ?? "OPEN",
+        repository: { nameWithOwner: world.repo },
+      })),
+    },
+  });
+  const [a, b] = args;
+  if (a === "api" && b === "graphql") {
+    if (world.fail)
+      throw new Error("HTTP 502: Bad Gateway (https://api.github.com/graphql)");
+    const one = args.find((x) => x.startsWith("number="));
+    if (one) {
+      const i = find(one.slice(7));
+      return { data: { repository: { issue: i ? node(i) : null } } };
+    }
+    const open = world.issues.filter(
+      (i) => i.state === "OPEN" && i.labels.some((l) => l.name === "factory"),
+    );
+    return { data: { repository: { issues: { nodes: open.map(node) } } } };
   }
-} else if (a === "api" && args.includes("POST")) {
-  const n = Number(/issues\\/(\\d+)\\/dependencies\\/blocked_by/.exec(args.join(" "))[1]);
-  const id = Number(args.find((x) => x.startsWith("issue_id=")).slice(9));
-  world.links[n] = [...(world.links[n] ?? []), id - 1000];
-  fs.writeFileSync(${JSON.stringify(worldFile)}, JSON.stringify(world));
-  console.log("{}");
-} else if (a === "api") {
-  const m = /issues\\/(\\d+)/.exec(args.join(" "));
-  const i = m && find(m[1]);
-  if (!i) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
-  console.log((1000 + i.number) + " " + i.state.toLowerCase());
-} else if (a === "issue" && b === "list") {
-  console.log(JSON.stringify(world.issues.filter((i) => i.state === "OPEN")));
-} else if (a === "issue" && b === "view") {
-  const i = find(args.slice(2).find((x, k, all) => /^\\d+$/.test(x) && all[k - 1] !== "--repo"));
-  if (!i) { console.error("no issue"); process.exit(1); }
-  console.log(JSON.stringify(i));
-} else process.exit(1);
-`,
-  );
-  chmodSync(join(bin, "gh"), 0o755);
+  if (a === "api" && args.includes("POST")) {
+    const n = Number(
+      /issues\/(\d+)\/dependencies\/blocked_by/.exec(args.join(" "))[1],
+    );
+    const id = Number(args.find((x) => x.startsWith("issue_id=")).slice(9));
+    world.links[n] = [...(world.links[n] ?? []), id - 1000];
+    fs.writeFileSync(file, JSON.stringify(world));
+    return {};
+  }
+  if (a === "api") {
+    const m = /issues\/(\d+)/.exec(args.join(" "));
+    const i = m && find(m[1]);
+    if (!i) throw new Error("gh: Not Found (HTTP 404)");
+    return `${1000 + i.number} ${i.state.toLowerCase()}`;
+  }
+  if (a === "issue" && b === "list")
+    return world.issues.filter((i) => i.state === "OPEN");
+  if (a === "issue" && b === "view") {
+    const i = find(
+      args
+        .slice(2)
+        .find((x, k, all) => /^\d+$/.test(x) && all[k - 1] !== "--repo"),
+    );
+    if (!i) throw new Error("no issue");
+    return i;
+  }
+  throw new Error(`fake gh: no answer for ${args.join(" ")}`);
 }
+const WORLD = { gh: { "": worldGh } };
+const posted = (fakes) =>
+  fakes.calls().some((c) => c.tool === "gh" && c.args.includes("POST"));
 
 // A project with no stages, whose issues and links are the world given.
 function setup({ issues, links = {}, items = {}, fail = false }) {
@@ -111,21 +121,15 @@ function setup({ issues, links = {}, items = {}, fail = false }) {
       parallel: 2,
     }),
   );
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  const worldFile = join(base, "world.json");
+  const fakes = fakeTools(base, WORLD);
+  const worldFile = join(fakes.dir, "world.json");
   const world = (w) => writeFileSync(worldFile, JSON.stringify(w));
   world({ repo: "me/seventy", issues, links, fail });
-  const ghLog = join(base, "gh.log");
-  writeFileSync(ghLog, "");
-  standInGh(bin, worldFile, ghLog);
-  writeFileSync(join(bin, "orca"), "#!/bin/sh\necho '{}'\n");
-  chmodSync(join(bin, "orca"), 0o755);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith("FACTORY_")),
   );
   Object.assign(env, {
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: `${fakes.bin}:${process.env.PATH}`,
     FACTORY_ENGINE_HOME: join(base, "engine"),
     FACTORY_NO_RETRO: "1",
   });
@@ -309,10 +313,8 @@ test("add issue on an issue whose only item is dropped makes a fresh item; feed 
 
 test("needs-issue from the contract links the issue on GitHub and sends the item back to wait, with its workspace cleaned up and no retro; it is fed again once the blocker closes", () => {
   // A world for the item's issue (#1, from itemAt) and the issue it needs (#40).
-  const base = tmp("i70-needs");
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  const worldFile = join(base, "world.json");
+  const w = itemAt("contract", { item: { pr: null }, answers: WORLD });
+  const worldFile = join(w.fakes.dir, "world.json");
   writeFileSync(
     worldFile,
     JSON.stringify({
@@ -322,24 +324,6 @@ test("needs-issue from the contract links the issue on GitHub and sends the item
       fail: false,
     }),
   );
-  const ghLog = join(base, "gh.log");
-  writeFileSync(ghLog, "");
-  standInGh(bin, worldFile, ghLog);
-  const orcaLog = join(base, "orca.log");
-  writeFileSync(orcaLog, "");
-  writeFileSync(
-    join(bin, "orca"),
-    `#!/bin/sh\necho "$@" >> ${JSON.stringify(orcaLog)}\necho '{}'\n`,
-  );
-  chmodSync(join(bin, "orca"), 0o755);
-  const PATH = process.env.PATH;
-  process.env.PATH = `${bin}:${PATH}`;
-  let w;
-  try {
-    w = itemAt("contract", { item: { pr: null } });
-  } finally {
-    process.env.PATH = PATH;
-  }
   // The contract, from its workspace: refused without the issue it needs, or for a closed one.
   let r = w.run(w.work, "event", "i1", "needs-issue");
   assert.notEqual(r.status, 0);
@@ -369,7 +353,11 @@ test("needs-issue from the contract links the issue on GitHub and sends the item
   item = w.state();
   assert.equal(item.worktree, null);
   assert.equal(item.retro ?? null, null);
-  const orca = readFileSync(orcaLog, "utf8");
+  const orca = w.fakes
+    .calls()
+    .filter((c) => c.tool === "orca")
+    .map((c) => c.args.join(" "))
+    .join("\n");
   assert.match(orca, /worktree rm --worktree path:/);
   assert.doesNotMatch(orca, /retro/);
   assert.match(r.stdout, /i1 .*waits on #40/);
@@ -386,35 +374,19 @@ test("needs-issue from the contract links the issue on GitHub and sends the item
 });
 
 test("needs-issue changes nothing when the link can't be made, or when the item is past the contract", () => {
-  const base = tmp("i70-needs-fail");
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  const worldFile = join(base, "world.json");
+  const w = itemAt("contract", { item: { pr: null }, answers: WORLD });
+  const v = itemAt("verify", { answers: WORLD });
   // #41 doesn't exist: the id lookup fails.
-  writeFileSync(
-    worldFile,
-    JSON.stringify({
-      repo: "me/item-at",
-      issues: [issue(1)],
-      links: {},
-      fail: false,
-    }),
-  );
-  const ghLog = join(base, "gh.log");
-  writeFileSync(ghLog, "");
-  standInGh(bin, worldFile, ghLog);
-  writeFileSync(join(bin, "orca"), "#!/bin/sh\necho '{}'\n");
-  chmodSync(join(bin, "orca"), 0o755);
-  const PATH = process.env.PATH;
-  process.env.PATH = `${bin}:${PATH}`;
-  let w;
-  let v;
-  try {
-    w = itemAt("contract", { item: { pr: null } });
-    v = itemAt("verify");
-  } finally {
-    process.env.PATH = PATH;
-  }
+  for (const p of [w, v])
+    writeFileSync(
+      join(p.fakes.dir, "world.json"),
+      JSON.stringify({
+        repo: "me/item-at",
+        issues: [issue(1)],
+        links: {},
+        fail: false,
+      }),
+    );
   let r = w.run(w.dir, "event", "i1", "needs-issue", "41");
   assert.notEqual(r.status, 0);
   assert.match(
@@ -430,5 +402,5 @@ test("needs-issue changes nothing when the link can't be made, or when the item 
     /only an item at the contract with no PR goes back to wait/,
   );
   assert.equal(v.state().station, "verify");
-  assert.equal(readFileSync(ghLog, "utf8").includes("POST"), false);
+  assert.equal(posted(w.fakes) || posted(v.fakes), false);
 });

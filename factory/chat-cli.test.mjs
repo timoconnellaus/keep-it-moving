@@ -2,7 +2,8 @@
 // the owner's confirms from kim's chat (`draft.confirmed`, `proposal.confirmed`), which only the
 // engine acts on; the chat's messages (`chat.message`), which launch or resume the coordinator;
 // the heartbeat's wakes; and the refusals in the coordinator's workspace. A stand-in `gh` keeps a
-// small GitHub in a file, and stand-in `orca` and `kim` record their calls.
+// small GitHub in a file through the shared fakes (test-fakes.mjs), which record the gh and orca
+// calls; a stand-in `kim` records its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -19,6 +20,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
 import { withExamples } from "./test-helpers.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 import { projectDir } from "./tokens.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
@@ -46,76 +48,85 @@ const issue = (number, extra = {}) => ({
   ...extra,
 });
 
-// The stand-in gh: the world is { repo, issues, links: { "<n>": [m, ...] } }. It files issues
-// (`issue create`, the next number), edits their titles, and answers what `add` and the
-// blocked-by links ask.
-function standInGh(bin, worldFile, log) {
-  writeFileSync(
-    join(bin, "gh"),
-    `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
-const world = JSON.parse(fs.readFileSync(${JSON.stringify(worldFile)}, "utf8"));
-const keep = () => fs.writeFileSync(${JSON.stringify(worldFile)}, JSON.stringify(world));
-const find = (n) => world.issues.find((i) => i.number === Number(n));
-const flag = (name) => args.flatMap((x, k) => (x === name ? [args[k + 1]] : []));
-const node = (i) => ({
-  number: i.number,
-  title: i.title,
-  blockedBy: {
-    nodes: (world.links[i.number] ?? []).map((m) => ({
-      number: m,
-      state: find(m)?.state ?? "OPEN",
-      repository: { nameWithOwner: world.repo },
-    })),
-  },
-});
-const [a, b] = args;
-if (a === "issue" && b === "create") {
-  const number = Math.max(0, ...world.issues.map((i) => i.number)) + 1;
-  world.issues.push({
-    number,
-    title: flag("--title")[0],
-    body: fs.readFileSync(flag("--body-file")[0], "utf8"),
-    labels: flag("--label").map((name) => ({ name })),
-    state: "OPEN",
+// The fake gh's answer to every call (test-fakes.mjs): the world, in world.json in the fakes'
+// folder, is { repo, issues, links: { "<n>": [m, ...] } }. It files issues (`issue create`, the
+// next number), edits their titles, and answers what `add` and the blocked-by links ask. Written
+// out as its source, so it uses nothing from this file.
+function worldGh(args, { dir, require }) {
+  const fs = require("node:fs");
+  const file = require("node:path").join(dir, "world.json");
+  const world = JSON.parse(fs.readFileSync(file, "utf8"));
+  const keep = () => fs.writeFileSync(file, JSON.stringify(world));
+  const find = (n) => world.issues.find((i) => i.number === Number(n));
+  const flag = (name) =>
+    args.flatMap((x, k) => (x === name ? [args[k + 1]] : []));
+  const numbered = () =>
+    args
+      .slice(2)
+      .find((x, k, all) => /^\d+$/.test(x) && all[k - 1] !== "--repo");
+  const node = (i) => ({
+    number: i.number,
+    title: i.title,
+    blockedBy: {
+      nodes: (world.links[i.number] ?? []).map((m) => ({
+        number: m,
+        state: find(m)?.state ?? "OPEN",
+        repository: { nameWithOwner: world.repo },
+      })),
+    },
   });
-  keep();
-  console.log("https://github.com/" + world.repo + "/issues/" + number);
-} else if (a === "issue" && b === "edit") {
-  find(args.slice(2).find((x, k, all) => /^\\d+$/.test(x) && all[k - 1] !== "--repo")).title = flag("--title")[0];
-  keep();
-} else if (a === "api" && b === "graphql") {
-  const one = args.find((x) => x.startsWith("number="));
-  if (one) {
-    const i = find(one.slice(7));
-    console.log(JSON.stringify({ data: { repository: { issue: i ? node(i) : null } } }));
-  } else {
-    const open = world.issues.filter((i) => i.state === "OPEN" && i.labels.some((l) => l.name === "factory"));
-    console.log(JSON.stringify({ data: { repository: { issues: { nodes: open.map(node) } } } }));
+  const [a, b] = args;
+  if (a === "issue" && b === "create") {
+    const number = Math.max(0, ...world.issues.map((i) => i.number)) + 1;
+    world.issues.push({
+      number,
+      title: flag("--title")[0],
+      body: fs.readFileSync(flag("--body-file")[0], "utf8"),
+      labels: flag("--label").map((name) => ({ name })),
+      state: "OPEN",
+    });
+    keep();
+    return `https://github.com/${world.repo}/issues/${number}`;
   }
-} else if (a === "api" && args.includes("POST")) {
-  const n = Number(/issues\\/(\\d+)\\/dependencies\\/blocked_by/.exec(args.join(" "))[1]);
-  const id = Number(args.find((x) => x.startsWith("issue_id=")).slice(9));
-  world.links[n] = [...(world.links[n] ?? []), id - 1000];
-  keep();
-  console.log("{}");
-} else if (a === "api") {
-  const m = /issues\\/(\\d+)/.exec(args.join(" "));
-  const i = m && find(m[1]);
-  if (!i) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
-  console.log((1000 + i.number) + " " + i.state.toLowerCase());
-} else if (a === "issue" && b === "list") {
-  console.log(JSON.stringify(world.issues.filter((i) => i.state === "OPEN")));
-} else if (a === "issue" && b === "view") {
-  const i = find(args.slice(2).find((x, k, all) => /^\\d+$/.test(x) && all[k - 1] !== "--repo"));
-  if (!i) { console.error("no issue"); process.exit(1); }
-  console.log(JSON.stringify(i));
-} else console.log("[]");
-`,
-  );
-  chmodSync(join(bin, "gh"), 0o755);
+  if (a === "issue" && b === "edit") {
+    find(numbered()).title = flag("--title")[0];
+    keep();
+    return "";
+  }
+  if (a === "api" && b === "graphql") {
+    const one = args.find((x) => x.startsWith("number="));
+    if (one) {
+      const i = find(one.slice(7));
+      return { data: { repository: { issue: i ? node(i) : null } } };
+    }
+    const open = world.issues.filter(
+      (i) => i.state === "OPEN" && i.labels.some((l) => l.name === "factory"),
+    );
+    return { data: { repository: { issues: { nodes: open.map(node) } } } };
+  }
+  if (a === "api" && args.includes("POST")) {
+    const n = Number(
+      /issues\/(\d+)\/dependencies\/blocked_by/.exec(args.join(" "))[1],
+    );
+    const id = Number(args.find((x) => x.startsWith("issue_id=")).slice(9));
+    world.links[n] = [...(world.links[n] ?? []), id - 1000];
+    keep();
+    return {};
+  }
+  if (a === "api") {
+    const m = /issues\/(\d+)/.exec(args.join(" "));
+    const i = m && find(m[1]);
+    if (!i) throw new Error("gh: Not Found (HTTP 404)");
+    return `${1000 + i.number} ${i.state.toLowerCase()}`;
+  }
+  if (a === "issue" && b === "list")
+    return world.issues.filter((i) => i.state === "OPEN");
+  if (a === "issue" && b === "view") {
+    const i = find(numbered());
+    if (!i) throw new Error("no issue");
+    return i;
+  }
+  return [];
 }
 
 // A stand-in that logs its arguments (as JSON, one call a line) and prints `out`.
@@ -158,25 +169,24 @@ function setup({ items = {}, issues = [], kim = true, chat } = {}) {
   git(root, "commit", "-q", "-m", "main");
   git(root, "push", "-q", "origin", "main");
 
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  const worldFile = join(base, "world.json");
-  writeFileSync(
-    worldFile,
-    JSON.stringify({ repo: "me/chatty", issues, links: {} }),
-  );
-  const logs = {
-    gh: join(base, "gh.log"),
-    orca: join(base, "orca.log"),
-    kim: join(base, "kim.log"),
-  };
-  standInGh(bin, worldFile, logs.gh);
   // The coordinator's standing workspace, as Orca makes it.
   const worktree = join(base, "coordinator");
   mkdirSync(worktree);
   git(worktree, "init", "-q", "-b", "factory/coordinator");
-  standIn(bin, "orca", logs.orca, JSON.stringify({ path: worktree }));
-  standIn(bin, "kim", logs.kim, "{}");
+  // The shared fakes: gh keeps the world; orca answers every call with the workspace.
+  const fakes = fakeTools(base, {
+    gh: { "": worldGh },
+    orca: { "": { path: worktree } },
+  });
+  const worldFile = join(fakes.dir, "world.json");
+  writeFileSync(
+    worldFile,
+    JSON.stringify({ repo: "me/chatty", issues, links: {} }),
+  );
+  const bin = join(base, "bin");
+  mkdirSync(bin);
+  const kimLog = join(base, "kim.log");
+  standIn(bin, "kim", kimLog, "{}");
   mkdirSync(join(base, "engine", "bin"), { recursive: true });
   writeFileSync(join(base, "engine", "bin", "guard.mjs"), "");
 
@@ -198,7 +208,7 @@ function setup({ items = {}, issues = [], kim = true, chat } = {}) {
     Object.entries(process.env).filter(([k]) => !k.startsWith("FACTORY_")),
   );
   Object.assign(env, {
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: `${fakes.bin}:${bin}:${process.env.PATH}`,
     FACTORY_ENGINE_HOME: join(base, "engine"),
     FACTORY_NO_RETRO: "1",
   });
@@ -209,13 +219,18 @@ function setup({ items = {}, issues = [], kim = true, chat } = {}) {
       encoding: "utf8",
     });
   const calls = (name) =>
-    existsSync(logs[name])
-      ? readFileSync(logs[name], "utf8")
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => JSON.parse(l))
-      : [];
+    name !== "kim"
+      ? fakes
+          .calls()
+          .filter((c) => c.tool === name)
+          .map((c) => c.args)
+      : existsSync(kimLog)
+        ? readFileSync(kimLog, "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => JSON.parse(l))
+        : [];
   let event = 0;
   // A batch from kim, applied as the heartbeat applies one.
   const events = (...list) => {
