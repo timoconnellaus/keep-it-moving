@@ -754,7 +754,8 @@ export function PrLink({ item }: { item: FactoryItem }) {
 
 /**
  * How long an item has run and the tokens it used, on one small line:
- * "3h 10m · 850k tokens". Nothing when the engine sent neither.
+ * "3h 10m · 600k in · 69k out · 93% cached", or "3h 10m · 850k tokens" from
+ * an engine before kinds. Nothing when the engine sent neither.
  */
 export function Usage({ item, now }: { item: FactoryItem; now: number }) {
   const usage = itemUsage(item, now);

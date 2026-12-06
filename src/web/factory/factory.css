@@ -1121,7 +1121,7 @@ a.card-waiting:hover {
   align-items: center;
   gap: 6px;
 }
-/* How long it has run and its tokens: "3h 10m · 850k tokens". */
+/* How long it has run and its tokens: "3h 10m · 600k in · 69k out · 93% cached". */
 .usage {
   color: var(--muted);
   font-size: 12px;
