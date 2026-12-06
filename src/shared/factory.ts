@@ -98,6 +98,7 @@ export const CHANGE_KINDS = [
   "sessions",
   "slots",
   "models",
+  "kind",
 ] as const;
 
 function schemas(text: Text) {
