@@ -800,6 +800,30 @@ function transition(item, e) {
         ...(e.mergedMain ? { conflicts: 0, conflictSha: null } : {}),
       });
 
+    // A factory hold's retry or the design check's launch brought the branch up to main
+    // (up-to-main.mjs): origin/<main> merged in and pushed. A history entry only: the new head is
+    // a commit like any other (head-moved sends a verified item back to verify).
+    case "up-to-main":
+      return { ...item, history: log(item, "up-to-main", e.detail) };
+
+    // That bring-up conflicted: the merge was aborted, and the item is held for the coordinator
+    // (a factory hold with no fix issue), naming the files; no session starts.
+    case "up-to-main-conflict":
+      if (FINISHED.includes(item.station))
+        throw new TransitionError(`${item.id} is ${item.station}`);
+      return hold(
+        { ...item, waiting: null },
+        e.reason ??
+          `factory problem: the branch conflicts with main in ${(e.files ?? []).join(", ")}`,
+        "up-to-main-conflict",
+        e.detail,
+        {
+          class: "factory",
+          prevent:
+            "a branch kept up to main while it waited, or main's fix made where it doesn't touch the item's files",
+        },
+      );
+
     case "head-moved":
       // Reconcile saw a new commit on the PR that the verdict doesn't cover.
       if (!item.verdict || item.verdict.sha === e.sha) return item;
