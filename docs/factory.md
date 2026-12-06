@@ -110,7 +110,7 @@ An item that waits at a gate the owner has decided (in the current round) is no 
 
 ### The snapshot
 
-`state` is exactly what the engine pushed, after defaults. Text fields (marked _text_) are sealed in an encrypted account; everything else is plain.
+`state` is exactly what the engine pushed, after defaults. Text fields (marked _text_) are sealed in an encrypted account; everything else is plain. The push seals every string except those under a plain key (`PLAIN_KEYS` in `src/shared/factory.ts`: ids, times, states, a hold's `class`, an item's `factory`, a factory's `stations`), and the sealed schema must take what it seals. `tests/factory-sealed-fields.test.ts` checks the two agree: it fills every field of a snapshot and a gate (a new field fails it until the fixtures in `tests/helpers/sealedFields.ts` fill it), seals them as a push does, and names each path the sealed schema refuses.
 
 - `stations[]`: `{ id, label (text), terminal }`, in floor order. Terminal stations (done, dropped) hold finished items: the floor shows the last few and "Show N more".
 - `factories[]`, in the project's definition order (one, `main`, for a project without a definition): `{ id, name (text), stations[] (the station ids it runs), parallel, working }`. `parallel` is the owner's number for the factory when they set one, else its definition's; `working` counts the factory's items that are neither queued nor finished. A snapshot without it reads as `[]`.

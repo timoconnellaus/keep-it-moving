@@ -12,7 +12,14 @@ locally, in Orca, on the owner's Claude subscription, and kim is where the owner
 
 It is plain Node (22.18 or later: the first Node that runs a project's `.factory/factories.ts` by
 stripping its types, with no flag; see "Factories"), with no dependencies, and is not part of the published `kim`
-package. Its tests: `npm run test:factory`. A test that needs an item at a station, as a real
+package. Its tests: `npm run test:factory`, which loads [`test-env.mjs`](test-env.mjs) first
+(`node --import`): every git the tests spawn reads [`test.gitconfig`](test.gitconfig), CI's git
+settings (default branch `master`, no user, `user.useConfigOnly`, no system config, the identity
+variables cleared), so a test that leans on this machine's git config fails here as it would on
+CI (#236, #276). A `git init` that needs `main` says `-b main`; a commit names its own user, in
+the repository's config or with `-c user.name=… -c user.email=…`. One file alone:
+`node --import ./factory/test-env.mjs --test factory/<file>.test.mjs`. The engine itself never
+loads it: a `factory` command runs git under the machine's own config. A test that needs an item at a station, as a real
 item is there (its project, workspace, branch, PR, origin, verdict and hidden scenarios), starts
 from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
 `factory` command.
@@ -770,6 +777,24 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
 - **A failure refuses the event:** it exits non-zero, the item stays at its station, and nothing is
   saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it) and
   the end of its output. Fix it, commit, and send the event again.
+- **A failing check runs on main too** (issue #237). The engine fetches `origin/<mainBranch>` in
+  the item's workspace and runs that same check on a clean checkout of it: a detached worktree in
+  a fresh folder under the system's temporary folder (the checks' sandbox hides the factory's
+  home), set up with `scenarios.setup` (by default `commands.install`) as a scenario run is, then
+  the check, whatever its `paths`, under the same sandbox, Node and slot. The folder is removed
+  afterwards. Failures are compared by the failed tests' names (the failing lines, their marker,
+  number and duration taken off); a check whose output names no test (typecheck, lint) by main's
+  exit alone. Its result is kept in the factory's state (`mainChecks`, by main's commit and the
+  check's `run`), so while main stays at that commit no item runs it there again.
+  - **Every failure also on main:** the event isn't refused; the item is held at its station as a
+    factory problem, its reason naming the check, the failing tests and main's commit. It waits on
+    **one shared factory-fix issue per check** (`mainCheckIssues`, by `run`): the one filed before
+    while it is open, else a new one. When it closes, the item retries itself, and its next
+    `built` or `fixed` is compared with main as it is then. A session given this hold stops.
+  - **Some failures only the branch's:** refused as above, `failing:` naming only the branch's own,
+    then `also failing on main at <sha7>:` with those main has too (leave those alone).
+  - **Main couldn't be checked** (the fetch, the checkout, the setup or the check's start failed):
+    refused as above, with a line `main couldn't be checked: <why>`.
 - **A check may take a slot** (`slot: "heavy"`, issue #215): it waits for a free slot in that
   machine pool ("Slots and sessions") before it runs, saying so once (`waiting for a heavy slot`),
   and frees it when it ends, passed, failed or not started. The floor shows it waiting, and the wait

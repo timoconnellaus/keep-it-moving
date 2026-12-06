@@ -11,7 +11,8 @@ and send `fixed`. Otherwise:
    jobs (`.github/workflows/ci.yml`): `check` (typecheck, lint, format, tests, build) and `e2e`,
    both on the Node major in `.nvmrc`. Run tests locally on that Node: your prompt names its
    install and how to put it first on the PATH. Run only the failing test files, in the
-   foreground with a timeout; never poll a background run, and don't run the whole suite:
+   foreground with a timeout (an engine file with
+   `node --import ./factory/test-env.mjs --test <file>`, CI's git settings); never poll a background run, and don't run the whole suite:
    `fixed` runs the checks.
 2. **Decide what it is:**
    - **A real failure:** fix the code. A formatting failure is fixed with `npx prettier --write <files>`. Re-run a failing e2e journey with `factory browser e2e <spec>` (Chromium can't
@@ -33,7 +34,8 @@ and send `fixed`. Otherwise:
    - **Never loosen an assertion, raise a timeout to hide a hang, or skip a test.**
 3. **Push, then:** `factory event <id> fixed`. Like `built`, it runs the project's checks
    (`checks.built`) first and refuses the event if one fails: run the fix it names, commit, push,
-   and send it again. The item goes back to the verifier, because a fix is
+   and send it again (tests listed under `also failing on main` are `main`'s: leave them). When
+   every failure is `main`'s, `fixed` holds the item for the shared fix: stop there. The item goes back to the verifier, because a fix is
    a commit nobody has verified. After a re-run with no new commit, send `fixed` all the same:
    HEAD is still the verified commit, so the verdict stands and the item goes straight back to
    wait on CI.
