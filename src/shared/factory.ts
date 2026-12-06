@@ -903,7 +903,15 @@ export interface FactoryView extends FactorySummary {
    * and the coordinator's session now, whose words stream live on its
    * session socket while it works.
    */
-  chat: { entries: FactoryChatEntry[]; session: string | null };
+  chat: {
+    entries: FactoryChatEntry[];
+    session: string | null;
+    /**
+     * The drafts and proposals the owner confirmed that the engine hasn't
+     * filed or applied yet: a second press doesn't queue them again.
+     */
+    confirming: Array<{ kind: "draft" | "proposal"; id: string; at: string }>;
+  };
   createdAt: string;
 }
 

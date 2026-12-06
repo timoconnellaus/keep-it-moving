@@ -148,6 +148,17 @@ function history(item, gates, repo) {
     if (h.event === "blocked" && (h.factory || h.class === "factory"))
       title = "Factory problem";
     if (h.event === "blocked" && h.class === "spec") title = "Spec defect";
+    // A resolve the coordinator sent (from outside every item's workspace) is theirs, not the
+    // owner's; one from the owner's gate (answered) or the heartbeat's fix check (fix) is as before.
+    if (
+      h.event === "resolve" &&
+      h.by === "coordinator" &&
+      !h.answered &&
+      !h.fix
+    ) {
+      title = "Dealt with by the coordinator";
+      actor = "engine";
+    }
     // The coordinator let it through without the project's checks (--skip-checks).
     if (h.skipChecks) title = `${title}, checks skipped`;
     let tag = null;
@@ -201,12 +212,30 @@ function history(item, gates, repo) {
   return all.slice(-MAX_HISTORY);
 }
 
-// Who a hold waits on, by its class: a factory fault on its fix, a spec defect on the coordinator.
-// A product choice is the owner's, and says so with its gate.
+// Who a hold waits on, by its class: a factory fault and a spec defect are the coordinator's (a
+// factory fault's fix issue is theirs to feed). A product choice is the owner's, with its gate.
 const WAITS_ON = {
-  factory: "Waiting on a factory fix",
+  factory: "With the coordinator (a factory fix)",
   spec: "Waiting on the coordinator",
 };
+
+// The fix issues of a factory hold that no item builds: none in the state comes from it, or only
+// a dropped one. The coordinator must feed them (issue #303).
+function unfed(item, items) {
+  if (item.waiting?.class !== "factory") return [];
+  const nums = [...new Set(item.waiting.issues ?? [])].filter(
+    (n) => n != null && n !== "",
+  );
+  return nums.filter(
+    (n) =>
+      !items.some(
+        (i) =>
+          i.source?.issue != null &&
+          Number(i.source.issue) === Number(n) &&
+          i.station !== "dropped",
+      ),
+  );
+}
 
 // When its work ended: when it merged (a deploy after is no part of how long it took), or when it
 // was dropped. Null while it is on the line.
@@ -222,14 +251,19 @@ function finishedAt(item) {
 // The line under the item's title: what happens to it now. `waits` is what a queued issue waits
 // on (a step not yet built, issue #48).
 // `queue` is its place in the merge queue ({ position, paused }), if it is in it.
-function activity(item, waits = null, queue = null) {
+// `items` is the state's items, to tell which of a factory hold's fix issues nothing builds.
+function activity(item, waits = null, queue = null, items = []) {
   if (queue && !item.waiting) return queueLine(queue);
   if (item.mainRed && !item.waiting && item.station === "ci-fix")
     return "Waiting for main's CI: main is red";
   if (item.waiting) {
     const on = WAITS_ON[item.waiting.class];
+    // The must-feed phrase goes before the reason, so the cut never drops it.
+    const feed = unfed(item, items)
+      .map((n) => `the coordinator must feed #${n} · `)
+      .join("");
     return cut(
-      on ? `${on}: ${item.waiting.reason}` : cap(item.waiting.reason),
+      on ? `${on}: ${feed}${item.waiting.reason}` : cap(item.waiting.reason),
       500,
     );
   }
@@ -338,7 +372,7 @@ function toItem(
     // The factory it runs in (factories.mjs); an item from before factories is main's.
     factory: factoryId(item),
     station: item.station,
-    activity: activity(item, waitsFor, queue),
+    activity: activity(item, waitsFor, queue, items),
     updatedAt: item.history?.at(-1)?.at ?? new Date(0).toISOString(),
     // How long it has run and what its sessions used, for its card.
     startedAt: item.history?.[0]?.at ?? null,

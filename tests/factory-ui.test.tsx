@@ -282,7 +282,7 @@ function heldView(cls: "factory" | "spec" | "product"): FactoryView {
   };
   item.activity = `${
     cls === "factory"
-      ? "Waiting on a factory fix"
+      ? "With the coordinator: a factory fix"
       : cls === "spec"
         ? "Waiting on the coordinator"
         : "Blocked"
@@ -312,7 +312,7 @@ function heldView(cls: "factory" | "spec" | "product"): FactoryView {
 describe("a held item", () => {
   it("is held, on whom its class says, not an agent's and not the owner's", () => {
     for (const [cls, on] of [
-      ["factory", "Waiting on a factory fix"],
+      ["factory", "With the coordinator: a factory fix"],
       ["spec", "Waiting on the coordinator"],
     ] as const) {
       const view = heldView(cls);
@@ -376,7 +376,7 @@ describe("a held item", () => {
     view = heldView("factory");
     render(<Item factory="fac" item="F-109" />);
     expect(
-      await screen.findByText("Waiting on a factory fix", {
+      await screen.findByText("With the coordinator: a factory fix", {
         selector: ".state-badge",
       }),
     ).toBeInTheDocument();
@@ -623,6 +623,7 @@ describe("small things the pages read", () => {
       factory: "abc",
       gate: "g1",
     });
+    expect(parseRoute("/f/abc/chat")).toEqual({ page: "chat", factory: "abc" });
     expect(parseRoute("/f/abc/nope")).toBeNull();
     expect(parseRoute("/s/abc")).toBeNull();
   });

@@ -292,9 +292,10 @@ export function deployView(
 export type ItemState = "you" | "held" | "agent" | "queued" | "done";
 
 // Who a hold that isn't the owner's waits on, by its class (the engine's README, "Holds"): a
-// factory fault on its fix, a spec defect on the coordinator. Null for any other item.
+// factory fault and a spec defect are both the coordinator's. Null for any other item.
 export function heldOn(item: FactoryItem): string | null {
-  if (item.waiting?.class === "factory") return "Waiting on a factory fix";
+  if (item.waiting?.class === "factory")
+    return "With the coordinator: a factory fix";
   if (item.waiting?.class === "spec") return "Waiting on the coordinator";
   return null;
 }
@@ -910,6 +911,7 @@ export function foldDetail(
 export const factoryUrl = (id: string) => `/f/${id}`;
 export const stagesUrl = (id: string) => `/f/${id}/stages`;
 export const backlogUrl = (id: string) => `/f/${id}/backlog`;
+export const chatUrl = (id: string) => `/f/${id}/chat`;
 export const itemUrl = (id: string, item: string) =>
   `/f/${id}/items/${encodeURIComponent(item)}`;
 // A stage's page, at one of its steps when `step` is given.
@@ -990,6 +992,7 @@ export type FactoryRoute =
   | { page: "floor"; factory: string }
   | { page: "stages"; factory: string }
   | { page: "backlog"; factory: string }
+  | { page: "chat"; factory: string }
   | { page: "stage"; factory: string; stage: string }
   | { page: "item"; factory: string; item: string }
   | { page: "gate"; factory: string; gate: string }
@@ -1005,6 +1008,8 @@ export function parseRoute(pathname: string): FactoryRoute | null {
     return { page: "stages", factory };
   if (parts.length === 3 && parts[2] === "backlog")
     return { page: "backlog", factory };
+  if (parts.length === 3 && parts[2] === "chat")
+    return { page: "chat", factory };
   if (parts.length === 4 && parts[2] === "stages")
     return { page: "stage", factory, stage: parts[3]! };
   if (parts.length === 4 && parts[2] === "items")

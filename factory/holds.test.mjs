@@ -247,7 +247,10 @@ test("a hold shows the items held on the same fix and the steps that need the he
     "Stage 92, step 1: Quotes.",
   ]);
   assert.equal(card.waiting.prevent, BLOCK.prevent);
-  assert.match(card.activity, /^Waiting on a factory fix: factory problem/);
+  assert.match(
+    card.activity,
+    /^With the coordinator \(a factory fix\): (the coordinator must feed #\d+ · )*factory problem/,
+  );
 });
 
 test("measures count holds per station and class, and returns per station", () => {

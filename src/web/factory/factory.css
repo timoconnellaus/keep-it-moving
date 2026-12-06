@@ -4374,3 +4374,988 @@ a.home-row-title:hover {
     min-height: 44px;
   }
 }
+
+/* ------------------------------------------- the top bar's view switch */
+.view-switch a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.view-switch a:hover {
+  color: var(--ink);
+}
+.view-switch a.on {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(14 15 17 / 0.14);
+}
+.view-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--yellow);
+  color: var(--ink);
+  font: 600 11px var(--body);
+}
+
+/* --------------------------------------------------- the factory chat */
+/* The chat and the canvas fill the window under the bar; each scrolls
+   on its own. */
+.chat-page.home-page {
+  height: 100dvh;
+  min-height: 0;
+}
+.chat-page .home {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: var(--pad);
+}
+.fc {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(340px, 460px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+.fc-chat,
+.fc-canvas {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--card);
+  overflow: hidden;
+}
+.fc-chat {
+  background: var(--panel);
+}
+.fc-chat-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 18px 18px 10px;
+}
+.fc-chat-head h1 {
+  margin: 0;
+  font: 700 18px var(--display);
+  letter-spacing: -0.01em;
+}
+.fc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.fc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.fc-status.busy .fc-status-dot {
+  background: var(--pink);
+  animation: factory-pulse 1s ease-in-out infinite;
+}
+
+/* The drafts the coordinator is writing. */
+.fc-drafts {
+  flex: none;
+  margin: 0 12px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  overflow: hidden;
+}
+.fc-drafts-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.fc-drafts-head svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+.fc-drafts-count {
+  font: 600 12px var(--mono);
+}
+.fc-drafts-first {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-drafts-head .spacer {
+  flex: 1;
+}
+.fc-draft-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+.fc-draft-row:hover {
+  background: var(--panel);
+}
+.fc-draft-row.on {
+  background: var(--blue-soft);
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+.fc-draft-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--faint);
+  border-radius: 50%;
+}
+.fc-draft-dot.ready {
+  border-color: var(--yellow);
+  background: var(--yellow);
+}
+.fc-draft-title {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-draft-hint {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The conversation. */
+.fc-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 10px 18px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fc-day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.fc-day::before,
+.fc-day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-strong);
+}
+.fc-owner {
+  align-self: flex-end;
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  max-width: 86%;
+}
+.fc-owner p {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--blue-line);
+  border-radius: 14px;
+  background: var(--blue-soft);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fc-owner-note {
+  color: var(--muted);
+  font-size: 11px;
+}
+.fc-reply {
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.fc-reply > :first-child {
+  margin-top: 0;
+}
+.fc-reply > :last-child {
+  margin-bottom: 0;
+}
+.fc-reply p,
+.fc-reply ul,
+.fc-reply ol {
+  margin: 0 0 8px;
+}
+.fc-reply pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 12px;
+}
+.fc-reply code {
+  font: 12px var(--mono);
+}
+.fc-reply a {
+  color: var(--blue);
+}
+.fc-typing {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+.fc-typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+  animation: factory-pulse 1s ease-in-out infinite;
+}
+.fc-typing span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.fc-typing span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+/* A document named in the chat. */
+.fc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 1px 0;
+  padding: 2px 10px 2px 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  vertical-align: middle;
+}
+.fc-chip:hover {
+  border-color: var(--blue);
+}
+.fc-chip-mark {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font: 500 11px var(--mono);
+}
+.fc-chip-draft .fc-chip-mark {
+  background: var(--yellow-soft);
+  color: var(--ink);
+}
+.fc-chip-text {
+  display: inline-flex;
+  min-width: 0;
+}
+.fc-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-chip-sub,
+.fc-chip-go {
+  display: none;
+}
+
+/* An update that asks something of the owner. */
+.fc-needs {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1.5px solid var(--yellow);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 14px 30px -20px rgb(194 124 0 / 0.6);
+}
+.fc-needs header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fc-needs time {
+  color: var(--muted);
+  font: 500 12px var(--mono);
+}
+.fc-needs p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.fc-needs-lead {
+  font-weight: 700;
+}
+.fc-needs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* The coordinator's updates between two messages. */
+.fc-quiet {
+  display: grid;
+  gap: 6px;
+}
+.fc-quiet-head {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12px;
+  text-align: center;
+}
+.fc-quiet ol {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fc-update {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.fc-update time {
+  padding-top: 1px;
+  color: var(--faint);
+  font: 500 12px var(--mono);
+}
+.fc-update p {
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+.fc-update b {
+  color: var(--ink);
+}
+.fc-quiet-fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.fc-quiet-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.fc-quiet-summary {
+  flex: 1;
+  min-width: 0;
+}
+.fc-quiet-fold svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* The owner's message. */
+.fc-composer {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px 12px;
+}
+.fc-composer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--card);
+}
+.fc-composer-box:focus-within {
+  border-color: var(--blue);
+}
+.fc-composer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 160px;
+  padding: 8px 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font: 15px/1.45 var(--body);
+}
+.fc-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--blue);
+  color: #fff;
+}
+.fc-send:disabled {
+  background: var(--line-strong);
+}
+.fc-send svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* ------------------------------------------------------------ the canvas */
+.fc-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 10px 12px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fc-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+/* An opened document's tab gives way, so the board and Your turn stay in sight. */
+.fc-tab.doc {
+  flex: 0 1 auto;
+  min-width: 96px;
+}
+.fc-tab:hover {
+  color: var(--ink);
+}
+.fc-tab.on {
+  margin-bottom: -1px;
+  border-color: var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+.fc-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-tab-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--yellow);
+}
+.fc-canvas-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* A document: its body scrolls, its confirm stays at the foot. */
+.fc-doc {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.fc-doc-body {
+  flex: 1;
+  min-height: 0;
+  padding: 24px clamp(16px, 2.4vw, 28px);
+  overflow-y: auto;
+}
+.fc-board {
+  padding: 20px clamp(16px, 2vw, 24px);
+  overflow: auto;
+}
+.fc-doc-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.fc-doc-title {
+  max-width: 32ch;
+  margin: 0 0 20px;
+  font: 700 clamp(22px, 2.6vw, 30px) / 1.15 var(--display);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.fc-changed {
+  color: var(--blue);
+}
+.fc-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  margin: 0 0 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.fc-fact {
+  padding: 12px 14px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  margin: 0 -1px -1px 0;
+}
+.fc-fact dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fc-fact dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.fc-issue {
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font: 500 12px var(--mono);
+}
+.fc-section {
+  margin: 0 0 24px;
+}
+.fc-section h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 10px;
+  font: 700 16px var(--display);
+}
+.fc-section-note {
+  color: var(--muted);
+  font: 400 13px var(--body);
+}
+.fc-mockups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fc-mockups li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.fc-mockups li.agreed {
+  border-color: var(--blue-line);
+  background: var(--blue-soft);
+}
+.fc-mockup-name {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  font: 500 13px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-examples {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.fc-examples li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.fc-examples li:first-child {
+  border-top: 0;
+}
+.fc-example-n {
+  color: var(--faint);
+  font: 500 12px/1.9 var(--mono);
+}
+.fc-proposed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: -6px 0 24px;
+}
+.fc-proposed .spacer {
+  flex: 1;
+}
+.fc-change-chip {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+}
+.fc-diff {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.fc-diff p {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 11px 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.fc-diff-old {
+  background: #fdf3f2;
+}
+.fc-diff-new {
+  border-top: 1px solid var(--line);
+  background: #effaf3;
+}
+.fc-diff del {
+  color: var(--danger);
+}
+.fc-diff ins {
+  color: #17703d;
+  text-decoration: none;
+  font-weight: 600;
+}
+.fc-diff-mark {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fc-detail {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* The confirm, pinned at the document's foot. */
+.fc-doc-foot {
+  flex: none;
+  padding: 12px clamp(16px, 2.4vw, 28px) 16px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+.fc-doc-foot:empty {
+  display: none;
+}
+.fc-confirm {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1.5px solid var(--yellow);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 14px 30px -22px rgb(194 124 0 / 0.7);
+}
+.fc-confirm.row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.fc-confirm h3 {
+  margin: 0;
+  font: 700 16px var(--display);
+}
+.fc-confirm-words {
+  display: grid;
+  gap: 4px;
+}
+.fc-confirm-words p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.fc-confirm-words b {
+  color: var(--ink);
+}
+.fc-confirm dl {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.fc-confirm dl > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+}
+.fc-confirm dt {
+  color: var(--muted);
+}
+.fc-confirm dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fc-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fc-confirm-actions .submit,
+.fc-confirm-bar .submit {
+  height: 38px;
+}
+.fc-confirm-actions .pbtn {
+  height: 38px;
+}
+.fc-confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.fc-confirm-bar .submit:disabled {
+  background: var(--line-strong);
+  box-shadow: none;
+}
+
+/* An item, an interview: its full page a press away. */
+.fc-item {
+  position: relative;
+}
+.fc-full {
+  float: right;
+  margin: 0 0 8px 12px;
+}
+.fc-interview {
+  position: relative;
+}
+.fc-interview .fc-full {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 1;
+}
+.fc-interview iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+.fc-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+/* A document over the chat, on a phone. */
+.fc-sheet {
+  position: fixed;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--card);
+  color: var(--ink);
+}
+.fc-sheet[open] {
+  display: flex;
+  animation: sheet-up 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.fc-sheet-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  padding-top: max(10px, env(safe-area-inset-top, 0px));
+  border-bottom: 1px solid var(--line);
+}
+.fc-sheet-bar .state-badge {
+  margin-left: auto;
+}
+.fc-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 8px 0 2px;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font-size: 15px;
+  font-weight: 600;
+}
+.fc-back svg {
+  width: 18px;
+  height: 18px;
+}
+.fc-sheet-title {
+  overflow: hidden;
+  min-width: 0;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  .chat-page .home {
+    padding: 8px 8px max(8px, env(safe-area-inset-bottom, 0px));
+  }
+  .chat-page .top-bar .crumbs {
+    display: none;
+  }
+  .view-switch a {
+    padding: 0 8px;
+  }
+  .fc {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fc-chat {
+    border-radius: 18px;
+  }
+  .fc-chat-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .fc-drafts {
+    margin: 8px 8px 4px;
+  }
+  .fc-lines {
+    padding: 8px 10px 12px;
+  }
+  /* A chip is a card a thumb can press. */
+  .fc-chip {
+    display: flex;
+    width: 100%;
+    margin: 6px 0;
+    padding: 10px 12px;
+    border-radius: 14px;
+    border-color: var(--line);
+  }
+  .fc-chip-mark {
+    display: grid;
+    place-items: center;
+    min-width: 34px;
+    height: 34px;
+    border-radius: 9px;
+  }
+  .fc-chip-text {
+    display: grid;
+    flex: 1;
+  }
+  .fc-chip-go {
+    display: inline-flex;
+    flex: none;
+    margin-left: auto;
+    color: var(--muted);
+  }
+  .fc-chip-sub {
+    display: block;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fc-confirm.row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fc-confirm dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .fc-confirm-actions .submit {
+    flex: 1;
+  }
+  .fc-doc-body {
+    padding: 18px 16px;
+  }
+}

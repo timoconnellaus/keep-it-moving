@@ -48,7 +48,7 @@ function item(
     kind: "change",
     station,
     activity: held
-      ? `${held === "factory" ? "Waiting on a factory fix" : "Waiting on the coordinator"}: the e2e browser can't start`
+      ? `${held === "factory" ? "With the coordinator (a factory fix)" : "Waiting on the coordinator"}: the e2e browser can't start`
       : "Working",
     updatedAt: since,
     ...(held ? { waiting: hold(held) } : {}),
@@ -177,15 +177,15 @@ test(
     if (!phone) {
       await scene(
         page,
-        "Example 1: a factory-fix chip that fits beside the kind and id stays on their line",
+        "Example 1: a factory-fix chip too long for the kind and id's line goes under them, inside the card",
         async () => {
           await open(wide, "Invoice reminders");
-          const m = await measure(card("Invoice reminders"));
-          expect(m.chipText).toBe("Waiting on a factory fix");
-          expect(Math.abs(middle(m.chip!) - middle(m.kind))).toBeLessThan(4);
-          expect(Math.abs(middle(m.chip!) - middle(m.id))).toBeLessThan(4);
-          expect(m.chip!.left).toBeGreaterThan(m.id.right);
-          expectInside(m);
+          // At 35 characters (issue #303) the factory chip no longer fits beside the kind and id,
+          // even in the widest column: it takes its own line inside the card, words whole.
+          expectOwnLine(
+            await measure(card("Invoice reminders")),
+            "With the coordinator: a factory fix",
+          );
         },
       );
 
@@ -209,7 +209,7 @@ test(
           );
           expectOwnLine(
             await measure(card("Supplier invoices")),
-            "Waiting on a factory fix",
+            "With the coordinator: a factory fix",
           );
         },
       );
