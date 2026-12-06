@@ -561,6 +561,8 @@ export const itemCommands = {
       );
     // A check failing on main too holds the item for main's shared fix (#237), set here.
     let mainHold = null;
+    // The checks' flaky tests and those failing on main too (#298), kept on the history entry.
+    const checkNotes = { flaky: [], alsoOnMain: [] };
     if (checked && !skipChecks && P.checks.built.length) {
       // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
       // who waits, and the wait is the item's time at its station (times.mjs).
@@ -586,28 +588,57 @@ export const itemCommands = {
         }
         return slot;
       };
-      const failed = runChecks(P.checks.built, {
-        cwd: item.worktree,
-        home: home(),
-        main: P.mainBranch,
-        take: take(""),
-      });
-      if (failed) {
+      // A failing test file is run again alone before it counts (#298): one that passes alone
+      // is flaky, kept on the event's history entry, and fails nothing.
+      let rest = P.checks.built;
+      while (rest.length) {
+        const failed = runChecks(rest, {
+          cwd: item.worktree,
+          home: home(),
+          main: P.mainBranch,
+          take: take(""),
+          flaky: checkNotes.flaky,
+          label: `${item.id}-${type}`,
+        });
+        if (!failed) break;
         // The same check on a clean checkout of main (#237): a failure main has too isn't the
-        // item's. A check that couldn't start (no Node, no sandbox) isn't run there.
+        // item's. A check that couldn't start (no Node, no sandbox) or didn't finish isn't run
+        // there.
         const main =
           failed.status == null || !item.worktree
             ? null
             : onMain(failed.check, item, take(" on main"));
-        if (!main || main.error || !compareWithMain(failed, main).onMain)
+        const compared =
+          main && !main.error ? compareWithMain(failed, main) : null;
+        if (!compared?.onMain)
           throw new TransitionError(checkRefusal(type, failed, main));
-        const issue = sharedIssue(
-          failed.check.run,
-          item,
-          mainHoldWords(failed, main).summary,
+        if (!compared.names.length) {
+          // A check naming no test that fails on main too: held for main's shared fix (#237).
+          const issue = sharedIssue(
+            failed.check.run,
+            item,
+            mainHoldWords(failed, main).summary,
+          );
+          mainHold = mainHoldWords(failed, main, issue);
+          mainHold.issue = issue;
+          break;
+        }
+        // Every failing test fails on main too (#298): not this item's, so the event is accepted,
+        // naming them and main's commit; main's shared fix issue is filed (or found) for them.
+        checkNotes.alsoOnMain.push({
+          check: failed.check.run,
+          sha: main.sha,
+          tests: compared.shared,
+          issue: sharedIssue(
+            failed.check.run,
+            item,
+            mainHoldWords(failed, main).summary,
+          ),
+        });
+        console.log(
+          `${failed.check.run}: ${compared.shared.join("; ")} also failing on main at ${String(main.sha).slice(0, 7)}: not this item's`,
         );
-        mainHold = mainHoldWords(failed, main, issue);
-        mainHold.issue = issue;
+        rest = rest.slice(rest.indexOf(failed.check) + 1);
       }
     }
     // The event on an item as it is (`base`). The slow steps' results (the scenarios adopted, the
@@ -627,6 +658,14 @@ export const itemCommands = {
       }
       next = noteLast(next, {
         skipChecks: skipChecks || null,
+        flaky: checkNotes.flaky.length
+          ? checkNotes.flaky.map(({ check, file, name }) => ({
+              check,
+              file,
+              name,
+            }))
+          : null,
+        alsoOnMain: checkNotes.alsoOnMain.length ? checkNotes.alsoOnMain : null,
         summary: summary?.slice(0, 500),
         // Who found the scenarios wrong, for the contract's prompt.
         // The engine's own scenario run at verify sends it with `by: "engine"` (i52).

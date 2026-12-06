@@ -1,7 +1,9 @@
 // i237 (issue #237): a check before built or fixed that also fails on main is told apart from the
 // item's own failure. When a check fails on the branch, the engine runs the same check on a clean
-// checkout of origin/main; tests that fail there too are main's: the item is held as a factory
-// problem on one shared factory-fix issue, and the result for that main commit is remembered.
+// checkout of origin/main; tests that fail there too are main's: the event is accepted, naming
+// them and main's commit on its history entry (issue #298, example 3; #237 held the item), one
+// shared factory-fix issue is filed for them, and the result for that main commit is remembered.
+// A check naming no test that fails on main too still holds the item on that issue.
 //
 // Each test is a project of its own: a bare origin whose main has a check script, item workspaces
 // cloned on their branches, and a stand-in gh that logs what it's asked. The check prints a TAP
@@ -255,6 +257,23 @@ function assertHeldOnMain(p, id, { names, issue = 901, station }) {
   );
 }
 
+// The event is accepted (the item at `station`, not held), its history entry naming `names` as
+// also failing on main at main's commit, with the shared issue.
+function assertAcceptedWithMain(p, id, { names, issue = 901, station }) {
+  const i = p.state(id);
+  assert.equal(i.station, station, `${id} goes on to ${station}`);
+  assert.ok(!i.waiting, `${id} is not held`);
+  const entry = i.history.findLast((h) => h.alsoOnMain);
+  assert.ok(
+    entry,
+    `the history notes main's failure: ${JSON.stringify(i.history)}`,
+  );
+  const [m] = entry.alsoOnMain;
+  assert.equal(m.sha, p.mainSha(), "it names main's commit");
+  assert.deepEqual(m.tests, names);
+  assert.equal(m.issue, issue, "with the shared issue");
+}
+
 // The `failing:` list of a refusal (the branch's own tests), and what follows the line saying
 // which tests also fail on main.
 const section = (text, head) => {
@@ -266,14 +285,15 @@ const section = (text, head) => {
 };
 
 test(
-  "1. a test failing on the branch and on main holds built as the factory's, naming it and main's commit, and files a factory-fix issue",
+  "1. a test failing on the branch and on main accepts built, naming it and main's commit, and files a factory-fix issue",
   { skip },
   () => {
     const p = project({ mainFails: [ALPHA] });
     const work = p.item("i1");
     const r = p.factory(work, "event", "i1", "built");
-    assertHeldOnMain(p, "i1", { names: [ALPHA], station: "build" });
-    assert.match(r.out, /main/, "the session is told the failure is main's");
+    assert.equal(r.status, 0, r.out);
+    assertAcceptedWithMain(p, "i1", { names: [ALPHA], station: "verify" });
+    assert.match(r.out, /also failing on main/, "the session is told");
     const made = p.created();
     assert.equal(made.length, 1, "one factory-fix issue is filed");
     assert.ok(
@@ -281,53 +301,43 @@ test(
       `the issue is labelled factory-fix: ${JSON.stringify(made[0])}`,
     );
     assert.ok(p.ran().includes("main-1"), "the check ran on main");
-    // The fix lands on main and its issue closes; the item is retried, merges main and goes on.
-    p.advanceMain({ label: "main-2", fails: [] });
-    p.closeIssue(901);
-    const resolved = p.factory(
-      p.base,
-      "event",
-      "i1",
-      "resolve",
-      "--detail",
-      "the factory fix it waited on is in",
+    const status = p.factory(p.base, "status", "i1");
+    assert.match(
+      status.out,
+      new RegExp(
+        `also failing on main at ${p.mainSha().slice(0, 7)}[^\\n]*\\n\\s+${ALPHA}`,
+      ),
     );
-    assert.equal(resolved.status, 0, resolved.out);
-    p.mergeMain(work);
-    const again = p.factory(work, "event", "i1", "built");
-    assert.equal(again.status, 0, again.out);
-    assert.equal(p.state("i1").station, "verify", "built goes on to verify");
-    assert.ok(!p.state("i1").waiting);
   },
 );
 
 test(
-  "2. the same failure on main holds fixed from ci-fix the same way",
+  "2. the same failure on main accepts fixed from ci-fix the same way",
   { skip },
   () => {
     const p = project({ mainFails: [ALPHA] });
     const work = p.item("i2", { station: "ci-fix" });
     p.factory(work, "event", "i2", "fixed");
-    assertHeldOnMain(p, "i2", { names: [ALPHA], station: "ci-fix" });
+    assertAcceptedWithMain(p, "i2", { names: [ALPHA], station: "verify" });
     assert.equal(p.created().length, 1, "one factory-fix issue is filed");
   },
 );
 
 test(
-  "3. a second item hitting the same check failing on main waits on the open issue already filed, and files none",
+  "3. a second item hitting the same check failing on main names the open issue already filed, and files none",
   { skip },
   () => {
     const p = project({ mainFails: [ALPHA] });
     const first = p.item("i31");
     p.factory(first, "event", "i31", "built");
-    assertHeldOnMain(p, "i31", { names: [ALPHA], station: "build" });
+    assertAcceptedWithMain(p, "i31", { names: [ALPHA], station: "verify" });
     assert.equal(p.created().length, 1);
     // main moves on, still failing the same test; the issue is still open.
     p.advanceMain({ label: "main-2", fails: [ALPHA] });
     const second = p.item("i32");
     p.factory(second, "event", "i32", "built");
     assert.ok(p.ran().includes("main-2"), "main's new commit was checked");
-    assertHeldOnMain(p, "i32", { names: [ALPHA], station: "build" });
+    assertAcceptedWithMain(p, "i32", { names: [ALPHA], station: "verify" });
     assert.equal(p.created().length, 1, "no second issue is filed");
   },
 );
@@ -382,10 +392,10 @@ test(
     const first = p.item("i61");
     const second = p.item("i62");
     p.factory(first, "event", "i61", "built");
-    assertHeldOnMain(p, "i61", { names: [ALPHA], station: "build" });
+    assertAcceptedWithMain(p, "i61", { names: [ALPHA], station: "verify" });
     assert.equal(p.ran().filter((l) => l === "main-1").length, 1);
     p.factory(second, "event", "i62", "built");
-    assertHeldOnMain(p, "i62", { names: [ALPHA], station: "build" });
+    assertAcceptedWithMain(p, "i62", { names: [ALPHA], station: "verify" });
     assert.equal(
       p.ran().filter((l) => l === "main-1").length,
       1,
@@ -428,38 +438,22 @@ test(
 );
 
 test(
-  "9. once the shared issue is closed, the retried item's fixed checks main again at its new commit",
+  "9. once main passes at a new commit, a branch failing the same test is refused: main is checked again there",
   { skip },
   () => {
     const p = project({ mainFails: [ALPHA] });
-    const work = p.item("i9", { station: "ci-fix" });
-    p.factory(work, "event", "i9", "fixed");
-    assertHeldOnMain(p, "i9", { names: [ALPHA], station: "ci-fix" });
-    // The fix lands on main and its issue closes; the item is retried.
+    const first = p.item("i91", { station: "ci-fix" });
+    p.factory(first, "event", "i91", "fixed");
+    assertAcceptedWithMain(p, "i91", { names: [ALPHA], station: "verify" });
+    // The fix lands on main; a branch cut from it fails the same test itself.
     p.advanceMain({ label: "main-2", fails: [] });
-    p.closeIssue(901);
-    const resolved = p.factory(
-      p.base,
-      "event",
-      "i9",
-      "resolve",
-      "--detail",
-      "the factory fix it waited on is in",
-    );
-    assert.equal(resolved.status, 0, resolved.out);
-    assert.ok(!p.state("i9").waiting, "the retried item is no longer held");
-    const r = p.factory(work, "event", "i9", "fixed");
+    const work = p.item("i92", { station: "ci-fix", branchFails: [ALPHA] });
+    const r = p.factory(work, "event", "i92", "fixed");
     assert.ok(p.ran().includes("main-2"), "main was checked at its new commit");
-    // main passes now, so the branch's failure is its own: refused, not held.
     assert.notEqual(r.status, 0, "fixed is refused");
     assert.ok(r.stderr.includes(ALPHA), "the refusal names the failing test");
-    assert.ok(!p.state("i9").waiting, "the item is not held again");
-    assert.equal(p.state("i9").station, "ci-fix");
-    // With main merged in, fixed goes on to verify.
-    p.mergeMain(work);
-    const merged = p.factory(work, "event", "i9", "fixed");
-    assert.equal(merged.status, 0, merged.out);
-    assert.equal(p.state("i9").station, "verify", "fixed goes on to verify");
+    assert.ok(!p.state("i92").waiting, "the item is not held");
+    assert.equal(p.state("i92").station, "ci-fix");
   },
 );
 
