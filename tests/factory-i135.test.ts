@@ -117,9 +117,9 @@ describe("the change log and retro fixes in a factory's snapshot", () => {
   it("2. Given items with a slots fix, an issue fix, a plain retro and none, when the snapshot is read, then each item's retro is kept, and an item without one has none", () => {
     const parsed = FactorySnapshotSchema.parse(snapshot({ changes: CHANGES }));
     const retro = (id: string) => parsed.items.find((i) => i.id === id)?.retro;
-    expect(retro("i51")).toEqual(SLOTS_RETRO);
-    expect(retro("i52")).toEqual(ISSUE_RETRO);
-    expect(retro("i53")).toEqual(PLAIN_RETRO);
+    expect(retro("i51")).toMatchObject(SLOTS_RETRO);
+    expect(retro("i52")).toMatchObject(ISSUE_RETRO);
+    expect(retro("i53")).toMatchObject(PLAIN_RETRO);
     expect(retro("i54")).toBeNull();
   });
 
@@ -154,7 +154,7 @@ describe("the change log and retro fixes in a factory's snapshot", () => {
     expect(view.state.changes).toEqual(CHANGES);
     expect(
       view.state.items.find((i: { id: string }) => i.id === "i51").retro,
-    ).toEqual(SLOTS_RETRO);
+    ).toMatchObject(SLOTS_RETRO);
   });
 });
 

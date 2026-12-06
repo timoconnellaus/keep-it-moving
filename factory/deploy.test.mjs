@@ -172,7 +172,9 @@ test("kim's snapshot has the Deployable station and the deploy, without its log"
   };
   const snap = toSnapshot(state, { plan: { stages: [], ranking: [] } });
   const ids = snap.stations.map((s) => s.id);
-  assert.ok(ids.indexOf("deployable") === ids.indexOf("merge") + 1);
+  // Retro sits between the merge and the deploy (README.md, "Retros").
+  assert.ok(ids.indexOf("retro") === ids.indexOf("merge") + 1);
+  assert.ok(ids.indexOf("deployable") === ids.indexOf("retro") + 1);
   assert.deepEqual(snap.deploy, {
     waiting: ["i1"],
     running: false,

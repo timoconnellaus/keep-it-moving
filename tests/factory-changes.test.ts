@@ -36,6 +36,9 @@ const RETRO = {
   applied: null,
 };
 
+// An older engine's retro, as kim reads it: no troubles, no page, nothing followed.
+const RETRO_READ = { ...RETRO, troubles: [], url: null, followed: null };
+
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
   title: `Item ${id}`,
@@ -72,12 +75,43 @@ describe("the change log and retro fixes in a factory's snapshot", () => {
   it("keeps the changes and each item's retro whole", () => {
     const parsed = FactorySnapshotSchema.parse(snapshot());
     expect(parsed.changes).toEqual(CHANGES);
-    expect(parsed.items[0]!.retro).toEqual(RETRO);
+    expect(parsed.items[0]!.retro).toEqual(RETRO_READ);
     expect(parsed.items[1]!.retro!.action).toEqual({
       kind: "issue",
       number: 140,
     });
     expect(parsed.items[2]!.retro).toBeNull();
+  });
+
+  it("keeps a retro's troubles, its issue's page and how the issue is getting on", () => {
+    const retro = {
+      troubles: ["1 CI fix"],
+      cause: "stale-branch",
+      issue: 301,
+      fix: "Merge main first",
+      action: { kind: "issue", number: 301 },
+      applied: null,
+      url: "https://github.com/me/app/issues/301",
+      followed: { state: "line", station: "build", reason: null },
+    };
+    const parsed = FactorySnapshotSchema.parse(
+      snapshot({ items: [item("i60", { retro })] }),
+    );
+    expect(parsed.items[0]!.retro).toEqual(retro);
+    // At the Retro station, before it is recorded: troubles only.
+    const pending = FactorySnapshotSchema.parse(
+      snapshot({
+        items: [
+          item("i61", {
+            station: "retro",
+            retro: { troubles: ["1 CI fix"], cause: null },
+          }),
+        ],
+      }),
+    ).items[0]!.retro!;
+    expect(pending.cause).toBeNull();
+    expect(pending.troubles).toEqual(["1 CI fix"]);
+    expect(pending.followed).toBeNull();
   });
 
   it("reads a snapshot from before them as no changes and no retros", () => {
@@ -161,7 +195,7 @@ describe("the owner's apply of a retro fix", () => {
     const { call, id } = await setup();
     const view = (await call("GET", `/api/browser/factories/${id}`)).json();
     expect(view.state.changes).toEqual(CHANGES);
-    expect(view.state.items[0].retro).toEqual(RETRO);
+    expect(view.state.items[0].retro).toEqual(RETRO_READ);
     expect(view.state.items[2].retro).toBeNull();
   });
 

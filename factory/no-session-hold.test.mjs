@@ -17,13 +17,15 @@ import { writeRecord } from "./sessions.mjs";
 import { itemAt } from "./test-helpers.mjs";
 
 // A fake gh and orca, first on the PATH of every factory command the tests run: gh files issue
-// #77 and logs its calls; anything else reads as nothing.
+// #77 and logs its calls; anything else reads as nothing. With NO_SESSION_CLOSED set, an issue
+// reads as closed with no labels, as an item's issue is once it has merged.
 const bin = mkdtempSync(join(tmpdir(), "no-session-bin-"));
 const log = join(bin, "gh.log");
 const GH = `#!/usr/bin/env node
 require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
 const a = process.argv.slice(2);
 if (a[0] === "issue" && a[1] === "create") process.stdout.write("https://github.com/me/p/issues/77\\n");
+else if (a[0] === "issue" && a[1] === "view" && process.env.NO_SESSION_CLOSED) process.stdout.write(JSON.stringify({ state: "CLOSED", labels: [] }));
 else if (a[0] === "issue" && a[1] === "view") process.stdout.write(JSON.stringify({ state: "OPEN" }));
 else process.stdout.write("[]");
 `;
@@ -230,4 +232,65 @@ test("an item with no session is not held while the engine is behind main's, and
   assert.equal(item.waiting.class, "factory");
   assert.match(item.waiting.reason, /no session at build/);
   assert.equal(holds(p), 1);
+});
+
+// An item merged with trouble, waiting at retro (README.md, "Retros").
+function atRetro() {
+  const p = at("ci");
+  const file = join(p.dir, "state", "state.json");
+  const s = JSON.parse(readFileSync(file, "utf8"));
+  s.items[p.id] = { ...s.items[p.id], station: "retro", bounces: 1 };
+  writeFileSync(file, JSON.stringify(s, null, 2));
+  return p;
+}
+
+test("an item at retro with no retro session is noted, then held for the coordinator, never relaunched or done", () => {
+  const p = atRetro();
+  beat(p);
+  assert.equal(p.state().station, "retro");
+  assert.equal(p.state().waiting, null);
+  assert.equal(p.state().noSession.station, "retro");
+  beat(p);
+  const item = p.state();
+  assert.equal(item.station, "retro");
+  assert.equal(item.waiting.class, "spec");
+  assert.match(item.waiting.reason, /retro not recorded/);
+  assert.equal(item.noSession, undefined);
+  assert.equal(holds(p), 1);
+  beat(p);
+  assert.equal(p.state().station, "retro");
+  assert.equal(holds(p), 1);
+});
+
+test("a live retro session keeps an item at retro from being held", () => {
+  const p = atRetro();
+  writeRecord(join(p.dir, "state"), {
+    item: p.id,
+    role: "retro",
+    station: "retro",
+    pid: liveSession(),
+    startedAt: new Date().toISOString(),
+  });
+  beat(p);
+  beat(p);
+  assert.equal(p.state().waiting, null);
+  assert.equal(p.state().noSession, undefined);
+});
+
+test("an item at retro whose issue closed at the merge, with no factory label, is not taken off the feed, and is held as retro not recorded at the second beat", () => {
+  process.env.NO_SESSION_CLOSED = "1"; // read when the item's factory command is made
+  const p = atRetro();
+  try {
+    beat(p);
+    assert.equal(p.state().station, "retro");
+    assert.equal(p.state().waiting, null);
+    beat(p);
+    const item = p.state();
+    assert.equal(item.station, "retro");
+    assert.equal(item.waiting.class, "spec");
+    assert.match(item.waiting.reason, /retro not recorded/);
+    assert.ok(!item.history.some((h) => h.event === "off-feed"));
+  } finally {
+    delete process.env.NO_SESSION_CLOSED;
+  }
 });

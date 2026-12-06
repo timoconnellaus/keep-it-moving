@@ -60,7 +60,9 @@ import { launchRetro } from "./launch.mjs";
 // a move or a hold. An item for which a by-design reason holds (NO_SESSION_BY_DESIGN in
 // no-session-reasons.mjs: the engine behind main's, verify's scenario run alive, a red main) is
 // neither noted nor held, and an earlier note clears. `skip` names items this beat moved or
-// launched.
+// launched. At retro (README.md, "Retros") nothing is relaunched: the beat after the note holds
+// the item for the coordinator (a spec hold), "retro not recorded", and it never moves to done
+// by itself.
 // The state is changed under the lock, on the item as it is in the file.
 export const RELAUNCH_WAITS = [10, 20, 40];
 export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
@@ -103,8 +105,9 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
       : `no session at ${item.station}: the factory has no session working on it, so it would wait forever`;
   // The relaunches, outside the lock (a launch takes the lock itself): what each one did.
   const relaunched = {};
+  const relaunches = (i) => i.station !== "retro";
   for (const item of open(peek()).filter(
-    (i) => due(i) && !spent(i) && ready(i),
+    (i) => relaunches(i) && due(i) && !spent(i) && ready(i),
   )) {
     const held = budgetHold(peek(), item);
     if (held) {
@@ -126,7 +129,7 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
   // The fix issues are filed before the lock (gh is slow), for the items due a hold.
   const filed = {};
   for (const item of open(peek()).filter(
-    (i) => due(i) && (spent(i) || relaunched[i.id]?.error),
+    (i) => relaunches(i) && due(i) && (spent(i) || relaunched[i.id]?.error),
   ))
     filed[item.id] = factoryIssue(
       item,
@@ -171,6 +174,20 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
           noSession: { station: item.station, at: now },
         };
         console.log(`${item.id}: no session at ${item.station} (noted)`);
+        continue;
+      }
+      if (item.station === "retro") {
+        const { noSession, ...rest } = item;
+        d.items[item.id] = apply(rest, {
+          type: "blocked",
+          class: "spec",
+          summary:
+            "retro not recorded: its retro session ended without recording what went wrong",
+          detail: `The heartbeat found no live retro session for ${item.id} at retro (first at ${noSession.at}), and its retro isn't recorded. Run the retro again (resolve the hold), or record it: factory retro ${item.id} --cause <class> [--issue <n> --fix "<words>" --action issue].`,
+          prevent:
+            "a retro session that always ends by recording its retro (factory retro)",
+        });
+        console.log(print(d.items[item.id]));
         continue;
       }
       if (!r?.error && !spent(item)) continue; // its next relaunch waits its turn
@@ -326,7 +343,8 @@ export const heartbeatCommands = {
     const before = Object.fromEntries(open(s).map((i) => [i.id, i]));
     // Each PR as read on this beat, for the merge queue after the loop.
     const prs = {};
-    for (const item of open(s).filter((i) => i.pr)) {
+    // An item at retro is merged already: its merge isn't applied again.
+    for (const item of open(s).filter((i) => i.pr && i.station !== "retro")) {
       const pr = JSON.parse(
         gh([
           "pr",
@@ -460,9 +478,12 @@ export const heartbeatCommands = {
     // An issue item whose `factory` label was taken off is held where it is (issue #193), and
     // every live session of it stopped; put back, the hold ends and its station's session is
     // launched again. A queued one just stays queued (feed and start pass it over), and one whose
-    // labels can't be read is left as it is this beat.
+    // labels can't be read is left as it is this beat. One at retro is past its merge: its issue
+    // was closed then, so its labels say nothing about the feed and aren't read (issue #282).
     for (const item of open(s).filter(
-      (i) => i.station !== "queued" && i.source?.issue !== undefined,
+      (i) =>
+        !["queued", "retro"].includes(i.station) &&
+        i.source?.issue !== undefined,
     )) {
       const { onFeed, error } = feedLabel(item.source.issue);
       if (error) {

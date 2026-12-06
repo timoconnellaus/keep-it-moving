@@ -268,6 +268,10 @@ export function sessionCommand(
   if (!isChat(argv) || !state) return direct;
   const item = itemAt({ items: state.items ?? {} }, cwd);
   if (!item && state.retroWorktree && isInside(cwd, state.retroWorktree)) {
+    // A Retro station's session launched here (launch.mjs, launchRetroStation) is the item's.
+    const of = launches("retro")?.item;
+    const forItem =
+      of && state.items?.[of]?.station === "retro" ? String(of) : null;
     const lean = leanArgs(argv, {
       role: "retro",
       user,
@@ -283,7 +287,9 @@ export function sessionCommand(
       args: lean.args,
       env: lean.env,
       relayed: false,
-      record: { item: "retro", role: "retro", station: null },
+      record: forItem
+        ? { item: forItem, role: "retro", station: "retro" }
+        : { item: "retro", role: "retro", station: null },
     };
   }
   // The coordinator behind kim's chat (README, "The chat and the coordinator"): lean, and
