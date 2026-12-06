@@ -9,6 +9,8 @@
 //                         to the first factory whose `takes` matches it, else the default, unless
 //                         --factory <id> names one (README.md, "Factories")
 //   move <id> <factory>   move a queued item to another of the project's factories
+//   kind <id> bug|change|factory [--detail <why>]   correct an item's kind, the coordinator's
+//                         only; logged in its history and the change log, the item kept as it is
 //   next                  the item to start next (respects the stopped line and parallelism)
 //   start <id> [--force]  create the item's Orca workspace and launch its contract session
 //                         (--force starts an issue still blocked by another)
@@ -172,6 +174,8 @@ try {
     throw new TransitionError(
       "the retro may run only: factory retro, rework, status, measures, where",
     );
+  if (caller && cmd === "kind")
+    throw new TransitionError("only the coordinator changes an item's kind");
   if (caller && !(ROLE_COMMANDS[role(caller)] ?? []).includes(cmd))
     throw new TransitionError(
       `the ${role(caller)} of ${caller.id} may run only: factory ${(ROLE_COMMANDS[role(caller)] ?? []).join(", ")}`,

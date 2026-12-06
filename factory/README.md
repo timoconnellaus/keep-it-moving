@@ -337,6 +337,13 @@ An item is one PR. It is either:
   before it ships, such as a security fix. The brief stays in the project's hidden home and goes
   into each session's prompt.
 
+The item's kind (`bug`, `change` or `factory`) comes from those labels, and `add issue` says
+which it chose (`added i280 as change`). A wrong one is corrected by the coordinator with
+`factory kind <id> bug|change|factory [--detail <why>]` (refused from an item's workspace): the
+item keeps its station, workspace and holds, the change goes in its history (`kind change →
+factory (coordinator)`) and in the change log, and its next session's prompt names the new kind.
+A held item carries on as usual on `event <id> resolve`.
+
 Nothing becomes an item until the owner has agreed its examples. Every item gets its own Orca
 workspace, and each role runs as a session tab in it, taking turns.
 
@@ -1069,14 +1076,16 @@ can see what changed before a measure moved (`changes.mjs`; the machine's one lo
 - a project's config `models` table that differs from the one last seen for that project, seen
   at every read of the config (install, the heartbeat's commands, any other). The first sighting
   is only recorded;
-- the owner's apply of a retro's slots fix from kim (below), as `factory slots`.
+- the owner's apply of a retro's slots fix from kim (below), as `factory slots`;
+- `factory kind <id> <kind>` that changes an item's kind (`kind i280 change → factory`, with
+  `by: "coordinator"` and the project's name).
 
 The same value, a refused one, or a command that only shows (`factory slots`, `factory
-sessions`) logs nothing. `parallel` and `models` changes carry the project's name; the rest are
-the machine's. `factory changes [--json]` lists the machine's and this project's, oldest first;
-the coordinator writes each change's one-line verdict with `factory change verdict <n> "<text>"`
-(again to replace it). A change has no verdict until then: nothing invents one. Every push
-carries the log to kim (the snapshot's `changes`).
+sessions`) logs nothing. `parallel`, `models` and `kind` changes carry the project's name; the
+rest are the machine's. `factory changes [--json]` lists the machine's and this project's, oldest
+first; the coordinator writes each change's one-line verdict with `factory change verdict <n>
+"<text>"` (again to replace it). A change has no verdict until then: nothing invents one. Every
+push carries the log to kim (the snapshot's `changes`).
 
 ## Design
 

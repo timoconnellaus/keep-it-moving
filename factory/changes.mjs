@@ -31,8 +31,9 @@ export const CHANGE_KINDS = [
   "sessions",
   "slots",
   "models",
+  "kind",
 ];
-const PROJECT_KINDS = new Set(["parallel", "models"]);
+const PROJECT_KINDS = new Set(["parallel", "models", "kind"]);
 
 const logFile = () => join(engineHome(), "changes.json");
 

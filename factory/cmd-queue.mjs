@@ -9,7 +9,7 @@ import {
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { keepBlockers, openBlockers, readBlockers } from "./blockers.mjs";
-import { setParallel } from "./changes.mjs";
+import { logChange, setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
 import { sessionBar } from "./engine-fresh.mjs";
 import { fullFor, noRoom, open, print, waitForRoom } from "./line.mjs";
@@ -39,7 +39,10 @@ import {
   stepId,
   stepSpec,
 } from "./queue.mjs";
-import { load, paths, save, sessionsCap } from "./store.mjs";
+import { load, paths, save, sessionsCap, update } from "./store.mjs";
+
+// The kinds the coordinator may set on an item (`factory kind <id> <kind>`, issue #283).
+export const ITEM_KINDS = ["bug", "change", "factory"];
 
 // The unfinished item from an issue whose work an engine issue may repeat, unnamed in its body:
 // { issue (the other's), text }, or null.
@@ -316,6 +319,8 @@ export const queueCommands = {
     const s = load();
     const item = addItem(s, f);
     save(s);
+    // The kind it chose, so a wrong one is seen when it is added (`factory kind` corrects it).
+    console.log(`added ${item.id} as ${item.kind}`);
     console.log(print(item, stagePlan(s).waits[item.id]));
   },
 
@@ -569,6 +574,49 @@ export const queueCommands = {
     s.items[id] = next;
     save(s);
     console.log(print(next, stagePlan(s).waits[id]));
+  },
+
+  // Corrects an item's kind (issue #283): `factory kind i280 factory`. The coordinator's only (the
+  // dispatch refuses it from an item's workspace); the item keeps its station, workspace and
+  // holds, and the change goes in its history and the change log. A held item's next launch
+  // (`event <id> resolve`) runs with the new kind.
+  kind(f) {
+    const [id, to] = f._.map(String);
+    if (!f._[0] || !f._[1])
+      throw new Error(`factory kind <id> <${ITEM_KINDS.join("|")}>`);
+    if (!ITEM_KINDS.includes(to))
+      throw new Error(
+        `no kind ${to}: an item's kind is ${ITEM_KINDS.slice(0, -1).join(", ")} or ${ITEM_KINDS.at(-1)}`,
+      );
+    const why = typeof f.detail === "string" ? f.detail.trim() : "";
+    const from = update((s) => {
+      const item = s.items[id];
+      if (!item) throw new Error(`no item ${id}`);
+      const was = item.kind;
+      if (was === to) return was;
+      item.kind = to;
+      item.history = [
+        ...(item.history ?? []),
+        {
+          at: new Date().toISOString(),
+          event: "kind",
+          station: item.station,
+          detail: `kind ${was} → ${to} (coordinator)${why ? `: ${why}` : ""}`,
+          from: was,
+          to,
+          by: "coordinator",
+        },
+      ];
+      return was;
+    });
+    if (from === to) return console.log(`${id} is already ${to}`);
+    const change = logChange({
+      kind: "kind",
+      text: `kind ${id} ${from} → ${to}`,
+      project: P.name,
+      by: "coordinator",
+    });
+    console.log(`${id} kind ${from} → ${to} (change ${change.n})`);
   },
 
   // How many items this project works at once: `factory parallel 10`. Every project together
