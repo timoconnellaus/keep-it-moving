@@ -117,3 +117,45 @@ test("writeScenario and manifest rewrite the hidden scenarios", () => {
     { from: "factory-i9-new.test.js", to: "tests/factory-i9-new.test.js" },
   ]);
 });
+
+// Its fakes (test-fakes.mjs): a session launches with no other setup, and every call is logged.
+const launches = (p) =>
+  p.fakes
+    .calls()
+    .filter(
+      (c) =>
+        c.tool === "orca" && c.args[0] === "agent" && c.args[1] === "launch",
+    );
+
+test("an item at build launches as it is: one agent launch in the fakes' log", () => {
+  const p = itemAt("build");
+  const r = p.run(p.root, "launch", p.id);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(launches(p).length, 1);
+});
+
+test("contract-ok from an item at contract moves it to build and launches the builder once", () => {
+  const p = itemAt("contract");
+  const r = p.run(
+    p.work,
+    "event",
+    p.id,
+    "contract-ok",
+    "--kind",
+    "routine",
+    "--size",
+    "normal",
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(p.state().station, "build");
+  assert.equal(launches(p).length, 1);
+});
+
+test("opts.answers are the fakes' overrides", () => {
+  const p = itemAt("build", {
+    answers: { gh: { "issue view": { number: 1, title: "Mine" } } },
+  });
+  const r = p.run(p.root, "launch", p.id);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(p.fakes.calls().some((c) => c.tool === "gh"));
+});

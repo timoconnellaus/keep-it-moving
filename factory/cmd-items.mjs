@@ -49,6 +49,7 @@ import {
 import {
   changedScenarioRefusal,
   changedScenarios,
+  engineStubProblem,
   interfaceProblem,
   mapProblem,
   overwrites,
@@ -345,6 +346,9 @@ export const itemCommands = {
         : null;
       const named = m && targetProblem(m, id);
       if (named) throw new TransitionError(`not yet: ${named}`);
+      // An engine scenario shares the one fake gh and orca (#238).
+      const stubs = m && engineStubProblem(m, id);
+      if (stubs) throw new TransitionError(`not yet: ${stubs}`);
       if (item.screens) {
         const problem = walkthroughProblem(
           m ?? readManifest(id),

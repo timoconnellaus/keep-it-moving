@@ -77,6 +77,37 @@ export function targetProblem(manifest, id) {
   return `every scenario's file name carries the item's id as factory-${id} (as tests/factory-${id}.test.ts), so a scenario never overwrites a file of the builder's: rename ${bad.map((f) => f.to).join(", ")} in the manifest`;
 }
 
+// Whether a test file's source writes its own gh or orca program (issue #238), as
+// `writeFileSync(join(bin, "gh"), "#!/bin/sh\n…")`, a `script(bin, "orca", …)` helper, or a
+// `["gh", FAKE]` pair or a loop over the names: a shebang written, beside a file named gh or orca.
+// The engine's tests share one fake of each instead (factory/test-fakes.mjs, fakeTools).
+const STUB_NAME = [
+  /join\([^()]*,\s*["'`](gh|orca)["'`]\s*\)/,
+  /\(\s*[\w.]*(bin|dir|stub|fake)\w*\s*,\s*["'`](gh|orca)["'`]/i,
+  /\[\s*["'`](gh|orca)["'`]\s*,\s*[`A-Za-z_$]/,
+  /for\s*\(\s*const\s+\w+\s+of\s+\[[^\]]*["'`](gh|orca)["'`]/,
+  /\$\{\s*\w+\s*\}\/(gh|orca)["'`]/,
+];
+export const writesOwnStub = (source) =>
+  /#!/.test(source) &&
+  /write(File)?(Sync)?\(/.test(source) &&
+  STUB_NAME.some((re) => re.test(source));
+
+// An adopted scenario's file name carries its item's id, as factory-i48.test.mjs.
+export const isAdoptedScenario = (name) => /factory-[a-z]\d/.test(name);
+
+// The scenario files bound for the engine's own tests (factory/….test.mjs) that write their own
+// gh or orca program, as a sentence for the contract; null when none does.
+export function engineStubProblem(manifest, id) {
+  const bad = (manifest?.files ?? []).filter((f) => {
+    if (!/^factory\/.+\.test\.mjs$/.test(String(f.to))) return false;
+    const file = join(paths.scenarios(id), f.from);
+    return existsSync(file) && writesOwnStub(readFileSync(file, "utf8"));
+  });
+  if (!bad.length) return null;
+  return `${bad.map((f) => f.to).join(", ")} ${bad.length > 1 ? "write their" : "writes its"} own gh or orca program: use fakeTools from factory/test-fakes.mjs (the one fake gh and orca every engine test shares, which answers every call the engine makes and logs it), or itemAt, whose items already run with it`;
+}
+
 // The interface the examples assume (i63; Composable OS s89-5, whose scenarios called party.add and
 // party.list, names the builder never saw). The contract writes it beside the manifest, as
 // <home>/scenarios/<item>/interface.md: the operations, routes, components or commands the examples

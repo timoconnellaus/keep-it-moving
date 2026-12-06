@@ -33,6 +33,14 @@ again once #n closes. If that work isn't an issue yet, file it first with `gh is
    verify-pass to ci. Name each of these, by its origin station and the station it ends at, in
    your `contract-ok` detail (step 9): the verifier can't see the scenarios, and checks there
    that each origin station has one.
+   For an engine item, each command that `interface.md` says refuses or starts a session (a
+   launch, an event, feed, start, reconcile) gets an example that runs that command on an
+   `itemAt` item, whose `factory` commands run with the one fake gh and orca
+   (`fakeTools`, `factory/test-fakes.mjs`): `p.run(p.root, "launch", p.id)`, then
+   `p.fakes.calls()` to see the agent launch, or none. Never write your own gh or orca program in
+   an engine scenario: contract-ok refuses one (a call the fake doesn't know fails with
+   `fake gh: no answer for …`; give it with `itemAt(station, { answers })`, or add the default to
+   `test-fakes.mjs` when the engine makes a new call).
 4. **Make them executable.** Write each example as a test in
    `~/.keep-it-moving-factory/scenarios/<id>/`:
    - a vitest test for behaviour (`tests/`): the hub and store on `node:sqlite`, the CLI over real

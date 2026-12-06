@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,10 +14,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
 import { titleWords, unnamedOverlap } from "./plan.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 import { withExamples } from "./test-helpers.mjs";
-
-// No blocked-by links (blockers.mjs).
-const NO_LINKS = `if (process.argv[2] === "api" && process.argv[3] === "graphql") { console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }\n`;
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const OLD = "Factory: machine-wide slot pools for heavy commands";
@@ -78,18 +75,13 @@ function setup(issue, items) {
     stateFile,
     JSON.stringify({ version: 1, items, ranking: [], line: "running" }),
   );
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  writeFileSync(
-    join(bin, "gh"),
-    `#!/usr/bin/env node\n${NO_LINKS}console.log(${JSON.stringify(JSON.stringify(issue))});\n`,
-  );
-  chmodSync(join(bin, "gh"), 0o755);
+  // The one fake gh and orca (test-fakes.mjs), with this issue; no blocked-by links.
+  const fakes = fakeTools(base, { gh: { "issue view": issue } });
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith("FACTORY_")),
   );
   Object.assign(env, {
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: `${fakes.bin}:${process.env.PATH}`,
     FACTORY_ENGINE_HOME: join(base, "engine"),
     FACTORY_NO_RETRO: "1",
   });
