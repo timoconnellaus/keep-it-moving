@@ -104,6 +104,9 @@ const EVENTS = {
   drop: ["Dropped", "owner"],
   "spec-waits": ["Waits for a step its spec needs", "engine"],
   "needs-issue": ["Waits for an issue it needs", "agent"],
+  reroute: ["Sent back to be routed", "agent"],
+  move: ["Moved to another factory", "owner"],
+  kind: ["Kind changed", "owner"],
   "off-feed": ["Taken off the feed", "owner"],
   "on-feed": ["Put back on the feed", "owner"],
 };

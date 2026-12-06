@@ -109,7 +109,7 @@ const KNOWN = {
   kim: ["factory"],
   docs: ["readme", "roles"],
   models: ["ids", "roles", "effort", "byWork", "bySize"],
-  scenarios: ["setup", "listTests"],
+  scenarios: ["setup", "listTests", "env"],
   "scenarios.listTests": ["script", "pattern"],
   ports: ["env", "browser", "scenarios"],
   stages: ["read", "where", "next"],
@@ -262,6 +262,39 @@ export function validate(raw, { root, file = CONFIG } = {}) {
         "scenarios.listTests.pattern",
         "is needed: which scenario files to list",
       );
+  }
+
+  // The environment of every command of a scenario run: a name maps to a value, to null (removed
+  // from the run's environment), or to { path } (a path in the run's checkout, made absolute).
+  let scenarioEnv = null;
+  if (scenarios.env !== undefined && scenarios.env !== null) {
+    if (!isObj(scenarios.env))
+      bad(
+        "scenarios.env",
+        "must be an object of { NAME: value | null | { path } }",
+      );
+    else {
+      scenarioEnv = {};
+      for (const [k, v] of Object.entries(scenarios.env)) {
+        const at = `scenarios.env.${k}`;
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+          bad(at, "is not an environment variable's name");
+        else if (v === null || typeof v === "string") scenarioEnv[k] = v;
+        else if (
+          isObj(v) &&
+          Object.keys(v).length === 1 &&
+          isStr(v.path) &&
+          !isAbsolute(v.path) &&
+          !v.path.split(/[\\/]/).includes("..")
+        )
+          scenarioEnv[k] = { path: v.path };
+        else
+          bad(
+            at,
+            "must be a string, null (removed), or { path } (a relative path in the checkout)",
+          );
+      }
+    }
   }
 
   const browser = {};
@@ -527,6 +560,7 @@ export function validate(raw, { root, file = CONFIG } = {}) {
     scenarios: {
       setup: str("scenarios.setup", scenarios.setup, commands.install ?? null),
       listTests,
+      env: scenarioEnv,
     },
     browser,
     run,
@@ -656,9 +690,10 @@ export async function loadProject(root, { factories = true } = {}) {
   const config = validate(mod.default, { root: dir, file });
   const defined = factories
     ? await loadFactories(dir, ConfigError)
-    : { file: null, factories: [mainFactory()] };
+    : { file: null, factories: [mainFactory()], default: "main" };
   config.factories = defined.factories;
   config.factoriesFile = defined.file;
+  config.defaultFactory = defined.default ?? "main";
   return config;
 }
 

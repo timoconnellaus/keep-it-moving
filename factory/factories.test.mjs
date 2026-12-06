@@ -18,6 +18,7 @@ import {
   factoryOf,
   mainFactory,
   parallelOf,
+  route,
   validateFactories,
   workingIn,
 } from "./factories.mjs";
@@ -391,4 +392,70 @@ test("kim's parallel.changed sets one factory's number; a full factory starts no
       ["fast", 1, 2],
     ],
   );
+});
+
+test("route sends a new item to the first factory whose takes matches, else the default, with the reason", () => {
+  const project = {
+    factories: [
+      { ...mainFactory() },
+      { id: "bugs", stations: FAST, parallel: 1, takes: { kind: "bug" } },
+      { id: "fast", stations: FAST, parallel: 1, takes: { label: "small" } },
+      {
+        id: "design",
+        stations: FAST,
+        parallel: 1,
+        takes: { kind: "change", screens: true, source: "issue" },
+      },
+    ],
+  };
+  const r = (x) => route(project, x);
+  assert.deepEqual(
+    r({ labels: ["bug", "small"], kind: "bug", source: "issue" }),
+    {
+      factory: "bugs",
+      reason: "to bugs: kind bug",
+    },
+  );
+  assert.deepEqual(r({ labels: ["small"], kind: "change", source: "issue" }), {
+    factory: "fast",
+    reason: "to fast: label small",
+  });
+  assert.equal(
+    r({ kind: "change", screens: true, source: "issue" }).reason,
+    "to design: kind change, screens, source issue",
+  );
+  // Every part must hold: a screens brief isn't design's.
+  assert.deepEqual(r({ kind: "change", screens: true, source: "brief" }), {
+    factory: "main",
+    reason: "to main: default",
+  });
+  assert.equal(
+    route(
+      { ...project, defaultFactory: "fast" },
+      { kind: "step", source: "step" },
+    ).reason,
+    "to fast: default",
+  );
+  assert.equal(route(null, { kind: "change" }).factory, "main");
+});
+
+test("a factory's takes is checked: an object of label, kind, screens and source, each a good value", () => {
+  const f = (takes) => [
+    { id: "fast", name: "Fast", stations: FAST, parallel: 1, takes },
+  ];
+  assert.deepEqual(validateFactories(f({ label: "small" })), []);
+  assert.deepEqual(
+    validateFactories(f({ kind: "change", screens: true, source: "issue" })),
+    [],
+  );
+  assert.deepEqual(validateFactories(f({ kind: "feature" })), [
+    "factory fast: takes kind feature, not one of bug, change, factory, step",
+  ]);
+  assert.deepEqual(validateFactories(f({ source: "pr" })), [
+    "factory fast: takes source pr, not one of issue, brief, step",
+  ]);
+  assert.equal(validateFactories(f({ screens: "yes" })).length, 1);
+  assert.equal(validateFactories(f({ label: "" })).length, 1);
+  assert.equal(validateFactories(f({ size: "small" })).length, 1);
+  assert.equal(validateFactories(f("small")).length, 1);
 });

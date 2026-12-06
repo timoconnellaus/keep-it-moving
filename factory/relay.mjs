@@ -52,6 +52,11 @@ for (const p of Object.values(readRegistryOrNone().projects)) {
       home: homedir(),
       configDir,
     });
+    // A session launched for a station its item has left doesn't start (#302).
+    if (next.refused) {
+      console.error(next.refused);
+      process.exit(1);
+    }
     if (next.record) {
       plan = next;
       stateDir = p.state;

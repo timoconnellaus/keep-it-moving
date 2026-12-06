@@ -388,7 +388,7 @@ The agent's side is `kim review wait | pins | seen | fixed | reply | stop`, and 
 
 A factory is a software factory's face: an engine on your machine (any script driving agent sessions) moves work items through stations, and kim is where you watch it and answer what it needs from you. One per project, on the home page above the interviews.
 
-- **The floor** (`/f/<id>`): the line (running, or stopped and why), its measures, what waits for you first, then every item at its station, as a list or a board. Each item has its history, with the agent session that did each step.
+- **The floor** (`/f/<id>`): the line (running, or stopped and why), its measures, what waits for you first, then every item at its station, as a list or a board. A project with several factories shows each as its own lane of stations, with its own number at a time. Each item has its history, with the agent session that did each step.
 - **Stage order**: drag stages into the order to work them. The engine reads your order back.
 - **Gates**: watch a walkthrough recorded in parts at desktop and phone width, pin comments to moments of it, then approve or ask for changes; or choose between a round of mockups, each scored by a critic, or ask for another round.
 - **Line control**: stop the line with a reason, and run it again.

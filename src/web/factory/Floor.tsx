@@ -4,8 +4,12 @@ import type { FactoryItem, FactoryView } from "../../shared/factory.js";
 import { relativeTime } from "../overview.js";
 import { ItemSheet } from "./ItemSheet.js";
 import {
+  factoryStations,
   factoryUrl,
+  floorFactories,
   floorStations,
+  itemsOfFactory,
+  lineView,
   floorSummary,
   gateAction,
   gateUrl,
@@ -35,6 +39,7 @@ import {
   withFold,
   writeFloorView,
   writeFolds,
+  type FactoryLine,
   type Folds,
   type FloorView,
   type Station,
@@ -49,6 +54,7 @@ import {
   LineBar,
   Measures,
   NoState,
+  ParallelControl,
   Pips,
   PrLink,
   RightIcon,
@@ -120,6 +126,7 @@ export function Floor({ factory }: { factory: string }) {
       {(view) => {
         const opened = view.state?.items.find((item) => item.id === sheet);
         const mine = waitingCount(view);
+        const many = floorFactories(view.state);
         return (
           <>
             <div className="home-head sub">
@@ -135,7 +142,7 @@ export function Floor({ factory }: { factory: string }) {
                 </span>
               )}
               <span className="spacer" />
-              {view.state && !phone && (
+              {view.state && !phone && !many.length && (
                 <div
                   className="seg floor-switch"
                   role="group"
@@ -158,6 +165,8 @@ export function Floor({ factory }: { factory: string }) {
             {view.state && <DeployBanner view={view} />}
             {!view.state ? (
               <NoState />
+            ) : many.length ? (
+              <Factories view={view} factories={many} open={open} />
             ) : shown === "board" ? (
               <Board view={view} open={open} fold={fold} />
             ) : (
@@ -306,6 +315,7 @@ function Row({
   item,
   now,
   station,
+  factory,
   thing,
   open,
 }: {
@@ -315,6 +325,8 @@ function Row({
   open: Open;
   /** The station's name, where the row isn't under it. */
   station?: string;
+  /** The item's factory, where the project has several. */
+  factory?: FactoryName | undefined;
   thing?: FactoryView["waiting"][number];
 }) {
   const state = itemState(item, view);
@@ -328,6 +340,7 @@ function Row({
           open={open}
         />
         <span className="home-row-meta">
+          {factory && <FactoryTag factory={factory} />}
           {station && <span className="station-word">{station}</span>}
           <span className="item-id">{item.id}</span>
           <KindTag item={item} />
@@ -734,11 +747,12 @@ function Board({
                     type="button"
                     className="station-fold"
                     aria-expanded={false}
-                    aria-label={`${station.label}: ${count}. Expand`}
+                    // The name begins with what the rail shows ("0 Mockup"), then says it in words.
+                    aria-label={`${items.length} ${station.label}: ${count}. Expand`}
                     title={`Expand ${station.label}`}
                     onClick={() => fold.toggle(station, items.length)}
                   >
-                    <span className="station-count">{items.length}</span>
+                    <span className="station-count">{items.length}</span>{" "}
                     <span className="station-name">{station.label}</span>
                   </button>
                 </section>
@@ -797,5 +811,303 @@ function Board({
         pressing it. Scroll the board sideways for the rest.
       </p>
     </>
+  );
+}
+
+// ---------------------------------------------------------- several factories
+
+/** A factory's name and the mark that tells it apart, even when its name is locked. */
+interface FactoryName {
+  name: string;
+  mark: string;
+  /** Its place in the project's order, from 0: the mark's colour. */
+  index: number;
+}
+
+const factoryName = (factory: FactoryLine, index: number): FactoryName => ({
+  name: factory.name,
+  mark: factory.name.includes(LOCKED)
+    ? String(index + 1)
+    : (factory.name.trim()[0] ?? String(index + 1)).toUpperCase(),
+  index,
+});
+
+const FactoryMark = ({ factory }: { factory: FactoryName }) => (
+  <span className={`fac-mark m${(factory.index % 3) + 1}`} aria-hidden="true">
+    {factory.mark}
+  </span>
+);
+
+/** On a row of "Waiting for you": the item's factory, by its name. */
+const FactoryTag = ({ factory }: { factory: FactoryName }) => (
+  <span className="fac-tag">
+    <FactoryMark factory={factory} />
+    {factory.name}
+  </span>
+);
+
+/** "Contract, CI or Merge". */
+const orList = (words: string[]) =>
+  words.length < 2
+    ? (words[0] ?? "")
+    : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`;
+
+/**
+ * The floor of a project with several factories: the line and what waits
+ * for the owner once, then each factory a lane of its own stations, with its
+ * own number at a time.
+ */
+function Factories({
+  view,
+  factories,
+  open,
+}: {
+  view: FactoryView;
+  factories: FactoryLine[];
+  open: Open;
+}) {
+  const { state, label, waiting } = floorItems(view);
+  const now = useNow(30_000);
+  const names = new Map(
+    factories.map((factory, index) => [
+      factory.id,
+      factoryName(factory, index),
+    ]),
+  );
+  return (
+    <>
+      <LineBar view={view} />
+      <StageNow view={view} />
+      <BacklogNow view={view} />
+      {waiting.length > 0 && (
+        <section
+          className="home-list waiting-list"
+          id="st-waiting"
+          aria-label="Waiting for you"
+        >
+          <h2>
+            Waiting for you{" "}
+            <span className="waiting-dot">{waiting.length}</span>
+          </h2>
+          {waiting.map(({ item, thing }) => (
+            <Row
+              key={waitingKey(thing)}
+              view={view}
+              item={item}
+              now={now}
+              station={label(item.station)}
+              factory={names.get(item.factory)}
+              thing={thing}
+              open={open}
+            />
+          ))}
+        </section>
+      )}
+      {factories.map((factory, index) => (
+        <FactoryLane
+          key={factory.id}
+          view={view}
+          factory={factory}
+          name={names.get(factory.id) ?? factoryName(factory, index)}
+          now={now}
+          open={open}
+        />
+      ))}
+      {!state.items.length && (
+        <p className="home-empty">Nothing is on the line.</p>
+      )}
+      <Measures view={view} />
+    </>
+  );
+}
+
+/**
+ * One factory: its name, its number at a time and how many it works, its
+ * stations as columns (stacked on a phone), and its items in them.
+ */
+function FactoryLane({
+  view,
+  factory,
+  name,
+  now,
+  open,
+}: {
+  view: FactoryView;
+  factory: FactoryLine;
+  name: FactoryName;
+  now: number;
+  open: Open;
+}) {
+  const state = view.state!;
+  const [all, setAll] = useState<ReadonlySet<string>>(new Set());
+  const stations = factoryStations(state, factory);
+  const items = itemsOfFactory(state, factory.id);
+  const at = (station: Station) =>
+    newestFirst(items.filter((item) => item.station === station.id));
+  const waitingIds = new Set(view.waiting.map((thing) => thing.item));
+  const lineRunning = lineView(view)?.wanted === "running";
+  const stopped = view.line?.state === "stopped";
+  const columns = stations
+    .map((station) => (at(station).length ? "minmax(0, 1fr)" : "46px"))
+    .join(" ");
+  const empty = stations.filter((station) => !at(station).length);
+  const anchor = (station: Station) => `st-${factory.id}-${station.id}`;
+  return (
+    <section className="fac lane" aria-label={factory.name}>
+      <header className="fac-head">
+        <h2 className="fac-name">
+          <FactoryMark factory={name} />
+          <span>{factory.name}</span>
+        </h2>
+        <ParallelControl
+          view={view}
+          lineRunning={lineRunning}
+          factory={factory}
+        />
+        <span className="fac-working">
+          {!stopped &&
+            items.some((item) => itemState(item, view) === "agent") && (
+              <span className="agent-dot busy" aria-hidden="true" />
+            )}
+          {factory.parallel} at a time · {factory.working} working
+        </span>
+      </header>
+      <nav
+        className={`pipeline lane-pipe${items.length ? "" : " bare"}`}
+        aria-label="Items at each station"
+        style={{
+          ["--cells" as string]: stations.length,
+          ["--lane-cols" as string]: columns,
+        }}
+      >
+        {stations.map((station) => {
+          const here = at(station);
+          const mine = here.filter((item) => waitingIds.has(item.id)).length;
+          const busy =
+            !station.terminal &&
+            !stopped &&
+            here.some((item) => itemState(item, view) === "agent");
+          return (
+            <a
+              key={station.id}
+              className={`pipe-cell${mine ? " you" : ""}${here.length ? "" : " none"}`}
+              href={`#${mine ? "st-waiting" : anchor(station)}`}
+            >
+              <span className="pipe-count">
+                {here.length}
+                {busy && <span className="agent-dot busy" aria-hidden="true" />}
+              </span>
+              <span className="pipe-name">{station.label}</span>
+              {mine > 0 && <span className="sr">, {mine} waiting for you</span>}
+            </a>
+          );
+        })}
+      </nav>
+      {items.length ? (
+        <>
+          <div
+            className="lane-grid"
+            style={{ ["--lane-cols" as string]: columns }}
+          >
+            {stations.map((station) => {
+              const here = at(station);
+              if (!here.length)
+                return (
+                  <div
+                    key={station.id}
+                    className="lane-col none"
+                    aria-hidden="true"
+                  >
+                    <span>{station.label}</span>
+                  </div>
+                );
+              const shown =
+                station.terminal && !all.has(station.id)
+                  ? here.slice(0, TERMINAL_SHOWN)
+                  : here;
+              const mine = here.some((item) => waitingIds.has(item.id));
+              return (
+                <section
+                  key={station.id}
+                  className={`lane-col${mine ? " you" : ""}`}
+                  id={anchor(station)}
+                  aria-label={station.label}
+                >
+                  <h3 className="lane-col-head">
+                    {station.label} <span className="n">{here.length}</span>
+                  </h3>
+                  {shown.map((item) => (
+                    <Chip
+                      key={item.id}
+                      view={view}
+                      item={item}
+                      now={now}
+                      open={open}
+                      busy={!stopped}
+                    />
+                  ))}
+                  {shown.length < here.length && (
+                    <button
+                      type="button"
+                      className="more"
+                      onClick={() => setAll(new Set([...all, station.id]))}
+                    >
+                      Show {here.length - shown.length} more
+                    </button>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          {empty.length > 0 && (
+            <p className="lane-none-note">
+              Nothing at {orList(empty.map((station) => station.label))}.
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="home-empty fac-empty">
+          Nothing is on {factory.name}&apos;s line.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** An item in its factory's lane: its title, what it is, and what it waits for or does. */
+function Chip({
+  view,
+  item,
+  now,
+  open,
+  busy,
+}: {
+  view: FactoryView;
+  item: FactoryItem;
+  now: number;
+  open: Open;
+  /** The line runs: an agent's item shows it is being worked. */
+  busy: boolean;
+}) {
+  const state = itemState(item, view);
+  const things = view.waiting.filter((thing) => thing.item === item.id);
+  return (
+    <article className={`chip ${state}`}>
+      <SheetLink view={view} item={item} className="chip-title" open={open} />
+      <span className="chip-meta">
+        <span className="item-id">{item.id}</span>
+        <KindTag item={item} />
+        <Tags item={item} />
+        {state === "held" && <HeldBadge item={item} />}
+        <PrLink item={item} />
+      </span>
+      {things.length ? (
+        things.map((thing) => (
+          <CardWaiting key={waitingKey(thing)} view={view} thing={thing} />
+        ))
+      ) : (
+        <Last item={item} now={now} busy={busy && state === "agent"} />
+      )}
+    </article>
   );
 }

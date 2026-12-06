@@ -1,14 +1,19 @@
 // The commands that fill and order the line: queue, add, next, feed, parallel, screens, rank, line.
 
-import { factoriesOf, parallelOf } from "./factories.mjs";
+import {
+  factoriesOf,
+  defaultFactoryOf,
+  parallelOf,
+  routeItem,
+} from "./factories.mjs";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { keepBlockers, openBlockers, readBlockers } from "./blockers.mjs";
-import { setParallel } from "./changes.mjs";
+import { logChange, setParallel } from "./changes.mjs";
 import { commands, gh, P } from "./context.mjs";
 import { sessionBar } from "./engine-fresh.mjs";
 import { fullFor, noRoom, open, print, waitForRoom } from "./line.mjs";
-import { FINISHED, newItem, order } from "./machine.mjs";
+import { apply, FINISHED, newItem, order } from "./machine.mjs";
 import {
   examplesProblem,
   looksLikeScreens,
@@ -34,7 +39,10 @@ import {
   stepId,
   stepSpec,
 } from "./queue.mjs";
-import { load, paths, save, sessionsCap } from "./store.mjs";
+import { load, paths, save, sessionsCap, update } from "./store.mjs";
+
+// The kinds the coordinator may set on an item (`factory kind <id> <kind>`, issue #283).
+export const ITEM_KINDS = ["bug", "change", "factory"];
 
 // The unfinished item from an issue whose work an engine issue may repeat, unnamed in its body:
 // { issue (the other's), text }, or null.
@@ -151,6 +159,27 @@ export const queueCommands = {
   add(f) {
     const s = load();
     const [what, n] = f._;
+    // `--factory <id>` puts the item there whatever the rules say. It is an on/off switch
+    // elsewhere (`blocked --factory`, args.mjs), so its name arrives as the positional after the
+    // item's (`add issue 302 --factory design`).
+    const named =
+      f.factory === undefined
+        ? null
+        : typeof f.factory === "string"
+          ? f.factory
+          : f._[what === "issue" || what === "brief" ? 2 : 1];
+    if (f.factory !== undefined) {
+      const ids = factoriesOf(P).map((x) => x.id);
+      if (!named || named === true)
+        throw new Error(
+          `--factory needs a factory's id: this project's are ${ids.join(", ")}`,
+        );
+      if (!ids.includes(String(named)))
+        throw new Error(
+          `no factory ${named}: this project's are ${ids.join(", ")}`,
+        );
+    }
+    let labels = [];
     let item;
     if (what === "brief") {
       // A private item: its brief stays in the factory's home (a security fix, say).
@@ -172,7 +201,11 @@ export const queueCommands = {
       });
     } else if (what === "issue") {
       const issue = Number(n);
-      const { title, labels, body } = JSON.parse(
+      const {
+        title,
+        labels: issueLabels,
+        body,
+      } = JSON.parse(
         gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
       );
       // Its agreed examples (issue #47): 5 to 15, each a given, a when and a then.
@@ -197,7 +230,8 @@ export const queueCommands = {
         throw new Error(
           `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
         );
-      const has = (name) => labels.some((l) => l.name === name);
+      labels = issueLabels.map((l) => l.name);
+      const has = (name) => issueLabels.some((l) => l.name === name);
       // A screens issue says where each piece of data its page shows is (issue #136).
       if (has("screens")) {
         const problem = screensDataProblem(issue, body);
@@ -276,9 +310,12 @@ export const queueCommands = {
     )
       throw new Error(`${item.id} is already an item`);
     if (old) item.previous = old;
+    item = routeItem(P, item, labels, named ? String(named) : null);
     item.urgent = !!f.urgent;
     s.items[item.id] = item;
     save(s);
+    // The kind it chose, so a wrong one is seen when it is added (`factory kind` corrects it).
+    console.log(`added ${item.id} as ${item.kind}`);
     console.log(print(item, stagePlan(s).waits[item.id]));
   },
 
@@ -406,14 +443,6 @@ export const queueCommands = {
       console.log(`dropped ${next.id}: ${why}`);
     }
     if (!item) {
-      // What is added comes in as main's (factories.mjs): it waits while main is full.
-      const mainFull = fullFor(s, { factory: "main" });
-      if (mainFull) {
-        sayWaiting();
-        const why = passed ?? mainFull;
-        waitForRoom(s, why);
-        return console.log(why);
-      }
       const ranked = new Set(plan.ranking);
       // A step not yet an item, or a dropped one whose spec (its words or needs) has changed
       // since it was added (issue #43): that is added afresh, its old record kept under
@@ -439,13 +468,16 @@ export const queueCommands = {
             !looksLikeScreens(x.text, P.screens.words ?? undefined),
         )
         .map((x) =>
-          newItem({
-            id: stepId(x.stage, x.step),
-            kind: "step",
-            title: x.title,
-            source: { stage: x.stage, step: x.step },
-            builderModel: P.models.roles.builder,
-          }),
+          routeItem(
+            P,
+            newItem({
+              id: stepId(x.stage, x.step),
+              kind: "step",
+              title: x.title,
+              source: { stage: x.stage, step: x.step },
+              builderModel: P.models.roles.builder,
+            }),
+          ),
         )
         .map((item) => {
           const old = s.items[item.id];
@@ -472,12 +504,27 @@ export const queueCommands = {
           return false;
         })
         .map(issueItem);
-      [item] = order(
+      // What is added comes in routed (factories.mjs `route`): the first in order whose factory
+      // has room; when none has, it waits, saying why.
+      const fresh = order(
         [...issues, ...candidates],
         plan.ranking,
         plan.pulls,
         plan.unblocks,
       );
+      item = fresh.find((i) => !fullFor(s, i));
+      if (!item) {
+        const why =
+          passed ??
+          (fresh.length
+            ? fullFor(s, fresh[0])
+            : fullFor(s, { factory: defaultFactoryOf(P) }));
+        if (why) {
+          sayWaiting();
+          waitForRoom(s, why);
+          return console.log(why);
+        }
+      }
       // Queued items wait only for their factories' room: say the first one's.
       if (!item && passed) return (waitForRoom(s, passed), console.log(passed));
       if (!item)
@@ -506,6 +553,65 @@ export const queueCommands = {
       console.log(`${err.message} (${item.id} not fed until it is fixed)`);
       return commands.feed({ ...f, skip: [...(f.skip ?? []), item.id] });
     }
+  },
+
+  // Moves a queued item to another factory: `factory move i300 main` (issue #173).
+  move(f) {
+    const [id, to] = f._;
+    if (!id || !to) throw new Error("factory move <id> <factory>");
+    const ids = factoriesOf(P).map((x) => x.id);
+    const s = load();
+    const item = s.items[id];
+    if (!item) throw new Error(`no item ${id}`);
+    if (!ids.includes(String(to)))
+      throw new Error(`no factory ${to}: this project's are ${ids.join(", ")}`);
+    const next = apply(item, { type: "move", to: String(to) });
+    s.items[id] = next;
+    save(s);
+    console.log(print(next, stagePlan(s).waits[id]));
+  },
+
+  // Corrects an item's kind (issue #283): `factory kind i280 factory`. The coordinator's only (the
+  // dispatch refuses it from an item's workspace); the item keeps its station, workspace and
+  // holds, and the change goes in its history and the change log. A held item's next launch
+  // (`event <id> resolve`) runs with the new kind.
+  kind(f) {
+    const [id, to] = f._.map(String);
+    if (!f._[0] || !f._[1])
+      throw new Error(`factory kind <id> <${ITEM_KINDS.join("|")}>`);
+    if (!ITEM_KINDS.includes(to))
+      throw new Error(
+        `no kind ${to}: an item's kind is ${ITEM_KINDS.slice(0, -1).join(", ")} or ${ITEM_KINDS.at(-1)}`,
+      );
+    const why = typeof f.detail === "string" ? f.detail.trim() : "";
+    const from = update((s) => {
+      const item = s.items[id];
+      if (!item) throw new Error(`no item ${id}`);
+      const was = item.kind;
+      if (was === to) return was;
+      item.kind = to;
+      item.history = [
+        ...(item.history ?? []),
+        {
+          at: new Date().toISOString(),
+          event: "kind",
+          station: item.station,
+          detail: `kind ${was} → ${to} (coordinator)${why ? `: ${why}` : ""}`,
+          from: was,
+          to,
+          by: "coordinator",
+        },
+      ];
+      return was;
+    });
+    if (from === to) return console.log(`${id} is already ${to}`);
+    const change = logChange({
+      kind: "kind",
+      text: `kind ${id} ${from} → ${to}`,
+      project: P.name,
+      by: "coordinator",
+    });
+    console.log(`${id} kind ${from} → ${to} (change ${change.n})`);
   },
 
   // How many items this project works at once: `factory parallel 10`. Every project together

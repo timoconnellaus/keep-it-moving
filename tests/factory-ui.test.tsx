@@ -51,8 +51,12 @@ import {
   dropIndex,
   eventKind,
   FLOOR_VIEW_KEY,
+  factoryParallelView,
+  factoryStations,
+  floorFactories,
   floorStations,
   floorSummary,
+  itemsOfFactory,
   historyMatches,
   itemState,
   lineView,
@@ -2684,11 +2688,11 @@ describe("the floor's sheet, folds and cards", () => {
     // Empty stations and resting places start folded; the rest open.
     expect(
       within(stations).getByRole("button", {
-        name: "Contract: no items. Expand",
+        name: "0 Contract: no items. Expand",
       }),
     ).toHaveAttribute("aria-expanded", "false");
     expect(
-      within(stations).getByRole("button", { name: "Done: 3 items. Expand" }),
+      within(stations).getByRole("button", { name: "3 Done: 3 items. Expand" }),
     ).toBeInTheDocument();
     expect(
       within(stations).queryByRole("link", { name: "Price list import" }),
@@ -2698,16 +2702,16 @@ describe("the floor's sheet, folds and cards", () => {
       within(stations).getByRole("button", { name: "Collapse Queued" }),
     );
     fireEvent.click(
-      within(stations).getByRole("button", { name: "Done: 3 items. Expand" }),
+      within(stations).getByRole("button", { name: "3 Done: 3 items. Expand" }),
     );
     fireEvent.click(
       within(stations).getByRole("button", {
-        name: "Contract: no items. Expand",
+        name: "0 Contract: no items. Expand",
       }),
     );
     expect(
       within(stations).getByRole("button", {
-        name: "Queued: 3 items. Expand",
+        name: "3 Queued: 3 items. Expand",
       }),
     ).toBeInTheDocument();
     expect(
@@ -2730,7 +2734,7 @@ describe("the floor's sheet, folds and cards", () => {
       within(again).getByRole("button", { name: "Collapse Done" }),
     ).toBeInTheDocument();
     expect(
-      within(again).getByRole("button", { name: "Queued: 3 items. Expand" }),
+      within(again).getByRole("button", { name: "3 Queued: 3 items. Expand" }),
     ).toBeInTheDocument();
   });
 
@@ -2949,5 +2953,172 @@ describe("the backlog", () => {
     render(<Floor factory="fac" />);
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("link", { name: /^Backlog/ })).toBeNull();
+  });
+});
+
+// ------------------------------------------------------- several factories
+
+describe("a project with several factories", () => {
+  const FAST = ["queued", "contract", "build", "verify", "ci", "merge", "done"];
+  const fastItems = new Set(["F-114", "F-117", "F-108"]);
+  const factories = (fast = 2) => [
+    {
+      id: "main",
+      name: "Main",
+      stations: EXAMPLE.stations.map((station) => station.id),
+      parallel: 4,
+      working: 3,
+    },
+    { id: "fast", name: "Fast", stations: FAST, parallel: fast, working: 1 },
+  ];
+  const several = (fast = 2): FactoryView => {
+    const base = example();
+    const state = {
+      ...base.state!,
+      factories: factories(fast),
+      items: base.state!.items.map((item) => ({
+        ...item,
+        factory: fastItems.has(item.id) ? "fast" : "main",
+      })),
+    };
+    return { ...base, state, ownerParallels: {} };
+  };
+
+  it("draws a region only for two or more factories", () => {
+    expect(floorFactories(EXAMPLE)).toEqual([]);
+    expect(
+      floorFactories({ factories: factories().slice(0, 1) } as never),
+    ).toEqual([]);
+    expect(floorFactories(several().state).map((f) => f.id)).toEqual([
+      "main",
+      "fast",
+    ]);
+  });
+
+  it("gives each factory its own items and stations", () => {
+    const state = several().state!;
+    const [main, fast] = state.factories;
+    expect(itemsOfFactory(state, "fast").map((item) => item.id)).toEqual([
+      "F-114",
+      "F-117",
+      "F-108",
+    ]);
+    expect(factoryStations(state, fast!).map((station) => station.id)).toEqual(
+      FAST,
+    );
+    // Dropped, with nothing dropped, is left out as on the one floor.
+    expect(factoryStations(state, main!).map((station) => station.id)).toEqual(
+      EXAMPLE.stations
+        .map((station) => station.id)
+        .filter((id) => id !== "dropped"),
+    );
+  });
+
+  it("keeps each factory's number pending until the snapshot gives it", () => {
+    const view = several();
+    const fast = view.state!.factories[1]!;
+    const owner = { fast: { to: 3, at: "2026-12-03T04:00:00Z" } };
+    expect(
+      factoryParallelView({ ...view, ownerParallels: owner }, fast),
+    ).toMatchObject({ now: 2, pending: 3, wanted: 3, running: 1, backlog: 1 });
+    expect(
+      factoryParallelView(
+        { ...view, ownerParallels: owner },
+        view.state!.factories[0]!,
+      ).pending,
+    ).toBeNull();
+    expect(
+      factoryParallelView(
+        { ...view, ownerParallels: owner },
+        { ...fast, parallel: 3 },
+      ).pending,
+    ).toBeNull();
+  });
+
+  it("shows each factory as a region with its own number, stations and items", async () => {
+    view = several();
+    render(<Floor factory="fac" />);
+    const main = await screen.findByRole("region", { name: "Main" });
+    const fast = screen.getByRole("region", { name: "Fast" });
+    expect(within(fast).getByRole("heading", { name: "Fast" })).toBeVisible();
+    expect(fast).toHaveTextContent("2 at a time · 1 working");
+    expect(main).toHaveTextContent("4 at a time · 3 working");
+    const nav = within(fast).getByRole("navigation", {
+      name: "Items at each station",
+    });
+    expect(
+      within(nav)
+        .getAllByRole("link")
+        .map((link) => link.querySelector(".pipe-name")?.textContent),
+    ).toEqual(["Queued", "Contract", "Build", "Verify", "CI", "Merge", "Done"]);
+    expect(within(fast).queryByText(/Design check/)).toBeNull();
+    for (const item of view.state!.items) {
+      const region = fastItems.has(item.id) ? fast : main;
+      const other = fastItems.has(item.id) ? main : fast;
+      expect(within(region).getAllByText(item.title).length).toBeGreaterThan(0);
+      expect(within(other).queryByText(item.title)).toBeNull();
+    }
+    // What waits stays one list, above the factories, each row naming its factory.
+    const waiting = screen.getByRole("region", { name: "Waiting for you" });
+    expect(
+      waiting.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    for (const row of waiting.querySelectorAll(".floor-row"))
+      expect(row.querySelector(".fac-tag")?.textContent).toMatch(
+        /^.(Main|Fast)$/,
+      );
+    // The line keeps Stop/Run; the number is each factory's.
+    const line = screen.getByRole("region", { name: "The line" });
+    expect(within(line).queryByLabelText("At a time")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Board" })).toBeNull();
+  });
+
+  it("sends a factory's number with its id, and only that factory waits for it", async () => {
+    view = several();
+    render(<Floor factory="fac" />);
+    const fast = await screen.findByRole("region", { name: "Fast" });
+    const main = screen.getByRole("region", { name: "Main" });
+    const field = within(fast).getByLabelText("At a time");
+    fireEvent.change(field, { target: { value: "3" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() =>
+      expect(calls).toEqual([
+        {
+          method: "POST",
+          url: "/api/browser/factories/fac/parallel",
+          body: { to: 3, factory: "fast" },
+        },
+      ]),
+    );
+    await push({
+      ...several(),
+      ownerParallels: { fast: { to: 3, at: "2026-12-03T04:00:00Z" } },
+    });
+    expect(fast).toHaveTextContent("2 → 3, waiting for the factory");
+    expect(main).not.toHaveTextContent("waiting for the factory");
+    expect(within(main).getByLabelText("At a time")).toHaveValue("4");
+    await push({
+      ...several(3),
+      ownerParallels: { fast: { to: 3, at: "2026-12-03T04:00:00Z" } },
+    });
+    expect(fast).not.toHaveTextContent("waiting for the factory");
+    expect(fast).toHaveTextContent("3 at a time");
+  });
+
+  it("is today's floor with one factory, naming none", async () => {
+    const one = several();
+    view = {
+      ...one,
+      state: { ...one.state!, factories: factories().slice(0, 1) },
+    };
+    render(<Floor factory="fac" />);
+    const line = await screen.findByRole("region", { name: "The line" });
+    expect(within(line).getByLabelText("At a time")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Main" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Main" })).toBeNull();
+    expect(document.querySelector(".fac-tag, .fac-name")).toBeNull();
+    expect(
+      screen.getAllByRole("navigation", { name: "Items at each station" }),
+    ).toHaveLength(1);
   });
 });

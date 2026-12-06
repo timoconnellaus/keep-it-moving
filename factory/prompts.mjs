@@ -111,6 +111,7 @@ export function rolePrompt(item, r, mode = null, { conflicts = [] } = {}) {
   return [
     `You are the ${r} for factory item ${item.id}: ${item.title}. ${src}`,
     readFirst(),
+    ...kindLines(item),
     `When you finish, run the event your role names (factory event ${item.id} <type> ...) and stop. If you`,
     `can't finish your station, don't just stop: run factory event ${item.id} blocked --class factory|spec|product --summary "<one plain sentence>" --prevent "<what would have prevented this>" --detail "<why, and what you need>" (factory: the factory's own tools broke, add --issue <n> for a fix already filed; spec: the spec contradicts the code or itself; product: a real choice for the owner).`,
     `\`factory\` is a command on your PATH; this workspace's branch may not have the factory's files. Run it as a plain command (no cd, pipe, redirect or $(...)): only a plain call runs outside the sandbox. It takes your commit from HEAD, and \`--sha main\` for ${P.mainBranch}. A backtick anywhere in the call is refused too: put Markdown with backticks in a file and pass --detail-file <path> instead of --detail (gh: --body-file <path>).`,
@@ -229,6 +230,18 @@ const conflictLines = (conflicts) =>
       ]
     : [];
 
+// The item's kind, when the coordinator corrected it (`factory kind`, issue #283): a session that
+// started before, or read the item's history, knows which kind it is now.
+function kindLines(item) {
+  const changed = (item.history ?? []).findLast((h) => h.event === "kind");
+  return changed
+    ? [
+        "",
+        `This item's kind is ${item.kind}: the coordinator changed it from ${changed.from}.${item.kind === "factory" ? " As a factory item it may change the screen checks." : ""}`,
+      ]
+    : [];
+}
+
 // The builder's working notes, in its workspace root, never committed (guardWorkspace).
 export const NOTES = "notes.md";
 
@@ -242,6 +255,7 @@ export function resumePrompt(item, r, { conflicts = [] } = {}) {
     ...(last?.detail
       ? ["", `Why you were called: ${last.event}: ${last.detail}`]
       : []),
+    ...kindLines(item),
     ...(r === "builder" ? conflictLines(conflicts) : []),
     ...(r === "builder" && item.advisorModel ? ["", advisorLine(item)] : []),
     "",

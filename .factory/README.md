@@ -38,7 +38,12 @@ commit `bun.lock`.
 - **Before a builder or CI fixer finishes:** `npm run typecheck`, `npm run lint`,
   `npm run format:check`, `npm test` and `npm run build` pass. A session runs the test files it
   works on, in the foreground with a timeout, and leaves the rest to the check before `built`;
-  it never polls a background run (issue #209). These are CI's checks
+  it never polls a background run (issue #209). The engine's tests (`npm run test:factory`) run
+  under CI's git settings on every machine (`factory/test-env.mjs`, issues #236 and #276): no git
+  user and `master` from `git init`, whatever this machine's `~/.gitconfig` says. A test that
+  commits names its own user, as `factory/test-helpers.mjs` does; one that needs `main` says
+  `-b main`. A scenario run of an engine item gets the same settings (`scenarios.env` in the
+  config), so a commit that would fail on CI fails before `built`, not after verify-pass. These are CI's checks
   (`.github/workflows/ci.yml`), on the Node major in `.nvmrc` (both CI jobs read it): run them on
   that Node, as your prompt says (`PATH=<its bin>:$PATH npm test`); the scenario runs and the
   checks before `built` use it too. Format what you change with `npx prettier --write <files>`.
@@ -50,7 +55,11 @@ commit `bun.lock`.
   never starts Chrome; the vitest tests that read the engine are left to CI. They run in the
   item's workspace, under the factory's checks sandbox, where the CLI tests can run. In a session's own sandbox they can't (tsx
   can't make its IPC pipe), so failures there are expected and settle nothing: the check is the
-  authority, and its refusal is a real failure to fix. `factory/kim-built-checks.test.mjs` tests
+  authority, and its refusal is a real failure to fix. The engine's tests run under CI's git
+  settings on every machine (#236, #276): `test:factory` loads `factory/test-env.mjs`, which points
+  git at `factory/test.gitconfig` (default branch `master`, no user) and clears the identity
+  variables. Run one file the same way:
+  `node --import ./factory/test-env.mjs --test factory/<file>.test.mjs`. `factory/kim-built-checks.test.mjs` tests
   it; `KIM_CHECKS_SUITE=1` runs its slow part, the whole suite on a clean checkout.
 - **A change a person sees in the web app** has an e2e journey (README, "End-to-end tests"): one
   `e2e/<journey>.spec.ts` per thing a person does, tagged `@phone` only where the phone layout

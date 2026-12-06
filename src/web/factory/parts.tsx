@@ -21,6 +21,9 @@ import {
   lineView,
   parallelPreview,
   parallelView,
+  factoryParallelView,
+  floorFactories,
+  type FactoryLine,
   safeHref,
   type ParallelView,
   stageLists,
@@ -334,28 +337,36 @@ export function DeployBanner({ view }: { view: FactoryView }) {
  * the factory hasn't taken yet, and while more run than the number, how many
  * must finish before a new one starts.
  */
-function ParallelControl({
+export function ParallelControl({
   view,
   lineRunning,
+  factory,
 }: {
   view: FactoryView;
   lineRunning: boolean;
+  /** One of several factories: its own number, sent with its id. */
+  factory?: FactoryLine;
 }) {
-  const parallel = parallelView(view);
+  const parallel = factory
+    ? factoryParallelView(view, factory)
+    : parallelView(view);
+  const owner = factory
+    ? (view.ownerParallels?.[factory.id] ?? null)
+    : (view.ownerParallel ?? null);
   const [draft, setDraft] = useState<string | null>(null);
   const [sent, setSent] = useState<number | null>(null);
   const [refused, setRefused] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fieldId = useId();
-  const ownerAt = view.ownerParallel?.at ?? null;
+  const ownerAt = owner?.at ?? null;
   const wanted = parallel?.wanted ?? null;
   // The view caught up with what was sent: the field shows the view again.
   useEffect(() => setSent(null), [ownerAt, wanted]);
   if (!parallel) return null;
 
   // Sent, but the view hasn't brought it back yet.
-  const unseen = sent !== null && view.ownerParallel?.to !== sent ? sent : null;
+  const unseen = sent !== null && owner?.to !== sent ? sent : null;
   const base = unseen ?? parallel.wanted;
   const shown = draft ?? String(base);
   const typed = /^\s*\d+\s*$/.test(shown) ? Number(shown) : null;
@@ -373,7 +384,12 @@ function ParallelControl({
     setError("");
     setBusy(true);
     try {
-      await send(view.id, "POST", "parallel", { to: typed });
+      await send(
+        view.id,
+        "POST",
+        "parallel",
+        factory ? { to: typed, factory: factory.id } : { to: typed },
+      );
       setSent(typed);
       setDraft(null);
     } catch (failure) {
@@ -591,9 +607,13 @@ export function LineBar({ view }: { view: FactoryView }) {
   const waiting = view.waiting.length;
   const working = view.line.working;
   const stopped = line.state === "stopped" || line.pending === "stopped";
+  // Several factories: each has its own number, in its own region.
+  const many = floorFactories(view.state).length > 0;
   const pendingParallel = parallelView(view)?.pending ?? null;
   const detail = [
-    pendingParallel === null ? `${view.line.parallel} at a time` : null,
+    !many && pendingParallel === null
+      ? `${view.line.parallel} at a time`
+      : null,
     working === null
       ? null
       : working === 0
@@ -617,7 +637,9 @@ export function LineBar({ view }: { view: FactoryView }) {
         />
         {line.word}
       </span>
-      <ParallelControl view={view} lineRunning={line.wanted === "running"} />
+      {!many && (
+        <ParallelControl view={view} lineRunning={line.wanted === "running"} />
+      )}
       <span className="line-detail">{detail}</span>
       {machine && <span className="line-machine">{machine}</span>}
       {line.reason && <span className="line-reason">{line.reason}</span>}

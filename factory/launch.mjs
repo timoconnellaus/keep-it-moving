@@ -9,6 +9,7 @@ import {
   apply,
   FINISHED,
   isOffFeed,
+  ROLE_EVENTS,
   role,
   troubles,
   verifierModel,
@@ -90,14 +91,8 @@ export function launchRetro(s, item) {
   };
 }
 
-export const ROLE_EVENTS = {
-  contract: ["contract-ok", "contract-drift", "needs-issue", "blocked"],
-  designer: ["mockup-ready", "blocked"],
-  builder: ["built", "blocked"],
-  verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
-  design: ["design-pass", "design-fail", "blocked"],
-  "ci-fixer": ["fixed", "main-red", "scenarios-wrong", "blocked"],
-};
+// Each role's events (machine.mjs, where a refusal names them too).
+export { ROLE_EVENTS };
 
 // A role's model: the project's (its config's `models.roles`), by the item's work when the
 // contract has tagged it (`models.byWork`, `models.bySize`; models.mjs). The builder's is the
@@ -267,6 +262,12 @@ export function launch(item, { dryRun, mode = null } = {}) {
     throw new Error(`${item.id} has no workspace yet: run start`);
   if (mode && !["review", "judge", "reverify"].includes(mode))
     throw new Error(`--mode is review, judge or reverify, not ${mode}`);
+  // A verifier's launch for an item that has left verify (the scenario run ended after it moved
+  // on) is refused before any session starts, naming where the item is (#302).
+  if (mode && r !== "verifier")
+    throw new NotLaunched(
+      `${item.id} is at ${item.station}, not verify: its verifier (${mode}) isn't launched`,
+    );
   // No session on an engine main has moved past (issue #98): the reconcile that installs it
   // launches it then.
   const bar = dryRun ? null : sessionBar();
