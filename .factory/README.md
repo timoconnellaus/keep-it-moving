@@ -65,7 +65,8 @@ commit `bun.lock`.
   `e2e/<journey>.spec.ts` per thing a person does, tagged `@phone` only where the phone layout
   differs. Run it with `factory browser e2e e2e/<journey>.spec.ts --project=desktop --project=phone`; Chromium can't start in a session's sandbox. Each run gets its own `E2E_PORT`.
 - **Walkthroughs** are the e2e journeys run with `FACTORY_VIDEO=1`: every test at 1280 and 390
-  wide, slowed, recorded to `test-results/<test>-<project>/video.webm`. A screen item's
+  wide, slowed, recorded to `test-results/<test>-<project>/video.webm`, and cut to start on the first scene
+  (each scene's `.json` names its `start`, seconds from the page's recording). A screen item's
   walkthrough command runs both `--project=desktop` and `--project=phone`.
 - **Screen checks** (`screens.checks` in the config): a journey's agreed examples are scenes
   (`scene(page, example, act)` from `e2e/factory-scene.ts`). A walkthrough, or
@@ -74,7 +75,8 @@ commit `bun.lock`.
   `e2e/machinery-text.ts`, accessibility, layout (sideways scroll, cut-off text, text over
   other text or spilling out of its box, a cut-off current breadcrumb, links in the browser's
   default colour, small targets), console errors), leaving
-  `test-results/<test>-<project>/scene-<n>-<width>.png`, `.txt` and `.json`, and fails on a
+  `test-results/<test>-<project>/scene-<n>-<width>.png`, `.txt` and `.json` (`{ example, width,
+start, findings, known }`; `start` only in a walkthrough), and fails on a
   finding. So a walkthrough has its videos, scenes, pictures and findings. Problems already on
   `main` are in `e2e/factory-known.json`. These files change only in a factory item: if a finding
   is wrong, stop and say so.

@@ -904,7 +904,10 @@ the event, saying `Node 22 isn't installed` and to run `nvm install 22`. A proje
 The contract session writes the item's scenarios to `<home>/scenarios/<item>/` with a
 `manifest.json` (`scenarios.mjs`): the files, where each goes in the checkout (`to`), the commands
 that run them and, for a screen item, the walkthrough (`{ command, videos }`, recording every
-width in `screens.widths`). Each `to` carries the item's id in its file name
+width in `screens.widths`; its videos are made small, H.264, by `shrinkVideos`, and each
+starts on its first scene, not on the sign-in and loading before it: every `.webm` is cut at the
+earliest `start` (seconds from the page's recording, written by `e2e/factory-scene.ts`) among the
+`scene-*.json` files in its folder, when that is half a second or more). Each `to` carries the item's id in its file name
 (`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
 overwrites a file of the builder's: the run and the adoption after the verdict refuse, before
 changing anything, a `to` the build already has at its commit that isn't one of the item's own
