@@ -344,6 +344,7 @@ export function newItem({
   builderPinned = false,
   mockupAgreed = false,
   factory = "main",
+  route = null,
 }) {
   if (!id || !kind || !title)
     throw new TransitionError("an item needs an id, a kind and a title");
@@ -368,7 +369,15 @@ export function newItem({
     pr: null,
     verdict: null, // { sha, model, at }: what was verified
     reworks: null, // for a bug: the PR it repairs
-    history: [{ at: at(), event: "queued", station: "queued" }],
+    // `route`: why it went to its factory (factories.mjs `route`), e.g. "to fast: label small".
+    history: [
+      {
+        at: at(),
+        event: "queued",
+        station: "queued",
+        ...(route ? { detail: route } : {}),
+      },
+    ],
   };
 }
 
@@ -978,6 +987,41 @@ function transition(item, e) {
         detail: e.detail,
         verdict: null,
       });
+
+    // The contract finds the item isn't its factory's (issue #173): back to queued in the
+    // project's default factory (`e.to`), with no hold, its workspace cleaned up as after
+    // needs-issue; the feed starts it again at its new factory's first station. Only before
+    // anything is built: at the contract, with no PR.
+    case "reroute": {
+      if (item.station !== "contract" || item.pr)
+        throw new TransitionError(
+          `${item.id} is at ${item.station}: only an item at the contract with no PR is sent back to be routed`,
+        );
+      if (!e.detail)
+        throw new TransitionError(
+          "reroute needs --detail: why the item isn't this factory's",
+        );
+      const from = item.factory ?? "main";
+      return move(item, "queued", "reroute", {
+        detail: `back from ${from}: ${e.detail}`,
+        factory: e.to ?? "main",
+        verdict: null,
+      });
+    }
+
+    // The owner moves a queued item to another factory (`factory move <id> <factory>`).
+    case "move": {
+      if (item.station !== "queued")
+        throw new TransitionError(
+          `${item.id} is at ${item.station}; only a queued item moves`,
+        );
+      const from = item.factory ?? "main";
+      return {
+        ...item,
+        factory: e.to,
+        history: log(item, "move", `from ${from} to ${e.to}`, "queued"),
+      };
+    }
 
     default:
       throw new TransitionError(`unknown event ${e.type}`);
