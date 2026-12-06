@@ -4,6 +4,9 @@
 import { join } from "node:path";
 import { gh, P, sh } from "./context.mjs";
 
+// An issue's title is its summary as a sentence; the factory and factory-fix labels say what it is.
+const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
 // A factory-fix issue for a factory problem a session hit. The repository is public, so the issue
 // carries only the summary and where to read the rest (`factory status`), never the detail, which
 // may quote a hidden scenario or a private brief. Null when it couldn't be filed.
@@ -13,12 +16,11 @@ export function factoryIssue(item, summary) {
       "issue",
       "create",
       "--label",
+      "factory",
+      "--label",
       "factory-fix",
       "--title",
-      `Factory: ${summary ?? `a session on ${item.id} was blocked`}`.slice(
-        0,
-        200,
-      ),
+      sentence(summary ?? `A session on ${item.id} was blocked`).slice(0, 200),
       "--body",
       [
         `The ${item.station} session on factory item ${item.id} was blocked by the factory itself, not by the item.`,
