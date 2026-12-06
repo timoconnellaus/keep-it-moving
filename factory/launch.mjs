@@ -109,25 +109,22 @@ export function launchRetro(s, item) {
 }
 
 // The Retro station's session (README.md, "Retros"): an item merged with trouble waits at retro
-// until its retro is recorded. It runs in the item's own workspace (still there: the item isn't
-// finished), or in the standing retro workspace when that is gone; either way its session record
-// is the item's (role retro, station retro), so the heartbeat's no-session check and kim see it.
-// The launch is noted on the item (`retro.launchedAt`, `retro.troubles`), in the state file and
-// on `item`.
+// until its retro is recorded. It runs in the standing retro workspace on main (the item's own is
+// on its merged branch, and goes at clean-up), but its session record is the item's (role retro,
+// station retro: session.mjs reads the item from this launch), so the heartbeat's no-session
+// check and kim see it. The launch is noted on the item (`retro.launchedAt`, `retro.troubles`),
+// in the state file and on `item`.
 function launchRetroStation(item, { dryRun } = {}) {
   const record = { ...item, troubles: troubles(item) };
   const model = modelFor("retro");
   if (dryRun) return { role: "retro", model, args: [], resume: null };
-  let worktree = item.worktree;
-  if (!worktree || !existsSync(worktree)) {
-    worktree = retroWorkspace(peek());
-    update((d) => {
-      d.retroWorktree = worktree;
-    });
-    // The standing workspace has no item: the stand-in reads which one from this launch.
-    writeLaunch(shared(), "retro", launchRecord({ item: item.id }));
-  }
-  guardWorkspace(worktree, { role: "retro", id: item.id });
+  const worktree = retroWorkspace(peek());
+  update((d) => {
+    d.retroWorktree = worktree;
+  });
+  // The standing workspace has no item: its session reads which one from this launch.
+  writeLaunch(shared(), "retro", launchRecord({ item: item.id }));
+  guardWorkspace(worktree, { role: "retro", id: "retro" });
   const stopped = stopItemSessions(item.id, {
     why: `${item.id} launches its retro`,
   });
@@ -140,8 +137,7 @@ function launchRetroStation(item, { dryRun } = {}) {
   };
   item.retro = retro;
   update((d) => {
-    if (d.items?.[item.id])
-      d.items[item.id] = { ...d.items[item.id], retro };
+    if (d.items?.[item.id]) d.items[item.id] = { ...d.items[item.id], retro };
   });
   console.log(
     `launched the retro for ${item.id}: ${record.troubles.join("; ")}`,

@@ -81,7 +81,7 @@ import { verifyCommands } from "./cmd-verify.mjs";
 import { seeModels } from "./changes.mjs";
 import { pushKim } from "./floor.mjs";
 import { launchRetro } from "./launch.mjs";
-import { FINISHED, role, TransitionError } from "./machine.mjs";
+import { FINISHED, role, TransitionError, troubles } from "./machine.mjs";
 import {
   ConfigError,
   loadProject,
@@ -200,15 +200,17 @@ try {
     }
     save(after);
   }
-  // An item held over budget gets its retro while it waits, once. An item merged with trouble
-  // has its retro at the Retro station (launch.mjs), not here.
+  // An item dropped with trouble gets its quick retro, once; so does one held over budget while
+  // it waits. An item merged with trouble has its retro at the Retro station (launch.mjs), so a
+  // done (or deployable) item gets none here.
   const needRetro = Object.values(after.items).filter(
     (i) =>
       !i.retro &&
-      i.station !== "retro" &&
-      !FINISHED.includes(i.station) &&
-      i.waiting &&
-      i.budgetHolds,
+      ((i.station === "dropped" && troubles(i).length) ||
+        (!FINISHED.includes(i.station) &&
+          i.station !== "retro" &&
+          i.waiting &&
+          i.budgetHolds)),
   );
   if (
     needRetro.length &&

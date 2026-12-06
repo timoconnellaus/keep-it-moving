@@ -66,7 +66,8 @@ test("3. the re-run passing merges with no second verify", () => {
   );
   assert.equal(i.station, "merge");
   assert.equal(i.history.filter((h) => h.station === "verify").length, 1);
-  assert.equal(run(i, { type: "merged", sha: VERDICT }).station, "done");
+  // A CI failure is trouble: the merged item waits at retro (README.md, "Retros").
+  assert.equal(run(i, { type: "merged", sha: VERDICT }).station, "retro");
 });
 
 test("4. a screen item re-run skips the design check and a second walkthrough (the i694 replay)", () => {
@@ -79,7 +80,8 @@ test("4. a screen item re-run skips the design check and a second walkthrough (t
     { type: "ci-passed", sha: VERDICT },
     { type: "merged", sha: VERDICT },
   );
-  assert.equal(done.station, "done");
+  // A CI failure is trouble: the merged item waits at retro (README.md, "Retros").
+  assert.equal(done.station, "retro");
   assert.equal(
     done.history.filter((h) => h.event === "walkthrough-ready").length,
     1,

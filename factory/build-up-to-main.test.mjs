@@ -43,7 +43,7 @@ const { execFileSync } = require("node:child_process");
 const work = require("node:fs").readFileSync(${JSON.stringify(workFile)}, "utf8");
 const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
 const id = process.env.UP_TO_MAIN_ID || "i1";
-console.log(JSON.stringify({ body: "The build.\\n\\nFactory-Item: " + id, headRefOid: head, state: "OPEN" }));
+console.log(JSON.stringify({ body: "The build.\\n\\nCloses #" + id.replace(/^\\D+/, "") + "\\n\\nFactory-Item: " + id, headRefOid: head, state: "OPEN" }));
 `,
   );
   chmodSync(join(bin, "orca"), 0o755);

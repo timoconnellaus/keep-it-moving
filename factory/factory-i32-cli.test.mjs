@@ -312,13 +312,24 @@ test("1. Given a project with no deploy, when an item's PR merges, then it is do
   };
   const prs = { 50: merged("b50b50b") };
 
+  // A bounce is trouble: the merged item waits at retro until its retro is recorded (README.md,
+  // "Retros"), then it is done, or waits at Deployable.
   const plain = project("plain", { deploy: false, items: [item], prs });
   assert.equal(plain.factory(["reconcile"]).status, 0);
+  assert.equal(plain.state().items.i50.station, "retro");
+  assert.equal(plain.factory(["retro", "i50", "--cause", "none"]).status, 0);
   assert.equal(plain.state().items.i50.station, "done");
 
   const gated = project("gated", { items: [item], prs });
   const r = gated.factory(["reconcile"], { FACTORY_NO_RETRO: "" });
   assert.equal(r.status, 0, r.stderr);
+  assert.equal(gated.state().items.i50.station, "retro");
+  assert.ok(
+    gated.state().items.i50.retro?.launchedAt,
+    `its retro was launched at merge ${r.stderr}`,
+  );
+  const rec = gated.factory(["retro", "i50", "--cause", "none"]);
+  assert.equal(rec.status, 0, rec.stderr);
   const after = gated.state().items.i50;
   assert.equal(after.station, "deployable");
   assert.equal(after.waiting, null, "waiting to deploy is not held");
@@ -327,13 +338,12 @@ test("1. Given a project with no deploy, when an item's PR merges, then it is do
     1,
     "the merge is in its history",
   );
-  // Clean-up and the quick retro still run at merge.
-  assert.ok(after.cleanedAt, "its workspace is cleaned up at merge");
+  // Clean-up still runs once it is past the retro.
+  assert.ok(after.cleanedAt, "its workspace is cleaned up");
   assert.ok(
     gated.log("orca.log").some((a) => a[0] === "worktree" && a[1] === "rm"),
     "orca was asked to remove its workspace",
   );
-  assert.ok(after.retro, `its quick retro was launched at merge ${r.stderr}`);
 });
 
 test("2. Given an item waiting at Deployable, when the heartbeat reconciles again, then it stays at Deployable, merged once", () => {

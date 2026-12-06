@@ -221,3 +221,46 @@ test("an item with no session is not held while the engine is behind main's, and
   assert.match(item.waiting.reason, /no session at build/);
   assert.equal(holds(p), 1);
 });
+
+// An item merged with trouble, waiting at retro (README.md, "Retros").
+function atRetro() {
+  const p = at("ci");
+  const file = join(p.dir, "state", "state.json");
+  const s = JSON.parse(readFileSync(file, "utf8"));
+  s.items[p.id] = { ...s.items[p.id], station: "retro", bounces: 1 };
+  writeFileSync(file, JSON.stringify(s, null, 2));
+  return p;
+}
+
+test("an item at retro with no retro session is noted, then held for the coordinator, never relaunched or done", () => {
+  const p = atRetro();
+  beat(p);
+  assert.equal(p.state().station, "retro");
+  assert.equal(p.state().waiting, null);
+  assert.equal(p.state().noSession.station, "retro");
+  beat(p);
+  const item = p.state();
+  assert.equal(item.station, "retro");
+  assert.equal(item.waiting.class, "spec");
+  assert.match(item.waiting.reason, /retro not recorded/);
+  assert.equal(item.noSession, undefined);
+  assert.equal(holds(p), 1);
+  beat(p);
+  assert.equal(p.state().station, "retro");
+  assert.equal(holds(p), 1);
+});
+
+test("a live retro session keeps an item at retro from being held", () => {
+  const p = atRetro();
+  writeRecord(join(p.dir, "state"), {
+    item: p.id,
+    role: "retro",
+    station: "retro",
+    pid: liveSession(),
+    startedAt: new Date().toISOString(),
+  });
+  beat(p);
+  beat(p);
+  assert.equal(p.state().waiting, null);
+  assert.equal(p.state().noSession, undefined);
+});
