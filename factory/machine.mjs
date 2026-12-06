@@ -888,7 +888,7 @@ function transition(item, e) {
 
     // The owner's choices on an item held for them (decisionOptions lists which apply).
     case "owner-send-back":
-      // Back to the builder with the last finding and the owner's note. The owner chose it, so it
+      // Back to the builder with the last finding and the owner's comment. The owner chose it, so it
       // is counted on its own and doesn't use up the verifier's or the design check's returns.
       if (!item.waiting)
         throw new TransitionError(`${item.id} is not waiting for the owner`);
@@ -1133,9 +1133,35 @@ export const DECISION_EVENTS = {
 // The class an option's event sets: handing a hold to the coordinator makes it a spec defect.
 export const DECISION_CLASSES = { "to-coordinator": "spec" };
 
+// What retry runs again at each station, in the owner's words: the option reads "Run <name> again",
+// its detail what starts and that the owner's comment goes with it.
+const fresh = (who) => ({
+  name: `the ${who}`,
+  detail: `A fresh ${who} session starts with your comment in its prompt.`,
+});
+const RETRY_WORDS = {
+  queued: fresh("contract"),
+  contract: fresh("contract"),
+  mockup: fresh("designer"),
+  build: fresh("builder"),
+  verify: fresh("verifier"),
+  design: fresh("design check"),
+  ci: {
+    name: "the CI check",
+    detail:
+      "The wait for CI starts again, with your comment in the item's history.",
+  },
+  "ci-fix": fresh("CI fixer"),
+  merge: {
+    name: "the merge",
+    detail:
+      "The merge is tried again, with your comment in the item's history.",
+  },
+};
+
 // The choices an item held for the owner offers when no walkthrough or mockup gate covers it
 // (kim shows them as a decision gate), each with its event in DECISION_EVENTS: retry is `resolve`
-// with the owner's note, send-back returns it to the builder, pass-design overrules the design
+// with the owner's comment, send-back returns it to the builder, pass-design overrules the design
 // check, drop ends it.
 // Only a product hold is the owner's to decide (a hold from before holds were classed is taken as
 // one): a factory fault waits on its fix and a spec defect on the coordinator. A hold that repeats
@@ -1146,6 +1172,10 @@ export function decisionOptions(item) {
     return [];
   if ((item.waiting.class ?? "product") !== "product") return [];
   const stuck = /^stuck/.test(item.waiting.reason);
+  const retry = RETRY_WORDS[item.station] ?? {
+    name: "this station",
+    detail: "A fresh session at this station starts with your comment.",
+  };
   const options = [];
   // Past the builder: what it built can go back to it.
   if (["verify", "design", "ci", "ci-fix", "merge"].includes(item.station))
@@ -1153,7 +1183,7 @@ export function decisionOptions(item) {
       id: "send-back",
       label: "Send it back to the builder",
       detail:
-        "With the last finding and your note. It doesn't count against the limit.",
+        "With your comment and the last finding. It doesn't count against the limit.",
       primary: stuck || !!item.waiting.repeat,
       needsComment: false,
     });
@@ -1169,10 +1199,8 @@ export function decisionOptions(item) {
   if (!item.waiting.repeat)
     options.push({
       id: "retry",
-      label: stuck ? "Try this station again" : "Carry on",
-      detail: stuck
-        ? "A fresh session at this station, with your note."
-        : "You've dealt with what held it: the station's session runs again, with your note.",
+      label: `Run ${retry.name} again`,
+      detail: retry.detail,
       primary: !stuck,
       needsComment: stuck,
     });

@@ -38,7 +38,9 @@ import {
   RightIcon,
   Shell,
   Tags,
+  undoable,
 } from "./parts.js";
+import { WaitingBox } from "./WaitingBox.js";
 import { relativeTime } from "../overview.js";
 import { useFactory, useNow } from "./useFactory.js";
 
@@ -125,6 +127,17 @@ export function ItemView({
   const approval = view.waiting.find(
     (thing) => thing.item === item.id && thing.approval,
   );
+  // The gate the box answers: the one it waits at, or one just decided whose decision can still
+  // be undone (the server leaves a decided item out of `waiting`).
+  const justDecided = waiting
+    ? undefined
+    : gates.find((gate) => {
+        const decision = decisionFor(view, gate);
+        return decision && undoable(decision);
+      });
+  const boxGate = waiting?.gate
+    ? gates.find((gate) => gate.id === waiting.gate)
+    : justDecided;
   const sessions = itemSessions(view, item.id);
   const stationLabel = (id: string | null) =>
     state.stations.find((station) => station.id === id)?.label;
@@ -149,17 +162,14 @@ export function ItemView({
           </>
         }
       />
-      {waiting && (
-        <div className="item-waiting">
-          <span>
-            <b>Waiting for you.</b> {waiting.reason}
-          </span>
-          {waiting.gate && (
-            <a className="submit" href={gateUrl(view.id, waiting.gate)}>
-              {waiting.gateType === "decision" ? "Decide" : "Open the gate"}
-            </a>
-          )}
-        </div>
+      {(waiting || justDecided) && (
+        <WaitingBox
+          key={boxGate?.id ?? "waiting"}
+          view={view}
+          waiting={waiting}
+          gate={boxGate}
+          decision={boxGate ? decisionFor(view, boxGate) : undefined}
+        />
       )}
 
       {approval?.approval && (

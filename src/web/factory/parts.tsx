@@ -850,6 +850,14 @@ const decidedHere = new Map<string, number>();
 export const noteDecided = (decision: FactoryDecision) =>
   decidedHere.set(`${decision.gate}#${decision.round}`, Date.now());
 
+/** Whether a decision can still be undone, by this device's clock when it was made here. */
+export const undoable = (decision: FactoryDecision, now = Date.now()) =>
+  undoLeft(
+    decision,
+    now,
+    decidedHere.get(`${decision.gate}#${decision.round}`),
+  ) > 0;
+
 /**
  * A decision, once made: what it did, and Undo while the engine doesn't
  * have it yet (the service holds it for ten seconds).
@@ -858,10 +866,16 @@ export function Decided({
   view,
   decision,
   text,
+  onUndone,
+  onOver,
 }: {
   view: FactoryView;
   decision: FactoryDecision;
   text: string;
+  /** Called once the server has taken the decision back. */
+  onUndone?: () => void;
+  /** Called when Undo's time runs out. */
+  onOver?: () => void;
 }) {
   const local = decidedHere.get(`${decision.gate}#${decision.round}`);
   const [over, setOver] = useState(
@@ -870,8 +884,11 @@ export function Decided({
   const now = useNow(250, !over);
   const left = over ? 0 : undoLeft(decision, now, local);
   useEffect(() => {
-    if (!over && left <= 0) setOver(true);
-  }, [left, over]);
+    if (!over && left <= 0) {
+      setOver(true);
+      onOver?.();
+    }
+  }, [left, over, onOver]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const undo = async () => {
@@ -883,6 +900,7 @@ export function Decided({
         "DELETE",
         `gates/${encodeURIComponent(decision.gate)}/decision`,
       );
+      onUndone?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       setOver(true);

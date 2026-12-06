@@ -87,6 +87,7 @@ import {
   undoLeft,
   UNDO_MS,
   waitingNote,
+  shortReason,
   writeFloorView,
 } from "../src/web/factory/logic.js";
 import { StageOrder } from "../src/web/factory/StageOrder.js";
@@ -664,7 +665,7 @@ describe("a decision gate's logic", () => {
       gateType: "decision" as const,
       reason: "Stuck after 3 bounces",
     };
-    expect(gateAction(decision)).toBe("Decide");
+    expect(gateAction(decision)).toBe("Answer");
     expect(waitingNote(decision)).toBe("Stuck after 3 bounces");
     const video = { ...decision, gateType: "video" as const, reason: "Watch" };
     expect(gateAction(video)).toBe("Watch");
@@ -672,6 +673,12 @@ describe("a decision gate's logic", () => {
     expect(
       waitingNote({ gate: null, gateType: null, reason: "Blocked: no key" }),
     ).toBe("Blocked: no key");
+    const long = `It stopped. ${"The verifier found the wrong total again. ".repeat(6)}`;
+    const short = waitingNote({ gate: null, gateType: null, reason: long })!;
+    expect(short.endsWith(".…")).toBe(true);
+    expect(long.startsWith(short.slice(0, -1))).toBe(true);
+    expect(short.length).toBeLessThanOrEqual(161);
+    expect(shortReason("x".repeat(300))).toBe("x".repeat(300));
   });
 
   it("says what was chosen", () => {
@@ -895,8 +902,9 @@ describe("the floor", () => {
       within(waiting).getByRole("link", { name: "Choose a mockup" }),
     ).toHaveAttribute("href", "/f/fac/gates/f115-mockup");
     expect(
-      within(waiting).getByRole("link", { name: "Decide" }),
-    ).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+      within(waiting).getByRole("link", { name: "Answer" }),
+    ).toHaveAttribute("href", "/f/fac?item=F-114");
+    expect(within(waiting).queryByRole("link", { name: "Decide" })).toBeNull();
     expect(waiting).toHaveTextContent("Stuck after 3 bounces at verify");
     expect(
       screen.getByRole("navigation", { name: "Items at each station" }),
@@ -1307,6 +1315,96 @@ describe("the mockup gate", () => {
   });
 });
 
+describe("the Waiting-for-you box", () => {
+  const decided = (extra: Partial<FactoryDecision>): FactoryDecision => ({
+    gate: "f114-decision",
+    item: "F-114",
+    round: 1,
+    type: "decision",
+    decision: "choose",
+    option: "send-back",
+    comment: null,
+    comments: [],
+    at: new Date().toISOString(),
+    undoUntil: new Date(Date.now() + UNDO_MS).toISOString(),
+    ...extra,
+  });
+
+  it("answers a decision in place, with a comment where an option needs one, and keeps Undo", async () => {
+    render(<Item factory="fac" item="F-114" />);
+    const box = await screen.findByRole("region", { name: "Waiting for you" });
+    expect(box).toHaveTextContent(
+      "Verify failed 3 times on the same criterion. What should the factory do?",
+    );
+    // The report is folded, closed, and Markdown.
+    const report = box.querySelector("details")!;
+    expect(report).not.toHaveAttribute("open");
+    expect(within(box).getByText("Full report").tagName).toBe("SUMMARY");
+    expect(report.querySelector("strong")).toHaveTextContent(
+      "Acceptance criterion 4",
+    );
+
+    const back = within(box).getByRole("button", {
+      name: /Send back to build/,
+    });
+    expect(back).toHaveAttribute("aria-pressed", "true");
+    expect(back).toHaveTextContent("Recommended");
+    const carry = within(box).getByRole("button", { name: /Carry on anyway/ });
+    expect(carry).toHaveAttribute("aria-pressed", "false");
+    const send = within(box).getByRole("button", { name: "Send", exact: true });
+    expect(send).toBeEnabled();
+
+    fireEvent.click(carry);
+    expect(carry).toHaveAttribute("aria-pressed", "true");
+    expect(back).toHaveAttribute("aria-pressed", "false");
+    expect(send).toBeDisabled();
+    const comment = within(box).getByRole("textbox", { name: /^Comment/ });
+    expect(comment).toHaveAccessibleDescription(/needed/);
+    fireEvent.change(comment, { target: { value: "The spec is wrong" } });
+    expect(send).toBeEnabled();
+    fireEvent.click(back);
+
+    const decision = decided({});
+    respond = () => decision;
+    await act(async () => {
+      fireEvent.click(send);
+    });
+    expect(calls[0]).toMatchObject({
+      method: "POST",
+      url: "/api/browser/factories/fac/gates/f114-decision/decision",
+      body: { decision: "choose", option: "send-back" },
+    });
+    // The server leaves the decided item out of waiting: the box stays, with Undo.
+    await push(
+      example({
+        waiting: example().waiting.filter((thing) => thing.item !== "F-114"),
+        owner: { ranking: null, comments: [], decisions: [decision] },
+      }),
+    );
+    const after = screen.getByRole("region", { name: "Waiting for you" });
+    expect(
+      within(after).queryByRole("button", { name: "Send", exact: true }),
+    ).toBeNull();
+    expect(within(after).queryByRole("textbox")).toBeNull();
+    expect(
+      within(after).getByRole("button", { name: /^Undo/ }),
+    ).toBeInTheDocument();
+
+    // Undo puts the choices back.
+    respond = () => ({ ok: true });
+    await act(async () => {
+      fireEvent.click(within(after).getByRole("button", { name: /^Undo/ }));
+    });
+    await push(example());
+    expect(
+      within(screen.getByRole("region", { name: "Waiting for you" })).getByRole(
+        "button",
+        { name: "Send", exact: true },
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("the decision gate", () => {
   const decided = (extra: Partial<FactoryDecision>): FactoryDecision => ({
     gate: "f114-decision",
@@ -1448,7 +1546,7 @@ describe("the walkthrough gate", () => {
     );
     expect(calls).toHaveLength(0);
 
-    const note = screen.getByLabelText("At 0:00 · Part 1 · Desktop");
+    const note = screen.getByLabelText("Comment at 0:00 · Part 1 · Desktop");
     fireEvent.change(note, { target: { value: "Sort A to Z" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
@@ -1495,7 +1593,7 @@ describe("the walkthrough gate", () => {
       screen.getByRole("button", { name: "Comment 1 at 0:51, phone" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText("At 0:51 · Part 2 · Phone"),
+      screen.getByLabelText("Comment at 0:51 · Part 2 · Phone"),
     ).toBeInTheDocument();
 
     respond = () => ({
@@ -1553,14 +1651,58 @@ describe("the item page", () => {
 
   it("offers the decision an item waits for", async () => {
     render(<Item factory="fac" item="F-114" />);
-    const decide = await screen.findByRole("link", { name: "Decide" });
-    expect(decide).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+    const box = await screen.findByRole("region", { name: "Waiting for you" });
+    expect(within(box).queryByRole("link", { name: "Decide" })).toBeNull();
+    expect(within(box).queryByRole("button", { name: "Decide" })).toBeNull();
+    expect(box).toHaveTextContent("Stuck after 3 bounces at verify");
     expect(
-      screen.getByText("Stuck after 3 bounces at verify"),
+      within(box).getByRole("button", { name: "Send", exact: true }),
+    ).toBeVisible();
+    expect(
+      within(box).getByRole("textbox", { name: /^Comment/ }),
     ).toBeInTheDocument();
     const gates = screen.getByRole("region", { name: "Your gates" });
     expect(gates).toHaveTextContent("Decision");
     expect(gates).toHaveTextContent("Waiting for you");
+  });
+
+  it("once answered, says so with Undo, and goes when Undo runs out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Item factory="fac" item="F-114" />);
+    const box = await screen.findByRole("region", { name: "Waiting for you" });
+    const decision: FactoryDecision = {
+      gate: "f114-decision",
+      item: "F-114",
+      round: 1,
+      type: "decision",
+      decision: "choose",
+      option: "send-back",
+      comment: null,
+      comments: [],
+      at: new Date().toISOString(),
+      undoUntil: new Date(Date.now() + UNDO_MS).toISOString(),
+    };
+    respond = () => decision;
+    await act(async () => {
+      fireEvent.click(
+        within(box).getByRole("button", { name: "Send", exact: true }),
+      );
+    });
+    const answered = screen.getByRole("region", { name: "Waiting for you" });
+    expect(
+      within(answered).getByRole("heading", { name: "Your answer" }),
+    ).toBeInTheDocument();
+    expect(answered).toHaveTextContent("You chose “Send back to build”.");
+    expect(within(answered).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(
+      within(answered).getByRole("button", { name: /^Undo/ }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UNDO_MS + 1000);
+    });
+    expect(
+      screen.queryByRole("region", { name: "Waiting for you" }),
+    ).toBeNull();
   });
 });
 
@@ -2236,7 +2378,9 @@ describe("the session page", () => {
     fireEvent.change(within(reply).getByRole("textbox"), {
       target: { value: "Add a test too" },
     });
-    fireEvent.click(within(reply).getByRole("button", { name: "Send" }));
+    fireEvent.click(
+      within(reply).getByRole("button", { name: "Send", exact: true }),
+    );
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: "POST",
@@ -2414,7 +2558,9 @@ describe("the session page", () => {
     });
     render(<Session factory="fac" session="s1" />);
     const reply = await screen.findByRole("form", { name: "Reply" });
-    expect(within(reply).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(
+      within(reply).getByRole("button", { name: "Send", exact: true }),
+    ).toBeDisabled();
     expect(reply).toHaveTextContent("relay isn't connected");
   });
 
@@ -2756,7 +2902,7 @@ describe("the floor's sheet, folds and cards", () => {
       within(stations).getByRole("link", {
         name: /Waiting for you\s*Stuck after 3 bounces at verify/,
       }),
-    ).toHaveAttribute("href", "/f/fac/gates/f114-decision");
+    ).toHaveAttribute("href", "/f/fac?item=F-114");
     // A card nobody waits on says nothing of the kind.
     const card = within(stations)
       .getByRole("link", { name: "Trades product: menu and words" })

@@ -635,7 +635,7 @@ this>"`, kept on the hold (`waiting.prevent`) and its history entry.
 - **Loop guard.** A hold repeats the one before it ("the same way") when it is at the same
   station, of the same class, at the same commit (the item's `head`, from the last event with a
   sha), and nothing new came since: no linked fix merged, no `resolve` with a detail (from a gate,
-  only the owner's own note counts), no owner's words (a mockup round asked, walkthrough changes, a
+  only the owner's own comment counts), no owner's words (a mockup round asked, walkthrough changes, a
   send-back). It is marked `waiting.repeat`: a `resolve` with no detail is refused, and its decision
   gate offers no retry. In its place a product hold's gate offers "Hand it to the coordinator"
   (`to-coordinator`: the hold is reclassed `spec`), so it still opens, even at a station with
@@ -653,7 +653,7 @@ this>"`, kept on the hold (`waiting.prevent`) and its history entry.
   rename only by its new path). A PR that deletes or moves one of the item's files holds it at
   verify as a product hold (`open-pr-overlap`), before any verifier starts: "PR #<n> deletes
   <file>, which this item changes: wait for it, rebase onto its branch, or drop" ("moves <old>
-  (to <new>)" for a move; several PRs' parts joined). Carry on (`resolve`) launches the verifier.
+  (to <new>)" for a move; several PRs' parts joined). Run the verifier again (`resolve`) launches it.
   A PR that only edits them (an edit removing lines included) is kept on the item
   (`openOverlaps`) and named in the verifier's prompt ("Verify"). gh failing doesn't refuse the
   event: it says "couldn't check the open PRs" and the item goes on unheld.

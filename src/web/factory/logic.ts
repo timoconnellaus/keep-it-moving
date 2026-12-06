@@ -662,19 +662,19 @@ export const GATE_NAMES: Record<FactoryGate["type"], string> = {
   decision: "Decision",
 };
 
-/** The button that opens a gate an item waits at: "Decide" for a decision. */
+/** The button for a gate an item waits at: "Answer" for a decision (it opens the item's sheet). */
 export const gateAction = (
   thing: Pick<FactoryWaiting, "gateType" | "reason" | "approval">,
 ): string =>
   thing.approval
     ? "Approve"
     : thing.gateType === "decision"
-      ? "Decide"
+      ? "Answer"
       : thing.reason;
 
 /**
  * Why an item waits, when its row should say so: it is blocked, or it
- * waits at a decision (whose button only says "Decide"). A walkthrough's
+ * waits at a decision (whose button only says "Answer"). A walkthrough's
  * or mockup's button says it already.
  */
 export const waitingNote = (
@@ -683,8 +683,23 @@ export const waitingNote = (
   thing.approval
     ? `${capitalised(thing.approval.role)} needs approval: ${thing.approval.tool}`
     : !thing.gate || thing.gateType === "decision"
-      ? thing.reason
+      ? shortReason(thing.reason)
       : undefined;
+
+/**
+ * A long reason, shortened for the floor: its first sentences up to `max`
+ * characters, ending at a sentence's end, then "…". A reason with no
+ * sentence end that early is shown whole, never cut mid-word.
+ */
+export function shortReason(text: string, max = 160): string {
+  if (text.length <= max) return text;
+  let end = -1;
+  for (const match of text.matchAll(/[.!?](?=\s)/g)) {
+    if (match.index + 1 > max) break;
+    end = match.index + 1;
+  }
+  return end > 0 ? `${text.slice(0, end)}…` : text;
+}
 
 const capitalised = (text: string) =>
   text ? `${text[0]!.toUpperCase()}${text.slice(1)}` : text;
