@@ -342,6 +342,9 @@ test("the owner's apply from kim sets the pool once and logs it; others change n
     fix: "Raise the browser slots to 3",
     action: { kind: "slots", pool: "browser", to: 3 },
     applied,
+    troubles: [],
+    url: null,
+    followed: null,
   });
   assert.deepEqual(item("i52").retro.action, { kind: "issue", number: 140 });
   assert.equal(item("i53").retro.action, null);

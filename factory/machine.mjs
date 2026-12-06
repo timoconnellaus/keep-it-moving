@@ -29,6 +29,7 @@ export const STATIONS = [
   "ci", // waiting for CI on the verified commit
   "ci-fix",
   "merge",
+  "retro", // merged with trouble: the retro session records what went wrong and files its fix
   "deployable", // merged, waiting for the owner's Deploy (only when the config has `deploy`)
   "done",
   "dropped",
@@ -51,16 +52,17 @@ export const DEFAULT_STATIONS = [
   "ci",
   "ci-fix",
   "merge",
+  "retro",
   "deployable",
 ];
 
 // Whether a station the factory lists is one this item goes through on its way forward. The
 // screens-only stations apply only to screens items (the mockup only without an agreed one);
-// ci-fix is reached only by a CI failure, and deployable only by the merge.
+// ci-fix is reached only by a CI failure, and retro and deployable only by the merge.
 function stationApplies(item, station) {
   if (station === "mockup") return !!item.screens && !item.mockupAgreed;
   if (station === "design" || station === "walkthrough") return !!item.screens;
-  return !["ci-fix", "deployable"].includes(station);
+  return !["ci-fix", "retro", "deployable"].includes(station);
 }
 
 // The station an item moves to after `from`, in its factory's `stations` (the engine's order
@@ -798,6 +800,30 @@ function transition(item, e) {
         ...(e.mergedMain ? { conflicts: 0, conflictSha: null } : {}),
       });
 
+    // A factory hold's retry or the design check's launch brought the branch up to main
+    // (up-to-main.mjs): origin/<main> merged in and pushed. A history entry only: the new head is
+    // a commit like any other (head-moved sends a verified item back to verify).
+    case "up-to-main":
+      return { ...item, history: log(item, "up-to-main", e.detail) };
+
+    // That bring-up conflicted: the merge was aborted, and the item is held for the coordinator
+    // (a factory hold with no fix issue), naming the files; no session starts.
+    case "up-to-main-conflict":
+      if (FINISHED.includes(item.station))
+        throw new TransitionError(`${item.id} is ${item.station}`);
+      return hold(
+        { ...item, waiting: null },
+        e.reason ??
+          `factory problem: the branch conflicts with main in ${(e.files ?? []).join(", ")}`,
+        "up-to-main-conflict",
+        e.detail,
+        {
+          class: "factory",
+          prevent:
+            "a branch kept up to main while it waited, or main's fix made where it doesn't touch the item's files",
+        },
+      );
+
     case "head-moved":
       // Reconcile saw a new commit on the PR that the verdict doesn't cover.
       if (!item.verdict || item.verdict.sha === e.sha) return item;
@@ -815,9 +841,16 @@ function transition(item, e) {
     // An issue item's issue closes at its merge (README.md, "Issues close at the merge"): the
     // close is left pending on the item for the heartbeat to make, and retried until it is made.
     // A PR whose body says `Part of #n` built only part of it: the issue stays open.
+    // An item that had trouble (`troubles`) goes to the retro first: it isn't done until its
+    // retro is recorded (`retro-recorded`, README.md "Retros").
     case "merged": {
       expect(item, "merge", "ci");
-      const merged = move(item, e.deploy ? "deployable" : "done", "merged", {
+      const after = troubles(item).length
+        ? "retro"
+        : e.deploy
+          ? "deployable"
+          : "done";
+      const merged = move(item, after, "merged", {
         detail: e.sha,
       });
       const issue = Number(item.source?.issue);
@@ -849,6 +882,14 @@ function transition(item, e) {
     case "deployed":
       expect(item, "deployable");
       return move(item, "done", "deployed", { detail: e.sha });
+
+    // The retro is recorded (`factory retro`), and its fix issue, when it filed one, is on the
+    // line: the item is done, or waits for the owner's Deploy when the config has one.
+    case "retro-recorded":
+      expect(item, "retro");
+      return move(item, e.deploy ? "deployable" : "done", "retro-recorded", {
+        detail: e.detail,
+      });
 
     case "blocked": {
       // A finished item has no session left to hold (issue #300: refused before any fix issue
@@ -989,7 +1030,8 @@ function transition(item, e) {
     // kept under the off-feed one and comes back with on-feed. Neither event is a trouble or a
     // return (troubles counts neither).
     case "off-feed": {
-      if (FINISHED.includes(item.station))
+      // At retro the item is past its merge and its issue closed: the feed no longer applies.
+      if (FINISHED.includes(item.station) || item.station === "retro")
         throw new TransitionError(`${item.id} is ${item.station}`);
       if (isOffFeed(item)) return item;
       const held = hold(item, OFF_FEED, "off-feed", e.detail, {
@@ -1174,6 +1216,7 @@ const ROLES = {
   verify: "verifier",
   design: "design",
   "ci-fix": "ci-fixer",
+  retro: "retro",
 };
 export function role(item) {
   if (!item) return null;

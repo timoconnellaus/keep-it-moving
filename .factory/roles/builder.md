@@ -68,8 +68,9 @@ You build one item, in this workspace, as one PR.
   `factory browser e2e <spec> [--project=…]`. Call it plainly, like every `factory` command. The
   guard refuses `npx playwright test` run directly and names the `factory browser` form.
 - **Open the PR against `main`.** Its body starts with the item, the agreed examples and how each
-  is met, and ends with `Factory-Item: <id>`. If the item repairs an earlier PR (a bug), add
-  `Reworks: #N`.
+  is met, and ends with `Factory-Item: <id>`. An item from an issue has a line
+  `Closes #<issue>` (or `Part of #<issue>` when it builds only part of it): `built` is refused
+  without it. If the item repairs an earlier PR (a bug), add `Reworks: #N`.
 - **Never deploy.** Merged work waits for the owner's go-ahead.
 - **If your prompt gives you an advisor** (routine work: a Sonnet build with Opus advice), consult
   it at each decision point (the approach, a design or data-model choice, when stuck after a

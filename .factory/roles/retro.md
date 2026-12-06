@@ -6,9 +6,11 @@ the owner asks.
 
 ## After an item
 
-The factory launches this by itself when an item finishes (merged or dropped) with trouble: a
-verifier bounce, a CI fix, changes the owner asked for, a design check failure, a blocked
-session, or contract drift. A clean item gets none. It also launches one for an item held over
+An item that merges with trouble (a verifier bounce, a CI fix, changes the owner asked for, a
+design check failure, a blocked session, or contract drift) goes to the Retro station, and the
+factory launches this on it: the item isn't done until you record its retro (step 5). End
+without recording and the item is held, "retro not recorded". A clean item gets none. An item
+dropped with trouble gets one too, in the background. It also launches one for an item held over
 its budget (the engine's README, "Budget"), while it waits: find where the money went (which
 session, which turns: whole-file reads, long test output, exploring without a subagent) and fix
 that. Your prompt holds the item's record and its
@@ -30,10 +32,12 @@ troubles.
    command, flag and event exactly. `factory add issue` refuses an issue without them. The
    factory takes factory fixes before other items. Don't change any code yourself.
 5. **Record it:** `factory retro <id> --cause <class> --issue <n> --fix "<the fix, as the owner
-reads it>" --action '<json>'`, or `--cause <class>` alone when there is no fix. The action is
-   what kim's button does: `{"kind":"slots","pool":"browser","to":3}` when more slots for a pool
-   would have helped (the owner applies it from kim, and the factory logs the change), else
-   `{"kind":"issue","number":<n>}` naming the factory-fix issue you filed. Then stop.
+reads it>" --action issue`, or `--cause <class>` alone when there is no fix. `--action issue`
+   adds the issue you filed to the line (as `factory add issue <n>`), and the item is done. If the
+   line refuses it, the item is held with the refusal's words: mend the issue so intake takes it,
+   then record again. For a fix that is more slots, the action is
+   `'{"kind":"slots","pool":"browser","to":3}'` (the owner applies it from kim, and the factory
+   logs the change). Then stop.
 
 ## The fuller retro
 
