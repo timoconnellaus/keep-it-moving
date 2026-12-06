@@ -218,9 +218,14 @@ test(
         page,
         "Example 3: at 1280 and 834 wide every card's top row stays inside it, before the folded rail",
         async () => {
-          const rail = page.locator("section.station.folded", {
-            has: page.getByRole("button", { name: /^Mockup: no items/ }),
+          const rail = page.getByRole("region", {
+            name: "Mockup: no items",
+            exact: true,
           });
+          // The rail's button is named from what it shows ("0 Mockup"), then in words.
+          const fold = rail.getByRole("button");
+          await expect(fold).toHaveText(/^0\s*Mockup$/);
+          await expect(fold).toHaveAccessibleName("0 Mockup: no items. Expand");
           for (const width of [1280, 834]) {
             await page.setViewportSize({ width, height: 900 });
             for (const floor of [narrow, wide]) {
