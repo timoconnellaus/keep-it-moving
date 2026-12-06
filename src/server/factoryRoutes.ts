@@ -7,6 +7,7 @@ import {
   type ToRelay,
 } from "../shared/factorySessions.js";
 import { blobKey, type FactoryStore } from "./factories.js";
+import { CHAT_LIMITS } from "./factoryChat.js";
 import {
   githubEvent,
   GITHUB_EVENTS,
@@ -153,6 +154,74 @@ export function factoryRoutes(deps: Deps) {
     });
   };
 
+  const isCoordinator = (id: string, session: string) => {
+    try {
+      return sessions.get(id, session, () => false).role === "coordinator";
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * Hands the chat's waiting messages on (docs/factory.md, "The chat"). A
+   * coordinator stopped with its relay connected gets them as its next
+   * turn; one at work gets them when it stops; with none reachable they go
+   * to the engine as `chat.message`, which resumes the coordinator's session
+   * or starts one with the factory's memory and the chat's recent history.
+   * Returns whether something was handed on.
+   */
+  const deliver = (id: string): boolean => {
+    const waiting = factories.chat.undelivered(id);
+    if (!waiting.length) return false;
+    const coordinator = sessions.coordinator(id);
+    const reachable =
+      coordinator && !coordinator.disconnected && relayOpen(id)(coordinator.id);
+    if (reachable && coordinator.state === "live") return false;
+    if (reachable) {
+      // Its next turn: the session is working again, with each message in.
+      sessions.reply(id, coordinator.id, { text: waiting[0]!.text }, true);
+      for (const entry of waiting)
+        toRelay(id, coordinator.id, { type: "reply", text: entry.text });
+      factories.chat.markDelivered(
+        id,
+        waiting.map((entry) => entry.id),
+        "session",
+      );
+      return true;
+    }
+    // The engine was handed messages a moment ago and its coordinator hasn't
+    // come up yet: these wait for that one's first stop.
+    const handed = factories.chat.lastToEngine(id);
+    const started = sessions.coordinatorStarted(id);
+    if (
+      handed &&
+      Date.now() - Date.parse(handed) < CHAT_LIMITS.startingMs &&
+      (!started || started < handed)
+    )
+      return false;
+    factories.queue(id, "chat.message", {
+      entries: waiting.map(({ id: entry, from, type, text, item, at }) => ({
+        id: entry,
+        from,
+        type,
+        text,
+        item,
+        at,
+      })),
+      recent: factories
+        .recentChat(id)
+        .filter((entry) => !waiting.some((one) => one.id === entry.id))
+        .map(({ from, type, text, at }) => ({ from, type, text, at })),
+      session: coordinator?.id ?? null,
+    });
+    factories.chat.markDelivered(
+      id,
+      waiting.map((entry) => entry.id),
+      "engine",
+    );
+    deps.wake();
+    return true;
+  };
+
   /** What a session's relay said: a key event, or live lines for its pages. */
   const relayMessage = (id: string, session: string, data: string) => {
     let message: { type?: unknown; event?: unknown; from?: unknown };
@@ -198,6 +267,19 @@ export function factoryRoutes(deps: Deps) {
     try {
       const applied = sessions.event(id, session, message.event);
       void deleteBlobs(applied.dropped);
+      const event = message.event as { type?: unknown; lastMessage?: unknown };
+      if (isCoordinator(id, session)) {
+        // The coordinator's turn ended: its last words are its chat reply,
+        // and what waited for it goes in now (or to the engine, if it ended).
+        if (
+          event.type === "session.stopped" &&
+          typeof event.lastMessage === "string" &&
+          event.lastMessage
+        )
+          factories.replied(id, session, event.lastMessage);
+        if (event.type === "session.stopped" || event.type === "session.ended")
+          deliver(id);
+      }
       const news = factories.news(id);
       if (applied.notify && news) void deps.notify();
       changed(id);
@@ -216,6 +298,8 @@ export function factoryRoutes(deps: Deps) {
   const relayClosed = (id: string, session: string) => {
     if (!factories.has(id) || sessionSockets?.relayOpen(id, session)) return;
     sessions.disconnected(id, session);
+    // A coordinator gone: what waits for it goes to the engine instead.
+    if (isCoordinator(id, session)) deliver(id);
     factories.refresh(id);
     changed(id);
   };
@@ -432,6 +516,14 @@ export function factoryRoutes(deps: Deps) {
     changed(id);
     return response;
   });
+  // The engine wakes the coordinator: no owner's message, something to look at.
+  app.post("/api/sessions/factories/:id/chat", async (c) => {
+    const id = factory(c);
+    const entry = factories.wake(id, await body(c));
+    deliver(id);
+    changed(id);
+    return c.json({ ok: true, id: entry.id });
+  });
   app.post("/api/sessions/factories/:id/webhook", (c) => {
     const id = factory(c);
     const { hookId, secret, previous } = factories.setHook(id);
@@ -523,6 +615,32 @@ export function factoryRoutes(deps: Deps) {
     queued(id);
     return c.json({ ok: true });
   });
+  // The factory chat: the owner's message, and their confirms of the
+  // coordinator's drafts and proposals, which only the engine carries out.
+  app.post("/api/browser/factories/:id/chat", async (c) => {
+    const id = factory(c);
+    const entry = factories.say(id, await body(c));
+    deliver(id);
+    changed(id);
+    return c.json(factories.chat.get(id, entry.id) ?? entry);
+  });
+  app.post("/api/browser/factories/:id/drafts/:draft/confirm", async (c) => {
+    const id = factory(c);
+    await body(c);
+    const confirmed = factories.confirmDraft(id, c.req.param("draft"));
+    queued(id);
+    return c.json(confirmed);
+  });
+  app.post(
+    "/api/browser/factories/:id/proposals/:proposal/confirm",
+    async (c) => {
+      const id = factory(c);
+      await body(c);
+      const confirmed = factories.confirmProposal(id, c.req.param("proposal"));
+      queued(id);
+      return c.json(confirmed);
+    },
+  );
   // The owner answers a session: a permission request, or a stopped turn.
   app.post(
     "/api/browser/factories/:id/sessions/:session/approval",

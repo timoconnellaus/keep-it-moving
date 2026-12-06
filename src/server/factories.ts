@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { kidsIn } from "../shared/crypto.js";
 import {
+  chatInputSchema,
   commentInputSchema,
   decisionInputSchema,
   FixInputSchema,
@@ -10,6 +11,8 @@ import {
   FactoryIdSchema,
   snapshotSchema,
   textSchema,
+  wakeInputSchema,
+  type FactoryChatEntry,
   type FactoryComment,
   type FactoryDecision,
   type FactoryEvent,
@@ -26,6 +29,7 @@ import {
   type Grant,
 } from "../shared/schema.js";
 import type { FactorySession } from "../shared/factorySessions.js";
+import { ChatStore, CHAT_LIMITS } from "./factoryChat.js";
 import { SESSIONS_TABLE, SessionStore } from "./factorySessions.js";
 import { first, type Row, type Sql } from "./sql.js";
 import { LIMIT_REACHED, type InterviewStore } from "./store.js";
@@ -116,6 +120,8 @@ interface Owned {
 export class FactoryStore {
   /** Each factory's agent sessions, as their relays report them. */
   readonly sessions: SessionStore;
+  /** Each factory's chat: what the owner, the coordinator and the engine said. */
+  readonly chat: ChatStore;
 
   constructor(
     private readonly sql: Sql,
@@ -123,6 +129,7 @@ export class FactoryStore {
   ) {
     this.sessions = new SessionStore(sql, (id) => this.kidOf(id));
     sql.exec(SESSIONS_TABLE);
+    this.chat = new ChatStore(sql);
     sql.exec(`
       CREATE TABLE IF NOT EXISTS factories (
         id TEXT PRIMARY KEY, project_id TEXT UNIQUE, title TEXT NOT NULL, kid TEXT,
@@ -358,6 +365,10 @@ export class FactoryStore {
         seenAt: optional(row.engine_seen_at),
       },
       sessions,
+      chat: {
+        entries: this.chat.list(id),
+        session: this.sessions.coordinator(id)?.id ?? null,
+      },
       createdAt: String(row.created_at),
     };
   }
@@ -370,6 +381,7 @@ export class FactoryStore {
       .map((blob) => blobKey(id, String(blob.id)));
     this.sql.transaction(() => {
       blobs.push(...this.sessions.deleteAll(id));
+      this.chat.deleteAll(id);
       for (const table of [
         "factory_events",
         "factory_grants",
@@ -755,6 +767,81 @@ export class FactoryStore {
     return { at, item };
   }
 
+  // ---------------------------------------------------------------- chat
+
+  /** The owner's message in the factory chat; the routes deliver it. */
+  say(id: string, input: unknown): FactoryChatEntry {
+    const owned = this.owned(id);
+    const { text } = chatInputSchema(Boolean(owned.kid)).parse(input ?? {});
+    this.sealedUnder(owned, { text });
+    const entry = this.chat.add(id, { from: "owner", type: "message", text });
+    this.touch(id);
+    return entry;
+  }
+
+  /** The engine's wake for the coordinator (`kim factory chat --type wake`). */
+  wake(id: string, input: unknown): FactoryChatEntry {
+    const owned = this.owned(id);
+    const { text, item } = wakeInputSchema(Boolean(owned.kid)).parse(
+      input ?? {},
+    );
+    this.sealedUnder(owned, { text });
+    return this.chat.add(id, { from: "engine", type: "wake", text, item });
+  }
+
+  /** The coordinator's turn ended: its last message is its reply. */
+  replied(id: string, session: string, text: string): FactoryChatEntry {
+    const entry = this.chat.add(id, {
+      from: "coordinator",
+      type: "reply",
+      text,
+      session,
+    });
+    this.touch(id);
+    return entry;
+  }
+
+  /** The chat's last entries, for a coordinator starting afresh. */
+  recentChat(id: string): FactoryChatEntry[] {
+    return this.chat.list(id, CHAT_LIMITS.recent);
+  }
+
+  /**
+   * The owner confirms Add to the line on a draft: the engine files its
+   * issue and adds it (`draft.confirmed`). Only a draft still drafting.
+   */
+  confirmDraft(id: string, draft: string): { at: string; draft: string } {
+    this.row(id);
+    const known = this.state(id)?.chat.drafts.find((one) => one.id === draft);
+    if (!known) throw new Error("Draft not found");
+    if (known.state !== "drafting")
+      throw new Error(`This draft is ${known.state} already`);
+    const at = now();
+    this.queue(id, "draft.confirmed", { draft });
+    return { at, draft };
+  }
+
+  /** The owner confirms a proposed change; the engine applies it (`proposal.confirmed`). */
+  confirmProposal(
+    id: string,
+    proposal: string,
+  ): { at: string; proposal: string } {
+    this.row(id);
+    const known = this.state(id)?.chat.proposals.find(
+      (one) => one.id === proposal,
+    );
+    if (!known) throw new Error("Proposal not found");
+    if (known.state !== "proposed")
+      throw new Error(`This proposal is ${known.state} already`);
+    const at = now();
+    this.queue(id, "proposal.confirmed", { proposal });
+    return { at, proposal };
+  }
+
+  private touch(id: string): void {
+    this.sql.all("UPDATE factories SET updated_at = ? WHERE id = ?", now(), id);
+  }
+
   /** An open gate of the last snapshot, and the round the owner decides. */
   private openGate(id: string, gateId: string): FactoryGate {
     const gate = this.state(id)?.gates.find((known) => known.id === gateId);
@@ -1073,6 +1160,25 @@ export class FactoryStore {
         },
       });
     }
+    // The coordinator's update that asks something of the owner, until settled.
+    for (const update of state?.chat.updates ?? []) {
+      if (!update.needsOwner || update.settled) continue;
+      const known = update.item ? items.get(update.item) : undefined;
+      waiting.push({
+        item: update.item ?? "coordinator",
+        title: known?.title ?? "Coordinator",
+        station: known?.station ?? "",
+        reason: update.text,
+        since: update.at,
+        gate: null,
+        gateType: null,
+        options: null,
+        pick: null,
+        question: null,
+        approval: null,
+        update: update.id,
+      });
+    }
     waiting.sort((a, b) => b.since.localeCompare(a.since));
     const ranking = row.ranking
       ? { stages: json<string[]>(row.ranking), at: String(row.ranking_at) }
@@ -1133,7 +1239,9 @@ export class FactoryStore {
     const keys = summary.waiting.map((thing) =>
       thing.approval
         ? `approval:${thing.approval.session}:${thing.approval.requestId}`
-        : `item:${thing.item}:${thing.gate ?? ""}:${thing.since}`,
+        : thing.update
+          ? `update:${thing.update}`
+          : `item:${thing.item}:${thing.gate ?? ""}:${thing.since}`,
     );
     const line = summary.line;
     // A stop the owner made themselves from kim isn't news to them.

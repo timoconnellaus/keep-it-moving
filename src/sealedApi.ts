@@ -59,7 +59,8 @@ type Json = Record<string, unknown>;
 const SESSION = /^\/api\/sessions\/([^/?]+)/;
 const FACTORY = /^\/api\/sessions\/factories(?:\/([^/?]+))?/;
 /** A factory's routes whose bodies carry text to seal. */
-const FACTORY_TEXT = /^(PUT \/state|PUT \/gates\/[^/]+|POST \/line)$/;
+const FACTORY_TEXT =
+  /^(PUT \/state|PUT \/gates\/[^/]+|POST \/line|POST \/chat)$/;
 const INBOX = /^\/api\/sessions\/inbox\/([A-Za-z0-9_-]{32})/;
 
 export class Encryption {

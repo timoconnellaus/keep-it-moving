@@ -99,6 +99,7 @@ export const CHANGE_KINDS = [
   "slots",
   "models",
   "kind",
+  "item",
 ] as const;
 
 function schemas(text: Text) {
@@ -542,6 +543,75 @@ function schemas(text: Text) {
       .default([]),
     gates: z.array(gate).max(200).default([]),
     /**
+     * The factory chat's engine-owned records (docs/factory.md, "The chat"):
+     * the coordinator's drafts of new items, its proposed changes to items
+     * on the line, and its short updates on what it did. A draft is filed
+     * and a proposal applied only on the owner's confirm, by the engine.
+     */
+    chat: z
+      .object({
+        drafts: z
+          .array(
+            z.object({
+              id: FactoryIdSchema,
+              title: text(300),
+              kind: word(["bug", "factory", "change"]),
+              size: word(["small", "medium", "large"]).nullable().default(null),
+              screens: z.boolean().default(false),
+              /** The issues it waits behind (blocked by on GitHub once filed). */
+              waits: z.array(z.number().int().positive()).max(50).default([]),
+              examples: z.array(text(2_000)).max(15).default([]),
+              /** Its mockups: at most one agreed, the rest not chosen. */
+              mockups: z
+                .array(
+                  z.object({
+                    name: text(300),
+                    agreed: z.boolean().default(false),
+                  }),
+                )
+                .max(20)
+                .default([]),
+              state: z.enum(["drafting", "filed", "dropped"]),
+              /** Its issue once filed. */
+              issue: z.number().int().positive().nullable().default(null),
+              at: IsoSchema,
+              updatedAt: IsoSchema,
+            }),
+          )
+          .max(100)
+          .default([]),
+        proposals: z
+          .array(
+            z.object({
+              id: FactoryIdSchema,
+              item: FactoryIdSchema,
+              /** What it changes: the item's kind or its title, and to what. */
+              field: word(["kind", "title"]),
+              to: text(300),
+              detail: text(2_000).nullable().default(null),
+              state: z.enum(["proposed", "applied", "failed"]),
+              at: IsoSchema,
+            }),
+          )
+          .max(100)
+          .default([]),
+        updates: z
+          .array(
+            z.object({
+              id: FactoryIdSchema,
+              at: IsoSchema,
+              text: text(2_000),
+              item: FactoryIdSchema.nullable().default(null),
+              /** It asks something of the owner: in Your turn until settled. */
+              needsOwner: z.boolean().default(false),
+              settled: z.boolean().default(false),
+            }),
+          )
+          .max(200)
+          .default([]),
+      })
+      .default({ drafts: [], proposals: [], updates: [] }),
+    /**
      * The owner's Deploy: the items merged and waiting for it, whether one
      * is running, and how the last one went (its log stays with the engine).
      */
@@ -581,6 +651,7 @@ export type FactoryChange = FactorySnapshot["changes"][number];
 export type FactoryLineFactory = FactorySnapshot["factories"][number];
 export type FactoryKinds = NonNullable<FactoryItem["kinds"]>;
 export type FactoryRetro = NonNullable<FactoryItem["retro"]>;
+export type FactoryChatRecords = FactorySnapshot["chat"];
 export const FactoryGateSchema = plain.gate;
 
 /** The schemas the service checks a factory's writes with. */
@@ -644,6 +715,18 @@ export const commentInputSchema = (encrypted: boolean) =>
     text: textSchema(encrypted, 5_000),
   });
 
+/** The owner's message in the factory chat. */
+export const chatInputSchema = (encrypted: boolean) =>
+  z.object({ text: textSchema(encrypted, 10_000) });
+
+/** The engine's wake for the coordinator: what happened, and its item. */
+export const wakeInputSchema = (encrypted: boolean) =>
+  z.object({
+    type: z.literal("wake"),
+    text: textSchema(encrypted, 4_000),
+    item: FactoryIdSchema.nullable().default(null),
+  });
+
 /**
  * The owner's decision on a gate: a walkthrough is approved or sent back
  * with its comments; a mockup round ends with a pick or another round; a
@@ -684,6 +767,26 @@ export interface FactoryDecision {
   undoUntil: string | null;
 }
 
+/**
+ * One entry of the factory chat: the owner's message, the coordinator's
+ * reply (its turn's last message, from the session relay), or the engine's
+ * wake for the coordinator. `delivered` says where an owner's message or a
+ * wake went: to the coordinator's live session, to the engine (which
+ * launches or resumes the coordinator with it), or nowhere yet.
+ */
+export interface FactoryChatEntry {
+  id: number;
+  at: string;
+  from: "owner" | "coordinator" | "engine";
+  type: "message" | "reply" | "wake";
+  /** Sealed in an encrypted factory. */
+  text: string;
+  item: string | null;
+  /** The coordinator's session it came from, for a reply. */
+  session: string | null;
+  delivered: "session" | "engine" | null;
+}
+
 /** Something on the line that waits for the owner. */
 export interface FactoryWaiting {
   item: string;
@@ -714,6 +817,8 @@ export interface FactoryWaiting {
     tool: string;
     requestId: string;
   } | null;
+  /** The coordinator's update that asks something of the owner (its id). */
+  update?: string;
 }
 
 /** A factory as the home page and the service worker list it. */
@@ -777,6 +882,12 @@ export interface FactoryView extends FactorySummary {
   engine: { watching: boolean; seenAt: string | null };
   /** The factory's agent sessions, newest first (factorySessions.ts). */
   sessions: FactorySession[];
+  /**
+   * The factory chat: its entries, oldest first (the last CHAT_LIMITS.view),
+   * and the coordinator's session now, whose words stream live on its
+   * session socket while it works.
+   */
+  chat: { entries: FactoryChatEntry[]; session: string | null };
   createdAt: string;
 }
 
