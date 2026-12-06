@@ -707,6 +707,13 @@ The owner should only ever be asked a product choice. So every hold is classed w
   limits, the CI fix and conflict limits, and `ci-silent`. The item waits on its fix: the issues
   `--issue <n>` names (repeatable), or else a new `factory-fix` issue, as before. When every linked
   issue is closed, `reconcile` runs the item's station again by itself and says so in its history.
+  It brings the branch up to main first (issue #269, `up-to-main.mjs`), so the fix that landed on
+  main reaches the item: `origin/<main>` merged in and pushed (`up-to-main` in its history, naming
+  main's commit), or nothing when the branch already holds it. The merge is a new head like any
+  other: an item past verify goes back to verify on the next reconcile (`head-moved`). A merge
+  that conflicts is aborted, leaving the branch and its workspace as they were, and the item is
+  held again (`up-to-main-conflict`, a `factory` hold naming the conflicting files, with no fix
+  issue): nothing launches. A `spec` or `product` hold's `resolve` leaves the branch alone.
   The hold is the coordinator's, never the owner's (issue #303): kim shows "With the coordinator
   (a factory fix): …" on its card and "With the coordinator: a factory fix" on its badge. A fix
   issue no item builds (none in the state comes from it, or only a dropped one) is one the
@@ -1230,6 +1237,13 @@ build, in the mockup station:
 
 After the build, the walkthrough runs the project's screen checks on every scene, and the design
 check scores the screenshots against the mockup and the rubric.
+
+The design check's launch brings the branch up to main first (issue #269) when a file the screen
+checks name (`screens.checks.files`) differs between the branch's head and `origin/<main>`, so
+the checks main has since fixed are the ones the item is judged by: main merged in and pushed
+(`up-to-main`), which, like any new head, sends the item back to verify on the next reconcile. A
+merge that conflicts is aborted and holds the item (`up-to-main-conflict`, a `factory` hold
+naming the files); no design session starts.
 
 ## Rework and the improvement loop
 

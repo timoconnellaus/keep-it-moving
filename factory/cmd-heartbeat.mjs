@@ -30,6 +30,7 @@ import {
 } from "./line.mjs";
 import { apply, closeComment, isOffFeed, role } from "./machine.mjs";
 import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
+import { bringUp, upToMainEvent } from "./up-to-main.mjs";
 import {
   dropIfClosed,
   feedLabel,
@@ -508,12 +509,26 @@ export const heartbeatCommands = {
       }
       if (!closed) continue;
       const list = issues.map((n) => `#${n}`).join(", ");
-      s.items[item.id] = apply(item, {
+      // The fix is on main: the branch is brought up to main first, so it reaches the item
+      // (issue #269). A conflict holds it again, for the coordinator, and launches nothing.
+      const up = bringUp(item);
+      if (up.error && up.error !== "no workspace") {
+        console.error(
+          `(couldn't bring ${item.id} up to ${P.mainBranch} for its retry: ${up.error}; the next reconcile tries again)`,
+        );
+        continue;
+      }
+      const upEvent = upToMainEvent(item, up, "for its retry");
+      let next = apply(item, {
         type: "resolve",
         fix: true,
-        detail: `The factory fix it waited on is in (${list} closed): the ${item.station} station runs again.`,
+        detail: up.conflict
+          ? `The factory fix it waited on is in (${list} closed), but the branch conflicts with ${P.mainBranch}.`
+          : `The factory fix it waited on is in (${list} closed): the ${item.station} station runs again.`,
       });
-      again.add(item.id);
+      if (upEvent) next = apply(next, upEvent);
+      s.items[item.id] = next;
+      if (!up.conflict) again.add(item.id);
       console.log(print(s.items[item.id]));
     }
     // An issue item's issue closes at its merge: a close left pending (the merge just now, or

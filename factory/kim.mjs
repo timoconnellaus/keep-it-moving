@@ -92,6 +92,8 @@ const EVENTS = {
   conflict: ["Conflicts with main", "github", "fail"],
   "ci-silent": ["No CI ran on the PR", "github", "fail"],
   "brought-up": ["Brought up to main for its CI run", "engine"],
+  "up-to-main": ["Brought up to main", "engine"],
+  "up-to-main-conflict": ["Conflicts with main: held", "engine", "fail"],
   "main-red": ["Waiting for main's CI: main is red", "agent"],
   "main-green": ["Main's CI is green again", "engine", "ok"],
   fixed: ["CI fix pushed", "agent"],

@@ -39,6 +39,7 @@ import {
 import { mergeMain } from "./pr-check.mjs";
 import { feedLabel } from "./queue.mjs";
 import { appendHistory, peek, shared, update } from "./store.mjs";
+import { bringUp, checksBehind, upToMainEvent } from "./up-to-main.mjs";
 import { startVerifyRun } from "./verify.mjs";
 import {
   checkpoint,
@@ -341,6 +342,37 @@ function checkFeed(item) {
   );
 }
 
+// The design check judges the branch by the screen checks (`screens.checks.files`): when main's
+// differ from the branch's, the branch is brought up to main before the session starts (issue
+// #269), so a fix to the checks on main reaches it. The merge is recorded (`up-to-main`); a
+// conflict holds the item (`up-to-main-conflict`, in the state file now and on `item`, so the
+// caller's own later save keeps it) and nothing is launched.
+function designUpToMain(item) {
+  if (!checksBehind(item)) return;
+  const up = bringUp(item);
+  const event = upToMainEvent(item, up, "for its design check");
+  if (!event) return;
+  const done = update((d) => {
+    const now = d.items?.[item.id];
+    if (!now) return null;
+    d.items[item.id] = apply(now, event);
+    return d.items[item.id];
+  });
+  const recorded = done ?? apply(item, event);
+  item.waiting = recorded.waiting;
+  const entry = recorded.history.at(-1);
+  if (
+    !(item.history ?? []).some(
+      (h) => h.at === entry.at && h.event === entry.event,
+    )
+  )
+    item.history = [...(item.history ?? []), entry];
+  if (!up.conflict) return;
+  throw new NotLaunched(
+    `${item.id}'s design check isn't launched: ${event.reason}; it is held for the coordinator`,
+  );
+}
+
 // The station's session. At verify the engine runs the scenarios first (verify-run, in the
 // background), and that run launches the verifier in the mode its result calls for; `mode` is
 // that launch. A dry run shows the session's launch (the review, unless `mode` says otherwise).
@@ -385,6 +417,7 @@ export function launch(item, { dryRun, mode = null } = {}) {
       ? mergeMain({ cwd: item.worktree, main: P.mainBranch })
       : null;
   const conflicts = upToMain?.conflicts ?? [];
+  if (r === "design" && !dryRun) designUpToMain(item);
   const args = [
     "agent",
     "launch",
