@@ -69,6 +69,23 @@ export default {
   // clean checkout is set up with `bun install --frozen-lockfile` (commands.install; bun installs,
   // Node runs, issue #219); vitest finds tests/**/*.test.ts and `npm run test:factory` finds
   // factory/*.test.mjs by glob, so nothing needs listing.
+  //
+  // Every command of a scenario run gets the git settings `npm run test:factory` loads
+  // (factory/test-env.mjs, issues #236 and #276): the run's checkout's factory/test.gitconfig as
+  // the global config (no user, init.defaultBranch = master), no system config, and no identity
+  // from the shell. So a hidden engine scenario that commits without naming a user fails here as
+  // it would on CI, not after verify-pass.
+  scenarios: {
+    env: {
+      GIT_CONFIG_GLOBAL: { path: "factory/test.gitconfig" },
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: null,
+      GIT_AUTHOR_EMAIL: null,
+      GIT_COMMITTER_NAME: null,
+      GIT_COMMITTER_EMAIL: null,
+      EMAIL: null,
+    },
+  },
 
   // The checks the engine runs in the item's workspace before it accepts `built` or `fixed`
   // (factory/README.md, "Checks before built"; issue #100), under the same sandbox as `factory

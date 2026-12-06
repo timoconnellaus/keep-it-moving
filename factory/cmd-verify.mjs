@@ -42,6 +42,7 @@ export const verifyCommands = {
       own: item.scenarioFiles ?? [],
       run: P.run,
       typecheck: P.commands.typecheck ?? null,
+      env: P.scenarios.env ?? null,
     });
     const fresh = load();
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
