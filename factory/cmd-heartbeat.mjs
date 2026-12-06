@@ -10,6 +10,9 @@ import { deploy } from "./deploy.mjs";
 import {
   checkEngine,
   EngineBehind,
+  engineCheck,
+  engineLine,
+  retestEngine,
   sessionBar,
   takeHeld,
 } from "./engine-fresh.mjs";
@@ -184,12 +187,25 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
 const WAIT_MS = 30 * 60_000;
 
 export const heartbeatCommands = {
+  // `factory engine`: the engine line; --check runs the check of main's engine (the beat starts
+  // it in the background); --retest checks main's engine again now, even at a commit whose check
+  // failed, and logs that in the change log.
+  engine(f) {
+    if (f.check || f.retest) {
+      const r = f.retest ? retestEngine() : engineCheck();
+      if (f.retest) console.log(engineLine(peek()));
+      process.exit(r.failed ? 1 : 0);
+    }
+    console.log(engineLine(peek()));
+  },
   reconcile() {
     const s = load();
-    // The engine first (issue #98): main's factory/ against the installed one, reinstalled when
-    // its tests pass there; failing, the line stops and no session starts.
-    checkEngine(s);
+    // The engine first (issue #98): main's factory/ against the installed one. A different one is
+    // checked in the background (issue #299), started once this is saved: installed when it
+    // passes, the line stopped when it fails.
+    const engine = checkEngine(s);
     save(s);
+    engine.start?.();
     try {
       sweepSessions(s);
     } catch (err) {

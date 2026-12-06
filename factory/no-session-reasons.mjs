@@ -7,7 +7,7 @@
 //
 // This module is imported by launch.mjs, so it imports neither launch.mjs nor cmd-heartbeat.mjs.
 
-import { sessionBar } from "./engine-fresh.mjs";
+import { engineChecking, sessionBar } from "./engine-fresh.mjs";
 import { verifyRunning } from "./verify.mjs";
 
 // `applies(item, state)` is true when the reason holds for the item now; `state` is the saved
@@ -15,9 +15,10 @@ import { verifyRunning } from "./verify.mjs";
 export const NO_SESSION_BY_DESIGN = [
   {
     // The installed engine is behind main's (issue #98): no session starts, a refused launch is
-    // recorded (engine-held.json) and launched by the reconcile that installs the engine.
+    // recorded (engine-held.json) and launched by the reconcile that installs the engine. While
+    // main's different engine is still being checked (issue #299), no item counts as lost either.
     name: "engine-behind",
-    applies: (item, state) => !!sessionBar(state),
+    applies: (item, state) => !!sessionBar(state) || engineChecking(state),
   },
   {
     // At verify, the engine's own scenario run is the station's work while it runs.
