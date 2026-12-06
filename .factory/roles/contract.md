@@ -121,6 +121,10 @@ again at that factory's contract.
    everything in `interface.md` is required, and the factory refuses `contract-ok` while a line of
    the map says `optionally`, `is optional`, `if time` or `nice to have`. If the agreed examples
    don't ask for a behaviour, leave it out of the interface.
+   The screen checks (the `e2e/` files `screens.checks.files` matches) change only in a factory
+   item: for a change or bug item the factory refuses `contract-ok` while the map or interface
+   names one. Avoid them, or send `blocked --class spec` so the coordinator can make it a factory
+   item (`factory kind <id> factory`).
 
 9. **Hand over, tagging the work:** `factory event <id> contract-ok --kind <kind> --size <size>
 --detail "<n> scenarios"`. The tag picks each station's model (`models.byWork` in

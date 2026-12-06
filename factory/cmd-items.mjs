@@ -57,6 +57,7 @@ import {
 import {
   changedScenarioRefusal,
   changedScenarios,
+  checksFilesProblem,
   interfaceProblem,
   mapProblem,
   overwrites,
@@ -388,6 +389,9 @@ export const itemCommands = {
       // Nor may the map of the work weaken it (i161).
       const weakened = mapProblem(id);
       if (weakened) throw new TransitionError(`not yet: ${weakened}`);
+      // Nor may it send a change or bug item's builder to the screen checks (#294).
+      const checksFiles = checksFilesProblem(id, item, P.screens?.checks);
+      if (checksFiles) throw new TransitionError(`not yet: ${checksFiles}`);
     }
     // The contract tags the work (models.mjs): needed from its session the first time, optional
     // on a return from scenarios-wrong (the tag stands unless it gives a new one) and from the
