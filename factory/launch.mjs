@@ -14,6 +14,7 @@ import {
   verifierModel,
 } from "./machine.mjs";
 import { pick } from "./models.mjs";
+import { noSessionByDesign } from "./no-session-reasons.mjs";
 import {
   digest,
   NOTES,
@@ -272,6 +273,7 @@ export function launch(item, { dryRun, mode = null } = {}) {
   const bar = dryRun ? null : sessionBar();
   if (bar) {
     heldForEngine(item.id);
+    noSessionByDesign("engine-behind");
     throw new EngineBehind(`${item.id} ${bar}`);
   }
   if (!dryRun) checkFeed(item);
@@ -279,6 +281,7 @@ export function launch(item, { dryRun, mode = null } = {}) {
   // run's verifier starts.
   if (r === "verifier" && !mode && !dryRun) {
     stopItemSessions(item.id, { why: `${item.id} is at verify` });
+    noSessionByDesign("verify-run");
     return startVerifyRun(item);
   }
   if (r === "verifier") mode ??= "review";
