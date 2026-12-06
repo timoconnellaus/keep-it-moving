@@ -38,7 +38,12 @@ commit `bun.lock`.
 - **Before a builder or CI fixer finishes:** `npm run typecheck`, `npm run lint`,
   `npm run format:check`, `npm test` and `npm run build` pass. A session runs the test files it
   works on, in the foreground with a timeout, and leaves the rest to the check before `built`;
-  it never polls a background run (issue #209). These are CI's checks
+  it never polls a background run (issue #209). The engine's tests (`npm run test:factory`) run
+  under CI's git settings on every machine (`factory/test-env.mjs`, issues #236 and #276): no git
+  user and `master` from `git init`, whatever this machine's `~/.gitconfig` says. A test that
+  commits names its own user, as `factory/test-helpers.mjs` does; one that needs `main` says
+  `-b main`. A scenario run of an engine item gets the same settings (`scenarios.env` in the
+  config), so a commit that would fail on CI fails before `built`, not after verify-pass. These are CI's checks
   (`.github/workflows/ci.yml`), on the Node major in `.nvmrc` (both CI jobs read it): run them on
   that Node, as your prompt says (`PATH=<its bin>:$PATH npm test`); the scenario runs and the
   checks before `built` use it too. Format what you change with `npx prettier --write <files>`.

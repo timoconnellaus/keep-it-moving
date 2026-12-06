@@ -1,0 +1,8 @@
+# The git settings the engine's tests run under (factory/test-env.mjs), on every machine as on CI
+# (issues #236, #276): no user, so a commit that names none fails as it does on CI's runner, and
+# git init makes master, as CI's git does. A test that commits names its own user (as
+# factory/test-helpers.mjs does), and one that needs main says -b main.
+[init]
+	defaultBranch = master
+[user]
+	useConfigOnly = true

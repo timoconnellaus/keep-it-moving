@@ -17,6 +17,18 @@ item is there (its project, workspace, branch, PR, origin, verdict and hidden sc
 from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
 `factory` command.
 
+The tests run under CI's git settings on every machine (issues #236, #276): `npm run test:factory`
+loads [`test-env.mjs`](test-env.mjs) (`node --import ./factory/test-env.mjs`), which points
+`GIT_CONFIG_GLOBAL` at [`test.gitconfig`](test.gitconfig) beside it (`init.defaultBranch = master`,
+`user.useConfigOnly = true`, and no user), sets `GIT_CONFIG_NOSYSTEM=1`, and removes
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and `EMAIL`. So,
+whatever this machine's `~/.gitconfig` or shell say, a test commit that names no user fails with
+"Author identity unknown", as on CI's runner, and `git init` makes `master`. A test that commits
+names its own user (`git -c user.name=… -c user.email=…`, or `git config user.*` in its
+repository, as `test-helpers.mjs` does), and one that needs `main` says `-b main`. kim's scenario
+runs give its engine items the same settings (`scenarios.env`, below). The engine itself never
+loads `test-env.mjs` nor sets git's config: outside the tests, git runs with its caller's.
+
 ## Using it
 
 1. **Install it** from a checkout of this repository, once a project has its config:
@@ -167,7 +179,7 @@ export default {
     lint: "npm run lint",
     format: "npx prettier --write",
   },
-  scenarios: { setup: "npm ci", listTests: null },
+  scenarios: { setup: "npm ci", listTests: null, env: null },
   run: {
     e2e: { run: ["npx", "playwright", "test"], slot: "browser" },
     test: { run: ["npm", "run", "test:integration"], slot: "heavy" },
@@ -214,6 +226,7 @@ export default {
 | `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the stored scenarios at `contract-ok` and on the scenarios' commit, where failing holds the item; it must leave them passing the project's `lint`, so a fixer such as `biome check --write`, not a formatter alone that leaves imports unsorted).                                                                                    | none                                                                                           |
 | `scenarios.setup`                              | sets up the clean checkout a scenario run uses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `commands.install`                                                                             |
 | `scenarios.listTests`                          | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed                                                                                                                                                                                                                                                                                                                                                             | none                                                                                           |
+| `scenarios.env`                                | `{ NAME: value }`: the environment of every command of a scenario run (setup, the manifest's commands, the typecheck, the walkthrough), over the engine's own. A string sets the variable, `null` removes it, and `{ path }` sets it to that relative path in the run's checkout, made absolute. kim sets `GIT_CONFIG_GLOBAL: { path: "factory/test.gitconfig" }`, `GIT_CONFIG_NOSYSTEM: "1"` and the five identity variables to `null`, so a hidden engine scenario runs under the settings `npm run test:factory` gives                  | none                                                                                           |
 | `run`                                          | what `factory run <name>` may run: `{ run: [command, ...args], slot }`. A command with a `slot` waits for one in that pool ("Slots and sessions"), in a session and in a scenario run, and the guard refuses running it directly in an item's workspace. `browser` is the old name: there `{ run, chromium }`, where `chromium` (true unless false) means `slot: "browser"`.                                                                                                                                                               | none                                                                                           |
 | `ports`                                        | the variable the project's e2e reads its port from, and where the browser slots' ports (`browser` + slot) and scenario runs' ports (`scenarios` + 0 to 599) start                                                                                                                                                                                                                                                                                                                                                                          | none                                                                                           |
 | `stages`                                       | the project's stages ("Stages"); none, and items are issues and briefs only                                                                                                                                                                                                                                                                                                                                                                                                                                                                | none                                                                                           |
@@ -842,7 +855,7 @@ changing anything, a `to` the build already has at its commit that isn't one of 
 scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
 so the builder renames it in its own session: nothing is saved or launched, the refusal names only
 the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
-sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands, then, once they have all passed, the project's
+sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands (each with the project's `scenarios.env` applied), then, once they have all passed, the project's
 typecheck (`commands.typecheck`, when the config names one) over the checkout with the scenarios in
 place, once per run. A typecheck that fails on an error in a scenario file (a path that is a `to`,
 or the end of one, as a workspace's typecheck prints it relative to its package) is the contract's
