@@ -15,6 +15,8 @@ import { logChange } from "./changes.mjs";
 import { rerunAlone } from "./checks.mjs";
 import { gh, P, ROOT } from "./context.mjs";
 import { MAIN_CHECKOUT } from "./queue.mjs";
+import { readRegistry } from "./project.mjs";
+import { isLive, readRecords, recordedItems } from "./sessions.mjs";
 import { mainCheckout } from "./stages.mjs";
 import { engineHome, paths, shared, update } from "./store.mjs";
 
@@ -209,10 +211,91 @@ function resume(s) {
   }
 }
 
-// Main's engine is installed (or one past it): nothing bars a session, and the line runs.
+// Main's engine is installed (or one past it): nothing bars a session, and the line runs. An
+// install-now for it (or for an older main) is spent.
 function upToDate(s, sha, tree) {
   s.engineMain = { commit: sha, tree, at: new Date().toISOString() };
   resume(s);
+  const now = readInstallNow();
+  if (now && (now.commit === sha || installedPast(now.commit)))
+    rmSync(installNowFile(), { force: true });
+}
+
+// The schedule (issue #271): a new engine on main installs only 3 hours after the last install,
+// at once while no item's session is live, or at once for the commit `factory install-now` named.
+// Otherwise it waits, and sessions go on starting on the installed engine.
+export const INSTALL_EVERY_MS = 3 * 60 * 60_000;
+
+// `factory install-now <sha>`'s record, in the project's state: `{ commit, at }`, or null.
+const installNowFile = () => join(shared(), "engine-install-now.json");
+export function readInstallNow() {
+  try {
+    return JSON.parse(readFileSync(installNowFile(), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// `factory install-now <sha>`: the commit (full or abbreviated, fetched from origin when it isn't
+// here) may be installed at once, at the next beat whose origin/<main> is it. Throws when no
+// commit has that name.
+export function installNow(ref) {
+  const resolveRef = () =>
+    git(ROOT, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+  let commit;
+  try {
+    commit = resolveRef();
+  } catch {
+    try {
+      git(ROOT, "fetch", "--quiet", "origin");
+      commit = resolveRef();
+    } catch {
+      throw new Error(`no commit ${ref} here or on origin`);
+    }
+  }
+  mkdirSync(shared(), { recursive: true });
+  writeFileSync(
+    installNowFile(),
+    `${JSON.stringify({ commit, at: new Date().toISOString() })}\n`,
+  );
+  logChange({
+    kind: "engine",
+    text: `the engine at ${short(commit)} may install at once (factory install-now)`,
+  });
+  return commit;
+}
+
+// Whether any item's session is live (its relay still runs), in any project the engine serves.
+// The coordinator's chat doesn't count.
+export function liveSession() {
+  const states = new Set(
+    Object.values(readRegistry().projects ?? {})
+      .map((p) => p.state)
+      .filter(Boolean),
+  );
+  try {
+    states.add(shared());
+  } catch {
+    // No project here: the registry's alone.
+  }
+  for (const dir of states)
+    for (const id of recordedItems(dir)) {
+      if (id === "coordinator") continue;
+      if (readRecords(dir, id).some((r) => isLive(r))) return true;
+    }
+  return false;
+}
+
+// When main's engine at `sha` waits until (an ISO time), or null when it may install now: the
+// last install 3 hours ago or more, install-now naming it, or no live session.
+function waitsUntil(sha, now) {
+  const last = Date.parse(installedEngine()?.at ?? "");
+  if (!Number.isFinite(last)) return null;
+  const until = last + INSTALL_EVERY_MS;
+  if (now >= until) return null;
+  if (readInstallNow()?.commit === sha) return null;
+  if (!liveSession()) return null;
+  return new Date(until).toISOString();
 }
 
 // Main's engine at `sha` failed its check (`why`): nothing is installed, no session starts, and
@@ -307,6 +390,24 @@ export function checkEngine(s, { now = Date.now() } = {}) {
       );
       return {};
     }
+  }
+  // A session is live and the last install was under 3 hours ago: main's engine waits, the
+  // installed one stays and sessions start on it; the next beat asks again.
+  const until = waitsUntil(sha, now);
+  if (until) {
+    s.engineMain = {
+      commit: sha,
+      tree,
+      waiting: true,
+      until,
+      at: new Date().toISOString(),
+      ...(same && was.timeouts ? { timeouts: was.timeouts } : {}),
+      ...(was?.failed || was?.barred ? { barred: true } : {}),
+    };
+    console.log(
+      `origin/${P.mainBranch} (${short(sha)}) has a different engine from the installed one (${short(installedEngine()?.commit)}): a session is live, so it waits to install at ${until} (factory install-now ${short(sha)} installs it at the next beat)`,
+    );
+    return {};
   }
   // A main after one whose check failed keeps the sessions barred until its own check passes.
   s.engineMain = {
@@ -590,7 +691,15 @@ export function retestEngine() {
       ...was,
       ...(was.failed || was.barred ? { barred: true } : {}),
     };
-    for (const k of ["failed", "why", "timeouts", "checking"]) delete next[k];
+    for (const k of [
+      "failed",
+      "why",
+      "timeouts",
+      "checking",
+      "waiting",
+      "until",
+    ])
+      delete next[k];
     d.engineMain = next;
   });
   writeCheck({
@@ -620,6 +729,8 @@ export function engineLine(s) {
     ? `: ${main.why ?? "its tests failed"}`
     : running
       ? `: its check is running (since ${running.at})`
-      : "";
+      : main.waiting && main.until
+        ? `: waits to install at ${main.until}, or at once when no session is live`
+        : "";
   return `${head}, behind origin/${P.mainBranch} (${short(main.commit)})${state}`;
 }
