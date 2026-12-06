@@ -524,6 +524,7 @@ function checkMainEngine() {
     );
     return { failed: true };
   }
+  let local = null;
   if (ci.state === "green")
     console.log(
       `origin/${P.mainBranch}'s CI passed at ${short(sha)} (${ci.url}): installing its engine`,
@@ -532,7 +533,7 @@ function checkMainEngine() {
     console.log(
       `main's CI can't say for ${short(sha)} (${ci.why}): running npm run test:factory here`,
     );
-    const local = localTests(dir);
+    local = localTests(dir);
     if (!local.ok) {
       update((d) => failed(d, { sha, tree, why: local.why }));
       const out = String(local.output ?? "")
@@ -571,6 +572,11 @@ function checkMainEngine() {
     return { failed: true };
   }
   update((d) => upToDate(d, sha, tree));
+  if (local?.flaky?.length)
+    logChange({
+      kind: "engine",
+      text: `flaky on origin/${P.mainBranch} at ${short(sha)} (passed run alone; its engine installed): ${local.flaky.map((t) => `${t.file}: ${t.name}`).join("; ")}`,
+    });
   console.log(
     `reinstalled the engine from origin/${P.mainBranch} (${short(sha)}): ${ci.state === "green" ? "its CI passed" : "its tests pass"}`,
   );

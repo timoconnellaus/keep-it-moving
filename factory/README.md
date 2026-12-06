@@ -155,7 +155,8 @@ tests (<sha>): its CI failed: <jobs> (<run url>) …`, kim's line banner);
   - **CI can't say** (gh fails, no run, a cancelled run): the project's `commands.install`, then
     `npm run test:factory` with `CI=1`, there. A failing test file is run again alone, once, as a
     check before built is ("Checks before built"): passing alone, it is flaky and fails nothing.
-    Passing, the engine is installed as above; failing, the line stops naming the tests.
+    Passing, the engine is installed as above; failing, the line stops naming the tests. An
+    engine installed after a file passed alone is noted in the change log as `flaky`.
 
   While a check runs, each beat says so and starts no other; sessions still start, but no item
   counts as having lost its session until the check ends (the no-session table's
@@ -1215,6 +1216,10 @@ can see what changed before a measure moved (`changes.mjs`; the machine's one lo
 - a project's config `models` table that differs from the one last seen for that project, seen
   at every read of the config (install, the heartbeat's commands, any other). The first sighting
   is only recorded;
+- the engine check's install of main's engine after its local tests passed only because failing
+  files passed run alone (kind `engine`: `flaky on origin/main at 1a2b3c4 (passed run alone; its
+engine installed): checks/x.test.mjs: slow under load`, the tested commit and each test as
+  `<file>: <name>`). None when nothing was rerun or the engine was refused;
 - the owner's apply of a retro's slots fix from kim (below), as `factory slots`;
 - `factory kind <id> <kind>` that changes an item's kind (`kind i280 change → factory`, with
   `by: "coordinator"` and the project's name), or the owner's confirm of a kind proposal from
