@@ -516,8 +516,8 @@ test("reroute sends the item to the project's named defaultFactory, not main, an
   assert.equal(item.station, "queued");
   assert.equal(item.factory, "slow");
   assert.equal(item.history.at(-1).detail, "back from fast: adds a screen");
-  // Sent from the workspace, it is cleaned up by the next command outside it.
-  r = w.run(w.dir, "status");
+  // Sent from the workspace, it is cleaned up by the next command outside it that is not a look.
+  r = w.run(w.dir, "feed", "--dry-run");
   assert.equal(r.status, 0, r.stderr);
   item = w.state();
   assert.equal(item.worktree, null);

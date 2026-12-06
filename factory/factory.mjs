@@ -68,6 +68,10 @@
 //                         (`run`: e2e tests, heavy tests, pictures...), run under the factory's own
 //                         sandbox, after waiting for a free slot in its pool; browser is its old name
 //   status [<id>] [--json] the items on the line; with an id, its history; --json the state file
+//                         (it changes nothing: cleanup, retros and the kim push are the heartbeat's)
+//   doctor [--json]       the state's invariants: each finding and its repair, or "state is
+//                         consistent" (exit 1/0); --json the findings; changes nothing. The
+//                         heartbeat runs it each beat and makes the safe repairs
 //   install [--project <dir>] [--no-agent]   install the engine for the machine, and the
 //                         project: its place in projects.json and its launchd agent
 //   automations [--dry-run]  the Factory bot's standing GitHub automations (FACTORY_BOT names it)
@@ -145,6 +149,8 @@ const ROLE_COMMANDS = {
   "ci-fixer": ["event", "run", "browser", "status", "where"],
   idle: ["status", "where"],
 };
+// The commands that only look: no cleanup, retro or push after them.
+const LOOKS = ["status", "doctor", "where", "config"];
 // The project, before anything else. Only install runs without one (it installs the engine).
 try {
   setProject(await loadProject(projectRoot({ flag: taken.project })));
@@ -186,6 +192,9 @@ try {
     );
   const before = JSON.stringify(load());
   commands[cmd](flags(rest));
+  // A look changes nothing (issue #300): cleanup, the retro's launch and the push to kim are the
+  // heartbeat's and the moving commands'.
+  if (LOOKS.includes(cmd)) process.exit(process.exitCode ?? 0);
   const after = load();
   // A finished item's workspace goes, and so does that of one sent back to wait on an issue
   // (needs-issue, issue #70) or sent back to be routed (reroute, issue #173), which gets no

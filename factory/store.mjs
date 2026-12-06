@@ -176,7 +176,24 @@ function mergeHistory(base = [], mine = [], disk = []) {
   const added = mine
     .slice(base.length)
     .filter((e) => !theirs.some((d) => same(d, e)));
-  return [...disk, ...added];
+  return inOrder([...disk, ...added], disk.length);
+}
+
+// The entries from `from` on, appended under the lock, each stamped no earlier than the entry
+// before it (issue #300): an event's time is taken when it is applied, which may be before
+// another writer won the lock, so the history stays in the order the writes landed.
+export function inOrder(history, from = 0) {
+  for (let k = Math.max(1, from); k < history.length; k++) {
+    const prev = history[k - 1]?.at;
+    const at = history[k]?.at;
+    if (typeof prev === "string" && typeof at === "string") {
+      const p = Date.parse(prev);
+      const a = Date.parse(at);
+      if (Number.isFinite(p) && Number.isFinite(a) && a < p)
+        history[k] = { ...history[k], at: prev };
+    }
+  }
+  return history;
 }
 
 // A short lock around read-merge-write: a folder made atomically, taken back from a holder that
@@ -237,7 +254,16 @@ export function update(fn) {
   const file = paths.state();
   return withLock(file, () => {
     const s = readState();
+    const lengths = Object.fromEntries(
+      Object.entries(s.items ?? {}).map(([id, i]) => [
+        id,
+        i.history?.length ?? 0,
+      ]),
+    );
     const result = fn(s);
+    for (const [id, i] of Object.entries(s.items ?? {}))
+      if (Array.isArray(i?.history) && i.history.length > (lengths[id] ?? 0))
+        inOrder(i.history, lengths[id] ?? 0);
     write(file, s);
     return result;
   });
@@ -255,7 +281,11 @@ export function appendHistory(id, entry) {
     const disk = JSON.parse(readFileSync(file, "utf8"));
     const item = disk.items?.[id];
     if (!item) return;
-    item.history = [...(item.history ?? []), entry];
+    item.history = inOrder(
+      [...(item.history ?? []), entry],
+      item.history?.length ?? 0,
+    );
+    entry = item.history.at(-1);
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(disk, null, 2)}\n`);
     renameSync(tmp, file);

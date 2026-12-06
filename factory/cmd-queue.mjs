@@ -39,6 +39,7 @@ import {
   stepId,
   stepSpec,
 } from "./queue.mjs";
+import { countRefusal } from "./doctor.mjs";
 import { load, paths, save, sessionsCap, update } from "./store.mjs";
 
 // The kinds the coordinator may set on an item (`factory kind <id> <kind>`, issue #283).
@@ -75,6 +76,19 @@ function heldOverlap(items, x) {
   const id = `i${x.issue}`;
   const found = overlapOf(items, id, x.title, x.body);
   return found && { issue: found.issue, reason: `${id} ${found.text}` };
+}
+
+// A queued item feed refused at intake: counted on the item, a beat at a time (issue #300), so the
+// doctor holds one refused on beat after beat for the coordinator, with the refusal.
+function noteRefusal(id, text) {
+  try {
+    update((d) => {
+      const i = d.items[id];
+      if (i?.station === "queued") i.feedRefused = countRefusal(i, text);
+    });
+  } catch (err) {
+    console.error(`(couldn't note the refusal: ${err.message})`);
+  }
 }
 
 export const queueCommands = {
@@ -400,6 +414,8 @@ export const queueCommands = {
       open(s).filter(
         (i) =>
           i.station === "queued" &&
+          // Held queued (feed refused it on beat after beat, issue #300): the coordinator's.
+          !i.waiting &&
           !plan.waits[i.id] &&
           !f.skip?.includes(i.id) &&
           !(linkError && i.source?.issue !== undefined),
@@ -551,6 +567,7 @@ export const queueCommands = {
       // whole feed. It stays queued and is tried again once it is fixed.
       if (!err?.intake) throw err;
       console.log(`${err.message} (${item.id} not fed until it is fixed)`);
+      noteRefusal(item.id, err.message);
       return commands.feed({ ...f, skip: [...(f.skip ?? []), item.id] });
     }
   },
