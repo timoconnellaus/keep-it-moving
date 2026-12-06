@@ -889,6 +889,7 @@ export function foldDetail(
 export const factoryUrl = (id: string) => `/f/${id}`;
 export const stagesUrl = (id: string) => `/f/${id}/stages`;
 export const backlogUrl = (id: string) => `/f/${id}/backlog`;
+export const chatUrl = (id: string) => `/f/${id}/chat`;
 export const itemUrl = (id: string, item: string) =>
   `/f/${id}/items/${encodeURIComponent(item)}`;
 // A stage's page, at one of its steps when `step` is given.
@@ -969,6 +970,7 @@ export type FactoryRoute =
   | { page: "floor"; factory: string }
   | { page: "stages"; factory: string }
   | { page: "backlog"; factory: string }
+  | { page: "chat"; factory: string }
   | { page: "stage"; factory: string; stage: string }
   | { page: "item"; factory: string; item: string }
   | { page: "gate"; factory: string; gate: string }
@@ -984,6 +986,8 @@ export function parseRoute(pathname: string): FactoryRoute | null {
     return { page: "stages", factory };
   if (parts.length === 3 && parts[2] === "backlog")
     return { page: "backlog", factory };
+  if (parts.length === 3 && parts[2] === "chat")
+    return { page: "chat", factory };
   if (parts.length === 4 && parts[2] === "stages")
     return { page: "stage", factory, stage: parts[3]! };
   if (parts.length === 4 && parts[2] === "items")

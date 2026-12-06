@@ -318,6 +318,52 @@ describe("the factory chat", () => {
     ).toBe(404);
   });
 
+  // Issue #26: the canvas says a confirmed draft is being filed until the
+  // engine has it, and a second press doesn't file it twice.
+  it("keeps a confirm until the engine takes it, and queues a second press only once", async () => {
+    const s = setup();
+    const id = await s.create({ drafts: [DRAFT], proposals: [PROPOSAL] });
+    expect((await s.view(id)).chat.confirming).toEqual([]);
+    const draft = `/api/browser/factories/${id}/drafts/d-1/confirm`;
+    const proposal = `/api/browser/factories/${id}/proposals/p-1/confirm`;
+    const first = (await s.call("POST", draft)).json();
+    const again = await s.call("POST", draft);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().at).toBe(first.at);
+    expect((await s.call("POST", proposal)).statusCode).toBe(200);
+    await s.call("POST", proposal);
+    const queued = await s.events(id);
+    expect(queued.map((event) => event.type)).toEqual([
+      "draft.confirmed",
+      "proposal.confirmed",
+    ]);
+    expect(
+      (await s.view(id)).chat.confirming.map(
+        (one: { kind: string; id: string }) => `${one.kind}:${one.id}`,
+      ),
+    ).toEqual(expect.arrayContaining(["draft:d-1", "proposal:p-1"]));
+
+    // The engine takes both: it applies the proposal, but refuses the
+    // draft (its examples failed the check), and pushes.
+    const { cursor } = (
+      await s.call("GET", `/api/sessions/factories/${id}/events`)
+    ).json() as { cursor: number };
+    await s.call("POST", `/api/sessions/factories/${id}/ack`, { cursor });
+    await s.push(id, {
+      drafts: [DRAFT],
+      proposals: [{ ...PROPOSAL, state: "applied" }],
+    });
+    expect((await s.view(id)).chat.confirming).toEqual([]);
+    // The coordinator mended the draft: the owner's next press files it.
+    expect((await s.call("POST", draft)).statusCode).toBe(200);
+    expect(
+      (await s.events(id)).filter((event) => event.type === "draft.confirmed"),
+    ).toHaveLength(1);
+    expect((await s.view(id)).chat.confirming).toMatchObject([
+      { kind: "draft", id: "d-1" },
+    ]);
+  });
+
   it("queues a confirmed proposal for the engine, and only a proposed one", async () => {
     const s = setup();
     const id = await s.create({ proposals: [PROPOSAL] });
