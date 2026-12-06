@@ -1312,6 +1312,13 @@ half of it the owner's own setup):
   (`mainRed`, after `main-red`) has no session by design. While the installed engine is
   behind main's and starts no session (i98), nothing is noted or held and earlier notes clear: a
   refused launch is in `engine-held.json`, and the reconcile that installs the engine launches it.
+  These by-design reasons are one table, `NO_SESSION_BY_DESIGN` in `no-session-reasons.mjs`
+  (`engine-behind`, `verify-run`, `main-red`; issue #251), and the check takes its exemptions
+  only from it: an item an entry applies to is neither noted nor held. A new by-design reason is
+  added to that table, with its fixture (the reason on, and off) in `no-session-reasons.test.mjs`,
+  which fails an entry that has none. Each path in `launch.mjs` that starts no session on purpose
+  names its entry (`noSessionByDesign("<name>")` on its line or the three before), and the same
+  test fails a path that doesn't.
   Items the beat itself moved or launched wait for the next beat. Where `ps` can't run (a sandbox), a recorded session whose
   process is there counts as live.
 - **A bounced builder resumes when it can.** When a builder is launched again for the same item
