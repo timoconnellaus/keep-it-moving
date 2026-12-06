@@ -29,7 +29,19 @@ export const CHAT_TABLE = `
     delivered TEXT, delivered_at TEXT
   );
   CREATE INDEX IF NOT EXISTS factory_chat_factory ON factory_chat(factory_id, id);
+  CREATE TABLE IF NOT EXISTS factory_chat_confirms (
+    factory_id TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
+    event_id INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (factory_id, kind, target)
+  );
 `;
+
+/** The owner's last confirm of a draft or a proposal, and the event it queued. */
+export interface ChatConfirm {
+  kind: "draft" | "proposal";
+  target: string;
+  event: number;
+  at: string;
+}
 
 const now = () => new Date().toISOString();
 const optional = (value: unknown) =>
@@ -44,6 +56,13 @@ const entry = (row: Row): FactoryChatEntry => ({
   item: optional(row.item),
   session: optional(row.session),
   delivered: optional(row.delivered) as FactoryChatEntry["delivered"],
+});
+
+const confirmOf = (row: Row): ChatConfirm => ({
+  kind: row.kind === "proposal" ? "proposal" : "draft",
+  target: String(row.target),
+  event: Number(row.event_id),
+  at: String(row.at),
 });
 
 export class ChatStore {
@@ -139,7 +158,58 @@ export class ChatStore {
     );
   }
 
+  /** The owner's last confirm of a draft or a proposal, if any. */
+  confirm(
+    factory: string,
+    kind: ChatConfirm["kind"],
+    target: string,
+  ): ChatConfirm | null {
+    const row = first(
+      this.sql,
+      "SELECT * FROM factory_chat_confirms WHERE factory_id = ? AND kind = ? AND target = ?",
+      factory,
+      kind,
+      target,
+    );
+    return row ? confirmOf(row) : null;
+  }
+
+  /** Every confirm the owner made, newest first. */
+  confirms(factory: string): ChatConfirm[] {
+    return this.sql
+      .all(
+        "SELECT * FROM factory_chat_confirms WHERE factory_id = ? ORDER BY at DESC",
+        factory,
+      )
+      .map(confirmOf);
+  }
+
+  /** Keeps the owner's confirm, in place of an earlier one of the same. */
+  confirmed(factory: string, confirm: ChatConfirm): void {
+    this.sql.all(
+      `INSERT INTO factory_chat_confirms (factory_id, kind, target, event_id, at)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT(factory_id, kind, target)
+       DO UPDATE SET event_id = excluded.event_id, at = excluded.at`,
+      factory,
+      confirm.kind,
+      confirm.target,
+      confirm.event,
+      confirm.at,
+    );
+    // Drafts and proposals are capped in the snapshot (100 each): so are confirms.
+    this.sql.all(
+      `DELETE FROM factory_chat_confirms WHERE factory_id = ? AND rowid IN (
+         SELECT rowid FROM factory_chat_confirms WHERE factory_id = ? ORDER BY at DESC LIMIT -1 OFFSET 200)`,
+      factory,
+      factory,
+    );
+  }
+
   deleteAll(factory: string): void {
     this.sql.all("DELETE FROM factory_chat WHERE factory_id = ?", factory);
+    this.sql.all(
+      "DELETE FROM factory_chat_confirms WHERE factory_id = ?",
+      factory,
+    );
   }
 }

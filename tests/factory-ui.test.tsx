@@ -623,6 +623,7 @@ describe("small things the pages read", () => {
       factory: "abc",
       gate: "g1",
     });
+    expect(parseRoute("/f/abc/chat")).toEqual({ page: "chat", factory: "abc" });
     expect(parseRoute("/f/abc/nope")).toBeNull();
     expect(parseRoute("/s/abc")).toBeNull();
   });

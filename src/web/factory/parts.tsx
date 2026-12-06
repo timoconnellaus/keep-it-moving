@@ -14,6 +14,7 @@ import { Logo } from "../Logo.js";
 import { NotifyToggle } from "../Notify.js";
 import { ProjectChip, relativeTime } from "../overview.js";
 import {
+  chatUrl,
   deployView,
   factoryUrl,
   itemUrl,
@@ -30,6 +31,7 @@ import {
   stagesUrl,
   stepsBuiltWords,
   undoLeft,
+  waitingCount,
 } from "./logic.js";
 import { send, sealText, useNow, type FactoryPage } from "./useFactory.js";
 
@@ -135,6 +137,8 @@ export function Shell({
   title,
   crumbs,
   children,
+  views,
+  className,
 }: {
   page: FactoryPage;
   /** The browser tab's title. */
@@ -142,6 +146,10 @@ export function Shell({
   /** After the project: the last one is this page. */
   crumbs: Crumb[];
   children: (view: FactoryView) => ReactNode;
+  /** On the floor and the chat: the switch between them, this one on. */
+  views?: "floor" | "chat";
+  /** A class on the page, for one that lays the window out its own way. */
+  className?: string;
 }) {
   const { view, problem, gone } = page;
   const keys = useEncryption();
@@ -152,7 +160,7 @@ export function Shell({
   return (
     <div
       // Every factory page fills the window, as the floor does (owner, 2026-12-05).
-      className="home-page factory-full"
+      className={`home-page factory-full${className ? ` ${className}` : ""}`}
     >
       <header className="top-bar has-crumbs">
         <a href="/" className="top-bar-brand" aria-label="Keep it moving: home">
@@ -179,6 +187,7 @@ export function Shell({
           </nav>
         )}
         <span className="spacer" />
+        {view && views && <ViewSwitch view={view} on={views} />}
         <NotifyToggle />
         <Account />
       </header>
@@ -202,6 +211,33 @@ export function Shell({
       </main>
       <EncryptionDialogHost />
     </div>
+  );
+}
+
+/** The top bar's switch: the floor, what waits for the owner on it, and the chat. */
+function ViewSwitch({ view, on }: { view: FactoryView; on: "floor" | "chat" }) {
+  const mine = waitingCount(view);
+  return (
+    <nav className="seg view-switch" aria-label="Factory views">
+      <a
+        href={factoryUrl(view.id)}
+        className={on === "floor" ? "on" : ""}
+        {...(on === "floor" ? { "aria-current": "page" as const } : {})}
+      >
+        Floor
+      </a>
+      <a href={`${factoryUrl(view.id)}#st-waiting`} className="view-turn">
+        Your turn
+        {mine > 0 && <span className="view-count">{mine}</span>}
+      </a>
+      <a
+        href={chatUrl(view.id)}
+        className={on === "chat" ? "on" : ""}
+        {...(on === "chat" ? { "aria-current": "page" as const } : {})}
+      >
+        Chat
+      </a>
+    </nav>
   );
 }
 
