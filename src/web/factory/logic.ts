@@ -5,6 +5,7 @@ import type {
   FactoryGate,
   FactoryItem,
   FactoryKinds,
+  FactoryRetro,
   FactorySnapshot,
   FactoryStage,
   FactorySummary,
@@ -334,6 +335,26 @@ export function itemBadge(
   if (state === "done" && item.pr?.state === "merged")
     return { label: "Merged", className: "state-ok" };
   return { label: station?.label ?? "Queued", className: "state-done" };
+}
+
+/**
+ * How a retro's filed issue is getting on, in words: "#301 at Build" (its
+ * station's label), "#301 merged", or "#301 not on the line: <why>". Null
+ * with no issue filed.
+ */
+export function retroFollowed(
+  retro: FactoryRetro,
+  stations: Pick<Station, "id" | "label">[],
+): string | null {
+  const followed = retro.followed;
+  if (!retro.issue || !followed) return null;
+  const issue = `#${retro.issue}`;
+  if (followed.state === "merged") return `${issue} merged`;
+  if (followed.state === "line") {
+    const label = stations.find((s) => s.id === followed.station)?.label;
+    return label ? `${issue} at ${label}` : `${issue} on the line`;
+  }
+  return `${issue} not on the line: ${followed.reason ?? "not added yet"}`;
 }
 
 /** How many items wait for the owner (an item can wait twice: once counted). */

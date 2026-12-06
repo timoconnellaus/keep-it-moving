@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import type {
   FactoryItem,
   FactoryKinds,
+  FactoryRetro,
   FactoryView,
 } from "../../shared/factory.js";
 import {
@@ -24,7 +25,9 @@ import {
   stageStepOf,
   stageUrl,
   foldDetail,
+  retroFollowed,
   type HistoryEvent,
+  type Station,
   type HistoryFilter,
 } from "./logic.js";
 import {
@@ -105,6 +108,9 @@ export function ItemView({
   const now = useNow(60_000, Boolean(item.startedAt && !item.finishedAt));
   const duration = itemDuration(item, now);
   const [filter, setFilter] = useState<HistoryFilter>("all");
+  // An item with a retro has two views: its history, and its retro.
+  const [tab, setTab] = useState<"history" | "retro">("history");
+  const shownTab = item.retro ? tab : "history";
   const shown = item.history.filter((event) => historyMatches(event, filter));
   // The stations it passes through, and the resting place it is in, if any.
   const here = state.stations.findIndex(
@@ -130,6 +136,62 @@ export function ItemView({
     state.stations.find((station) => station.id === id)?.label;
 
   let day = "";
+  const historyCard = (
+    <section
+      className={item.retro ? "history-panel" : "card history"}
+      aria-label="History"
+    >
+      <div className="history-head">
+        <h2>History</h2>
+        <span className="hint">
+          {shown.length === item.history.length
+            ? `${item.history.length} event${item.history.length === 1 ? "" : "s"}`
+            : `${shown.length} of ${item.history.length} events`}{" "}
+          · oldest first
+        </span>
+        <span className="spacer" />
+        <div className="seg" role="group" aria-label="Show">
+          {FILTERS.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={filter === value ? "on" : ""}
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {shown.length === 0 ? (
+        <p className="history-none">
+          {item.history.length === 0
+            ? "Nothing has happened to this item yet."
+            : filter === "yours"
+              ? "You haven't decided anything on this item."
+              : "Nothing has failed on this item."}
+        </p>
+      ) : (
+        <ol className="timeline">
+          {shown.map((event, index) => {
+            const heading = dayOf(event.at);
+            const first = heading !== day;
+            day = heading;
+            return (
+              <Event
+                key={`${event.at}-${index}`}
+                view={view}
+                event={event}
+                day={first ? heading : null}
+                station={stationLabel(event.station)}
+              />
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
   return (
     <>
       <GateHead
@@ -190,57 +252,24 @@ export function ItemView({
       </ol>
 
       <div className="item-grid">
-        <section className="card history" aria-label="History">
-          <div className="history-head">
-            <h2>History</h2>
-            <span className="hint">
-              {shown.length === item.history.length
-                ? `${item.history.length} event${item.history.length === 1 ? "" : "s"}`
-                : `${shown.length} of ${item.history.length} events`}{" "}
-              · oldest first
-            </span>
-            <span className="spacer" />
-            <div className="seg" role="group" aria-label="Show">
-              {FILTERS.map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={filter === value ? "on" : ""}
-                  aria-pressed={filter === value}
-                  onClick={() => setFilter(value)}
-                >
-                  {label}
-                </button>
-              ))}
+        {item.retro ? (
+          <div className="card history">
+            <ItemTabs tab={shownTab} onChoose={setTab} />
+            <div
+              role="tabpanel"
+              id={`item-panel-${shownTab}`}
+              aria-labelledby={`item-tab-${shownTab}`}
+            >
+              {shownTab === "retro" ? (
+                <RetroPanel retro={item.retro} stations={state.stations} />
+              ) : (
+                historyCard
+              )}
             </div>
           </div>
-          {shown.length === 0 ? (
-            <p className="history-none">
-              {item.history.length === 0
-                ? "Nothing has happened to this item yet."
-                : filter === "yours"
-                  ? "You haven't decided anything on this item."
-                  : "Nothing has failed on this item."}
-            </p>
-          ) : (
-            <ol className="timeline">
-              {shown.map((event, index) => {
-                const heading = dayOf(event.at);
-                const first = heading !== day;
-                day = heading;
-                return (
-                  <Event
-                    key={`${event.at}-${index}`}
-                    view={view}
-                    event={event}
-                    day={first ? heading : null}
-                    station={stationLabel(event.station)}
-                  />
-                );
-              })}
-            </ol>
-          )}
-        </section>
+        ) : (
+          historyCard
+        )}
         <aside className="item-aside">
           <section className="card facts" aria-label="Summary">
             <h2 className="eyebrow">Summary</h2>
@@ -356,6 +385,128 @@ export function ItemView({
         </aside>
       </div>
     </>
+  );
+}
+
+const ITEM_TABS = [
+  ["history", "History"],
+  ["retro", "Retro"],
+] as const;
+
+// The item page's views, when it has a retro: History and Retro.
+function ItemTabs({
+  tab,
+  onChoose,
+}: {
+  tab: "history" | "retro";
+  onChoose: (tab: "history" | "retro") => void;
+}) {
+  return (
+    <div className="tabs item-tabs" role="tablist" aria-label="Item views">
+      {ITEM_TABS.map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          id={`item-tab-${key}`}
+          aria-selected={key === tab}
+          aria-controls={`item-panel-${key}`}
+          tabIndex={key === tab ? 0 : -1}
+          className={key === tab ? "on" : ""}
+          onClick={() => onChoose(key)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            const next: "history" | "retro" =
+              key === "history" ? "retro" : "history";
+            onChoose(next);
+            document.getElementById(`item-tab-${next}`)?.focus();
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// What went wrong on the item, and once its retro is recorded: the cause,
+// the fix, the issue it filed and how that issue is getting on.
+function RetroPanel({
+  retro,
+  stations,
+}: {
+  retro: FactoryRetro;
+  stations: Station[];
+}) {
+  const href = retro.url ? safeHref(retro.url) : null;
+  const followed = retroFollowed(retro, stations);
+  return (
+    <div className="retro-panel">
+      <h2>Retro</h2>
+      <section aria-label="What went wrong">
+        <h3 className="eyebrow">What went wrong</h3>
+        {retro.troubles.length ? (
+          <ul className="retro-troubles">
+            {retro.troubles.map((trouble, index) => (
+              <li key={index}>{trouble}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hint">Nothing was noted.</p>
+        )}
+      </section>
+      {retro.cause === null ? (
+        <p className="retro-pending">
+          The retro is looking at what went wrong. The item is done once it
+          records its findings.
+        </p>
+      ) : (
+        <dl className="retro-facts">
+          <div>
+            <dt>Cause</dt>
+            <dd>{retro.cause}</dd>
+          </div>
+          {retro.fix && (
+            <div>
+              <dt>Fix</dt>
+              <dd>{retro.fix}</dd>
+            </div>
+          )}
+          {retro.issue && (
+            <div>
+              <dt>Fix issue</dt>
+              <dd>
+                {href ? (
+                  <a
+                    className="pr-link"
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    #{retro.issue} <OutIcon />
+                    <span className="sr"> (opens in a new tab)</span>
+                  </a>
+                ) : (
+                  `#${retro.issue}`
+                )}
+              </dd>
+            </div>
+          )}
+          {followed && (
+            <div>
+              <dt>Progress</dt>
+              <dd>{followed}</dd>
+            </div>
+          )}
+          {!retro.action && (
+            <div>
+              <dt>Follow-up</dt>
+              <dd>Recorded with no fix filed</dd>
+            </div>
+          )}
+        </dl>
+      )}
+    </div>
   );
 }
 

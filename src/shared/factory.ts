@@ -114,9 +114,13 @@ function schemas(text: Text) {
       number: z.number().int().positive(),
     }),
   ]);
-  // The quick retro's verdict on an item, once it has one.
+  // An item's retro (the Retro station, after Merge): what went wrong, and
+  // once recorded its verdict, the issue it filed and how that issue is
+  // getting on. Null `cause` until recorded; an older engine's retro has no
+  // `troubles`, `url` or `followed`.
   const retro = z.object({
-    cause: text(200),
+    troubles: z.array(text(200)).max(50).default([]),
+    cause: text(200).nullable().default(null),
     issue: z.number().int().positive().nullable().default(null),
     fix: text(1_000).nullable().default(null),
     action: action.nullable().default(null),
@@ -125,6 +129,18 @@ function schemas(text: Text) {
       .object({
         at: IsoSchema,
         change: z.number().int().positive().nullable().default(null),
+      })
+      .nullable()
+      .default(null),
+    // The filed issue's page on GitHub.
+    url: text(2_000).nullable().default(null),
+    // The filed issue's own item: on the line (at `station`), merged, or not
+    // on the line (`reason` says why). Null with no issue.
+    followed: z
+      .object({
+        state: z.enum(["line", "off", "merged"]),
+        station: FactoryIdSchema.nullable().default(null),
+        reason: text(1_000).nullable().default(null),
       })
       .nullable()
       .default(null),
