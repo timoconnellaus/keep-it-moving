@@ -36,6 +36,17 @@ export function sh(cmd, args, opts = {}) {
   });
 }
 
+// A commit the factory makes (a merge of main, the adopted scenarios) needs a name: the
+// workspace's own, or the factory's when it has none.
+export function identity(cwd) {
+  try {
+    if (sh("git", ["config", "user.email"], { cwd }).trim()) return [];
+  } catch {
+    // Not set.
+  }
+  return ["-c", "user.name=factory", "-c", "user.email=factory@localhost"];
+}
+
 // gh, on the project's repository whatever folder it runs in: `gh issue list ...` and the like.
 export const gh = (args, opts) =>
   sh("gh", [...args.slice(0, 2), "--repo", P.repo, ...args.slice(2)], opts);
