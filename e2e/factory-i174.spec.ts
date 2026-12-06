@@ -8,7 +8,10 @@ import { kim, STATE } from "./helpers.js";
 // `factories[]`) as its own region, named by the factory's name, with its stations, the items at
 // them, its number at a time (a control of its own) and how many are working. What waits for the
 // owner comes first, across factories, naming the item's factory. A project with one factory
-// looks as it does today. A factory of its own for each run, so the example factory stays as it is.
+// looks as it does today. One factory of kim's for the whole file, kept across runs and retries
+// (the hub hands back a project's existing factory), so the suite's shared workspace stays within
+// its cap; each run first puts back what an earlier run left (the owner's number for fast, the
+// engine's unread events). The example factory stays as it is.
 
 const LABELS: Record<string, string> = {
   queued: "Queued",
@@ -65,12 +68,12 @@ interface Item {
   waiting?: object;
 }
 
-function project(name: string) {
-  // Its own factory per run (desktop, phone, each retry): the hub hands back a project's existing
-  // factory, and an earlier run's request would still be waiting on it.
-  const run = `${name}-${test.info().project.name}-${test.info().retry}-${Date.now()}`;
-  const factory = kim("factory", "create", "--project", `E2E i174 ${run}`);
-  const dir = join(STATE, `i174-${run}`);
+function project() {
+  const factory = kim("factory", "create", "--project", "E2E i174");
+  const dir = join(
+    STATE,
+    `i174-${test.info().project.name}-${test.info().retry}-${Date.now()}`,
+  );
   mkdirSync(dir, { recursive: true });
   let n = 0;
   // Pushes the engine's snapshot: the project's factories and its items.
@@ -120,7 +123,18 @@ function project(name: string) {
       .map((e) => e.payload);
   };
   const path = new URL(factory.url as string).pathname;
-  return { push, sent, path };
+  // What an earlier run left: the owner's number for fast (back to the snapshot's 2, so nothing is
+  // pending) and the events the engine hasn't read (read and acknowledged here).
+  const reset = async (page: Page) => {
+    const res = await page.request.post(
+      `/api/browser/factories/${factory.id}/parallel`,
+      { data: { to: 2, factory: "fast" } },
+    );
+    expect(res.ok()).toBe(true);
+    sent();
+    sent();
+  };
+  return { push, sent, reset, path };
 }
 
 const region = (page: Page, name: string) =>
@@ -157,7 +171,7 @@ test(
   "the floor shows each of the project's factories",
   { tag: "@phone" },
   async ({ page }) => {
-    const p = project("two");
+    const p = project();
     const factories = (fastParallel = 2, mainParallel = 4): Factory[] => [
       {
         id: "main",
@@ -198,7 +212,7 @@ test(
       "Example 1: a project with factories main and fast: the floor shows both, each with its own stations, the items at them, its number at a time and how many are working",
       async () => {
         p.push(factories(), items);
-        p.sent();
+        await p.reset(page);
         await page.goto(p.path);
         await expect(main).toBeVisible();
         await expect(fast).toBeVisible();
@@ -305,8 +319,8 @@ test(
       page,
       "Example 2: a project with one factory: the floor looks as it does today, with no factory heading",
       async () => {
-        const one = project("one");
-        one.push(
+        // The same factory of kim's, its engine now sending one factory.
+        p.push(
           [
             {
               id: "main",
@@ -318,7 +332,7 @@ test(
           ],
           [{ id: "i9", title: LONE_ITEM, station: "build", factory: "main" }],
         );
-        await page.goto(one.path);
+        await page.goto(p.path);
         const line = page.getByRole("region", { name: "The line" });
         await expect(line).toContainText("3 at a time");
         await expect(line.getByLabel("At a time")).toHaveValue("3");
