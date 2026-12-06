@@ -405,7 +405,14 @@ const KNOWN: string[][] = (
   ) as { match: string[] }[]
 ).map((k) => k.match);
 
-export async function checkScene(page: Page, example: string, n: number) {
+// `start`: seconds from the start of the page's recording to the scene's (a walkthrough's; see
+// factory-scene.ts), written to the scene's file so the walkthrough can be cut to its first scene.
+export async function checkScene(
+  page: Page,
+  example: string,
+  n: number,
+  start?: number,
+) {
   const info = test.info();
   // Check the screen as the person ends up seeing it, not while it loads.
   await page.waitForLoadState("networkidle").catch(() => {});
@@ -522,7 +529,7 @@ export async function checkScene(page: Page, example: string, n: number) {
   writeFileSync(info.outputPath(`${base}.txt`), `${example}\n\n${text}`);
   writeFileSync(
     info.outputPath(`${base}.json`),
-    JSON.stringify({ example, width, findings, known }, null, 2),
+    JSON.stringify({ example, width, start, findings, known }, null, 2),
   );
   await page.evaluate(() => {
     const el = document.getElementById("factory-caption");
