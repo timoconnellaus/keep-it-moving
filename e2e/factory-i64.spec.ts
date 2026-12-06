@@ -430,9 +430,12 @@ test(
         expect(b.width).toBeGreaterThan(width * 0.8);
         expect(Math.abs(a.x - b.x)).toBeLessThan(2);
         expect(b.y).toBeGreaterThanOrEqual(a.y + a.height - 1);
-        const field = (await comment(here).boundingBox())!;
+        // Read both boxes at the same scroll position: Send may need
+        // scrolling to, and a box read before the scroll is in other
+        // coordinates.
         await send(here).scrollIntoViewIfNeeded();
         await expect(send(here)).toBeInViewport();
+        const field = (await comment(here).boundingBox())!;
         const button = (await send(here).boundingBox())!;
         expect(button.y).toBeGreaterThanOrEqual(field.y + field.height - 1);
       },
