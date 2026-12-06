@@ -1,6 +1,6 @@
 // The commands that move an item: start, launch, event.
 
-import { stationsOf } from "./factories.mjs";
+import { defaultFactoryOf, stationsOf } from "./factories.mjs";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { factoryIssue, watchCi } from "./bot.mjs";
@@ -489,6 +489,15 @@ export const itemCommands = {
       );
       detail = `waits on #${m}${detail ? `: ${detail}` : ""}`;
     }
+    // The contract sends an item back to be routed (issue #173): to the project's default factory,
+    // with the reason it isn't this factory's. The station is checked first.
+    if (type === "reroute") {
+      apply(item, { type, detail: "-", to: defaultFactoryOf(P) });
+      if (!detail)
+        throw new TransitionError(
+          "reroute needs --detail: why the item isn't this factory's",
+        );
+    }
     const round = type === "mockup-ready" ? mockupRoundOf(item) : null;
     const args = {
       type,
@@ -511,6 +520,7 @@ export const itemCommands = {
       fixRounds: P.ci.fixRounds,
       stations: stationsOf(P, item),
       mergedMain,
+      to: type === "reroute" ? defaultFactoryOf(P) : undefined,
     };
     // A transition the machine refuses is refused before the checks run.
     apply(item, args);
