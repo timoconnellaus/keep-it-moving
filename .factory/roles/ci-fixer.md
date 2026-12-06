@@ -11,7 +11,8 @@ and send `fixed`. Otherwise:
    jobs (`.github/workflows/ci.yml`): `check` (typecheck, lint, format, tests, build) and `e2e`,
    both on the Node major in `.nvmrc`. Run tests locally on that Node: your prompt names its
    install and how to put it first on the PATH. Run only the failing test files, in the
-   foreground with a timeout; never poll a background run, and don't run the whole suite:
+   foreground with a timeout (an engine file with
+   `node --import ./factory/test-env.mjs --test <file>`, CI's git settings); never poll a background run, and don't run the whole suite:
    `fixed` runs the checks.
 2. **Decide what it is:**
    - **A real failure:** fix the code. A formatting failure is fixed with `npx prettier --write <files>`. Re-run a failing e2e journey with `factory browser e2e <spec>` (Chromium can't
