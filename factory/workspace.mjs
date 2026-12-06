@@ -127,19 +127,27 @@ export function cleanUp(item) {
 
 // The quick retro after an item that had trouble (the project's roles/retro.md, "After an item").
 // It runs in one standing workspace on main, kept for retros, since the item's own is removed.
-export function retroWorkspace(s) {
-  if (s.retroWorktree && existsSync(s.retroWorktree)) {
+export const retroWorkspace = (s) =>
+  standingWorkspace(s.retroWorktree, "retro");
+
+// The coordinator behind kim's chat (README, "The chat and the coordinator") runs in a standing
+// workspace of its own on main, kept between its sessions with its memory file in it.
+export const coordinatorWorkspace = (s) =>
+  standingWorkspace(s.coordinatorWorktree, "coordinator");
+
+// A standing workspace (`factory-<name>` on branch factory/<name>): the one it had, brought to
+// origin/main, or a new one.
+function standingWorkspace(had, name) {
+  if (had && existsSync(had)) {
     try {
-      sh("git", ["fetch", "--quiet", "origin", P.mainBranch], {
-        cwd: s.retroWorktree,
-      });
+      sh("git", ["fetch", "--quiet", "origin", P.mainBranch], { cwd: had });
       sh("git", ["checkout", "--quiet", "--detach", `origin/${P.mainBranch}`], {
-        cwd: s.retroWorktree,
+        cwd: had,
       });
     } catch {
-      // A stale checkout still holds the docs the retro reads.
+      // A stale checkout still holds the docs it reads.
     }
-    return s.retroWorktree;
+    return had;
   }
   const out = JSON.parse(
     sh("orca", [
@@ -148,9 +156,9 @@ export function retroWorkspace(s) {
       "--repo",
       `path:${repoRoot()}`,
       "--name",
-      "factory-retro",
+      `factory-${name}`,
       "--branch",
-      "factory/retro",
+      `factory/${name}`,
       "--base-branch",
       `origin/${P.mainBranch}`,
       "--no-parent",
@@ -160,9 +168,29 @@ export function retroWorkspace(s) {
   const path = findPath(out);
   if (!path)
     throw new Error(
-      "orca worktree create returned no path for the retro workspace",
+      `orca worktree create returned no path for the ${name} workspace`,
     );
   return path;
+}
+
+// The coordinator's memory file: in its workspace (never committed), kept in the factory's
+// shared folder too, so a new workspace starts with it. Returns its text ("" with none yet).
+export const COORDINATOR_MEMORY = join(".factory", "coordinator", "memory.md");
+export function coordinatorMemory(worktree) {
+  const here = join(worktree, COORDINATOR_MEMORY);
+  const kept = join(shared(), "coordinator", "memory.md");
+  try {
+    mkdirSync(dirname(here), { recursive: true });
+    if (existsSync(here)) {
+      mkdirSync(dirname(kept), { recursive: true });
+      writeFileSync(kept, readFileSync(here, "utf8"));
+    } else if (existsSync(kept))
+      writeFileSync(here, readFileSync(kept, "utf8"));
+    else writeFileSync(here, "# The coordinator's memory\n");
+    return readFileSync(here, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 // Orca knows the repository by its main checkout, not by any worktree of it.
@@ -268,9 +296,11 @@ export function guardWorkspace(worktree, { role: r, id } = {}) {
     .split("\n")
     .map((l) => (l === ".factory/" ? ".factory/mockup/" : l))
     .join("\n");
-  const add = [".claude/settings.local.json", ".factory/mockup/"].filter(
-    (l) => !lines.split("\n").includes(l),
-  );
+  const add = [
+    ".claude/settings.local.json",
+    ".factory/mockup/",
+    ".factory/coordinator/",
+  ].filter((l) => !lines.split("\n").includes(l));
   const next = add.length ? `${lines}\n${add.join("\n")}\n` : lines;
   if (!existsSync(exclude) || next !== readFileSync(exclude, "utf8")) {
     mkdirSync(dirname(exclude), { recursive: true });

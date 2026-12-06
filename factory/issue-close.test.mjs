@@ -183,6 +183,8 @@ function project({ source, body, issues = {} }) {
             .split("\n")
             .map((l) => JSON.parse(l))
             .filter((a) => a[0] === "issue" || a[0] === "api")
+            // The doctor's read of the open factory-fix issues (every beat) is not this test's.
+            .filter((a) => !(a[1] === "list" && a.includes("factory-fix")))
         : [],
     offline: (on) =>
       on

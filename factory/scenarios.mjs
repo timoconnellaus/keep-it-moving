@@ -77,6 +77,37 @@ export function targetProblem(manifest, id) {
   return `every scenario's file name carries the item's id as factory-${id} (as tests/factory-${id}.test.ts), so a scenario never overwrites a file of the builder's: rename ${bad.map((f) => f.to).join(", ")} in the manifest`;
 }
 
+// Whether a test file's source writes its own gh or orca program (issue #238), as
+// `writeFileSync(join(bin, "gh"), "#!/bin/sh\n…")`, a `script(bin, "orca", …)` helper, or a
+// `["gh", FAKE]` pair or a loop over the names: a shebang written, beside a file named gh or orca.
+// The engine's tests share one fake of each instead (factory/test-fakes.mjs, fakeTools).
+const STUB_NAME = [
+  /join\([^()]*,\s*["'`](gh|orca)["'`]\s*\)/,
+  /\(\s*[\w.]*(bin|dir|stub|fake)\w*\s*,\s*["'`](gh|orca)["'`]/i,
+  /\[\s*["'`](gh|orca)["'`]\s*,\s*[`A-Za-z_$]/,
+  /for\s*\(\s*const\s+\w+\s+of\s+\[[^\]]*["'`](gh|orca)["'`]/,
+  /\$\{\s*\w+\s*\}\/(gh|orca)["'`]/,
+];
+export const writesOwnStub = (source) =>
+  /#!/.test(source) &&
+  /write(File)?(Sync)?\(/.test(source) &&
+  STUB_NAME.some((re) => re.test(source));
+
+// An adopted scenario's file name carries its item's id, as factory-i48.test.mjs.
+export const isAdoptedScenario = (name) => /factory-[a-z]\d/.test(name);
+
+// The scenario files bound for the engine's own tests (factory/….test.mjs) that write their own
+// gh or orca program, as a sentence for the contract; null when none does.
+export function engineStubProblem(manifest, id) {
+  const bad = (manifest?.files ?? []).filter((f) => {
+    if (!/^factory\/.+\.test\.mjs$/.test(String(f.to))) return false;
+    const file = join(paths.scenarios(id), f.from);
+    return existsSync(file) && writesOwnStub(readFileSync(file, "utf8"));
+  });
+  if (!bad.length) return null;
+  return `${bad.map((f) => f.to).join(", ")} ${bad.length > 1 ? "write their" : "writes its"} own gh or orca program: use fakeTools from factory/test-fakes.mjs (the one fake gh and orca every engine test shares, which answers every call the engine makes and logs it), or itemAt, whose items already run with it`;
+}
+
 // The interface the examples assume (i63; Composable OS s89-5, whose scenarios called party.add and
 // party.list, names the builder never saw). The contract writes it beside the manifest, as
 // <home>/scenarios/<item>/interface.md: the operations, routes, components or commands the examples
@@ -616,6 +647,30 @@ const NODE_FRAME = new RegExp(
 // Walkthroughs are uploaded for the owner to watch, so each is made small first: H.264 at most
 // 960 wide, 10 frames a second, no sound, and clips under 2 seconds dropped. App screens are
 // mostly still, so a minute is about 200 KB. Without ffmpeg the recordings stay as they are.
+// A walkthrough starts on its first scene, not on the sign-in and loading before it: each scene's
+// file (`scene-<n>-<width>.json`, written by e2e/factory-scene.ts) holds its `start`, seconds from
+// the page's recording, and every video in a folder (one folder per test and width) is cut at the
+// earliest start among that folder's scene files, when it is half a second or more.
+export function videoCut(folder) {
+  let files;
+  try {
+    files = readdirSync(folder).filter((f) => /^scene-.*\.json$/.test(f));
+  } catch {
+    return 0;
+  }
+  let cut = Infinity;
+  for (const f of files) {
+    try {
+      const start = JSON.parse(readFileSync(join(folder, f), "utf8"))?.start;
+      if (typeof start === "number" && Number.isFinite(start) && start >= 0)
+        cut = Math.min(cut, start);
+    } catch {
+      // An unreadable scene file names no start.
+    }
+  }
+  return cut !== Infinity && cut >= 0.5 ? cut : 0;
+}
+
 export function shrinkVideos(dir, log) {
   if (!existsSync(dir)) return;
   const webms = readdirSync(dir, { recursive: true })
@@ -624,12 +679,15 @@ export function shrinkVideos(dir, log) {
   for (const f of webms) {
     const from = join(dir, f);
     const to = from.replace(/\.webm$/, ".mp4");
+    const cut = videoCut(dirname(from));
     const r = spawnSync(
       "ffmpeg",
       [
         "-y",
         "-loglevel",
         "error",
+        // Before -i while re-encoding, the seek is accurate: the first frame is the scene's.
+        ...(cut ? ["-ss", cut.toFixed(3)] : []),
         "-i",
         from,
         "-vf",

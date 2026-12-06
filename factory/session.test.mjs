@@ -333,6 +333,57 @@ test("the standing retro workspace's chats run lean too, recorded under retro, n
   assert.equal(settingsOf(r.args).promptCacheTtl, "5m");
 });
 
+test("the coordinator's chats go through kim's relay as the coordinator, resuming the session its fresh launch names (kim #312)", () => {
+  const s = {
+    kim: { id: "fac" },
+    items: {},
+    coordinatorWorktree: "/w/coordinator",
+  };
+  const launch =
+    (extra = {}) =>
+    () => ({
+      role: "coordinator",
+      at: new Date(Date.now() - 60_000).toISOString(),
+      resume: "chat-session",
+      ...extra,
+    });
+  const r = sessionCommand(s, {
+    cwd: "/w/coordinator",
+    argv: ORCA,
+    real,
+    launches: launch(),
+  });
+  assert.equal(r.command, "kim");
+  assert.deepEqual(r.args.slice(0, 9), [
+    "factory",
+    "relay",
+    "fac",
+    "--item",
+    "coordinator",
+    "--role",
+    "coordinator",
+    "--title",
+    "Coordinator",
+  ]);
+  assert.equal(r.relayed, true);
+  assert.equal(r.record.item, "coordinator");
+  assert.ok(r.lean.includes("--resume=chat-session"));
+  // A stale launch starts fresh; a factory not on kim runs the chat plainly.
+  const stale = sessionCommand(s, {
+    cwd: "/w/coordinator",
+    argv: ORCA,
+    real,
+    launches: launch({ at: new Date(Date.now() - 3_600_000).toISOString() }),
+  });
+  assert.ok(!stale.lean.some((a) => a.startsWith("--resume=chat")));
+  const plain = sessionCommand(
+    { ...s, kim: null },
+    { cwd: "/w/coordinator", argv: ORCA, real, launches: launch() },
+  );
+  assert.equal(plain.command, real);
+  assert.equal(plain.relayed, false);
+});
+
 test("the builder's advisor goes in as --advisor, only from the factory's launch: never the owner's own", () => {
   const advisorOf = (args) => {
     const i = args.indexOf("--advisor");

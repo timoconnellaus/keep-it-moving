@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -20,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newItem } from "./machine.mjs";
-import { withExamples } from "./test-helpers.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const git = (cwd, ...args) =>
@@ -94,30 +93,9 @@ function setup({ engine = true } = {}) {
     engine ? { "factory/check.mjs": check(0, 0) } : {},
     "first",
   );
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  writeFileSync(
-    join(bin, "gh"),
-    `#!${process.execPath}
-const a = process.argv.slice(2);
-if (a[0] === "api" && a[1] === "graphql") {
-  console.log(JSON.stringify({ data: { repository: { issues: { nodes: [] }, issue: { number: 1, title: "", blockedBy: { nodes: [] } } } } }));
-} else if (a[0] === "issue" && a[1] === "view") {
-  const n = a.slice(2).find((x, k, all) => String(Number(x)) === x && all[k - 1] !== "--repo");
-  console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body: ${JSON.stringify(withExamples(""))}, labels: [{ name: "factory" }] }));
-} else console.log("[]");
-`,
-  );
-  chmodSync(join(bin, "gh"), 0o755);
-  const orcaLog = join(base, "orca.log");
-  const worktree = join(base, "workspace");
-  mkdirSync(worktree, { recursive: true });
-  git(worktree, "init", "-q", "-b", "factory/work");
-  writeFileSync(
-    join(bin, "orca"),
-    `#!/bin/sh\necho "$@" >> ${JSON.stringify(orcaLog)}\necho '{"path": ${JSON.stringify(worktree)}}'\n`,
-  );
-  chmodSync(join(bin, "orca"), 0o755);
+  // The one fake gh and orca (test-fakes.mjs): no blocked-by links, each issue open with five
+  // examples, and a new git workspace for each worktree create.
+  const fakes = fakeTools(base);
   mkdirSync(join(base, "state"), { recursive: true });
   const stateFile = join(base, "state", "state.json");
   writeFileSync(
@@ -135,7 +113,7 @@ if (a[0] === "api" && a[1] === "graphql") {
       ([k]) => !k.startsWith("FACTORY_") && !k.startsWith("npm_"),
     ),
   );
-  env.PATH = `${bin}:${process.env.PATH}`;
+  env.PATH = `${fakes.bin}:${process.env.PATH}`;
   env.FACTORY_ENGINE_HOME = join(base, "engine");
   env.FACTORY_COMMAND = join(base, "command", "factory");
   env.FACTORY_LAUNCH_AGENTS = join(base, "agents");
@@ -180,7 +158,11 @@ if (a[0] === "api" && a[1] === "graphql") {
       ? readFileSync(testLog, "utf8").split("\n").filter(Boolean)
       : [];
   const orcaCalls = () =>
-    existsSync(orcaLog) ? readFileSync(orcaLog, "utf8") : "";
+    fakes
+      .calls()
+      .filter((c) => c.tool === "orca")
+      .map((c) => `${c.args.join(" ")}\n`)
+      .join("");
   return {
     root,
     engineHome,

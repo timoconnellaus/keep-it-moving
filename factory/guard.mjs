@@ -168,6 +168,68 @@ export function slottedCall(command, run) {
   return `\`${hit.name}\` takes one of the machine's ${hit.slot} slots, shared by every session and project: run it as \`${form}\` (plainly, on its own), which waits for a free slot and runs it in this workspace.`;
 }
 
+// The coordinator behind kim's chat (README.md, "The chat and the coordinator") prepares and
+// the owner confirms: what is only the owner's is refused here, by the engine, whatever the
+// session's prompt says. `factory` refuses its own owner-only commands (chat.mjs,
+// coordinatorRefusal); this hook refuses the same through gh, kim and its settings.
+const COORDINATOR_SHELL = [
+  [
+    /\bgh\s+pr\s+merge\b/,
+    "The coordinator doesn't merge: the heartbeat merges what is verified and green.",
+  ],
+  [
+    /\bgh\s+pr\s+review\b[^\n]*--approve\b|\bgh\s+pr\s+review\b[^\n]*\s-a\b/,
+    "The coordinator doesn't approve a PR: a gate is the owner's, in kim.",
+  ],
+  [
+    /\bgh\s+(repo\s+(edit|delete|rename|archive|unarchive|deploy-key)|secret|variable|ruleset|auth|ssh-key|gpg-key)\b/,
+    "The coordinator doesn't change GitHub's settings, secrets or identity: those are the owner's.",
+  ],
+  [
+    /\bgh\s+issue\s+create\b/,
+    "A new item is a draft: `factory draft new ...`, which the engine files as an issue on the owner's confirm in kim.",
+  ],
+  [
+    /\bkim\s+(factory|login|logout|key|keys|account|cloud|token)\b/,
+    "The coordinator doesn't call kim: it talks to the owner in its replies, and the engine is the factory's link to kim.",
+  ],
+];
+export function coordinatorCall(input, factoryHome) {
+  const path =
+    input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? "";
+  if (WRITE_TOOLS.has(input.tool_name) && /(^|\/)\.claude\//.test(path))
+    return "The coordinator may not change its own Claude settings.";
+  const text = JSON.stringify(input.tool_input ?? {}).replace(/\/{2,}/g, "/");
+  const name = basename(factoryHome);
+  const homeRefs = [factoryHome, real(factoryHome), "FACTORY_HOME"];
+  if (name.startsWith(".") && name.length > 4) homeRefs.push(name);
+  if (
+    homeRefs.some((h) => text.includes(h)) ||
+    globsInto(globText(input), factoryHome)
+  )
+    return "The factory's home (hidden scenarios and state) is closed to the coordinator: `factory status` and `factory draft show` read it.";
+  if (!isShell(input)) return null;
+  const shell = withoutHeredocs(String(shellText(input) ?? ""));
+  for (const [re, why] of COORDINATOR_SHELL) if (re.test(shell)) return why;
+  if (/\bgh\s+api\b/.test(shell) && ghApiWrites(shell))
+    return "The coordinator reads GitHub's API only (GET): what changes GitHub goes through factory, on the owner's confirm.";
+  return null;
+}
+
+// Whether a `gh api` call writes: a method other than GET, or fields (which make it a POST).
+function ghApiWrites(command) {
+  const method = /(?:-X|--method)[\s=]+['"]?(\w+)/i.exec(command)?.[1];
+  if (method && method.toUpperCase() !== "GET") return true;
+  return !method && /\s(-f|-F|--field|--raw-field|--input)[\s=]/.test(command);
+}
+
+const insideOf = (dir, cwd) => {
+  if (!dir) return false;
+  const root = real(dir);
+  const at = real(cwd);
+  return at === root || at.startsWith(`${root}/`);
+};
+
 // `rules` are the project's (its config): `checks` ({ files, note }) are its screen checks, or
 // null; `tests` says which files are tests (TEST_FILE unless it names its own); `run` the
 // commands `factory run` runs, each with its slot.
@@ -181,6 +243,8 @@ export function decide(
     const compound = compoundCall(input.tool_input?.command);
     if (compound) return compound;
   }
+  if (insideOf(state?.coordinatorWorktree, input.cwd ?? process.cwd()))
+    return coordinatorCall(input, factoryHome);
   const item = itemAt(state, input.cwd ?? process.cwd());
   if (!item) return null;
   if (isShell(input) && run) {

@@ -112,6 +112,12 @@ const EVENTS = {
   kind: ["Kind changed", "owner"],
   "off-feed": ["Taken off the feed", "owner"],
   "on-feed": ["Put back on the feed", "owner"],
+  "feed-refused": [
+    "Feed refuses it: waits on the coordinator",
+    "engine",
+    "fail",
+  ],
+  doctor: ["Repaired by the doctor", "engine"],
 };
 
 const MAX_HISTORY = 200;
@@ -811,7 +817,64 @@ export function toSnapshot(
       .slice(-200),
     deploy: toDeploy(state, kept),
     backlog: toBacklog(state, { repo, waits: plan.waits ?? {} }),
+    chat: toChat(state.chat),
   };
+}
+
+// The chat's records for kim (chat.mjs): the coordinator's drafts, its proposals and its
+// updates, the newest of each as kim keeps them. What the heartbeat woke it for stays here.
+const isId = (v) =>
+  typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v);
+const positive = (v) => Number.isInteger(v) && v > 0;
+export function toChat(chat) {
+  const drafts = (chat?.drafts ?? [])
+    .filter((d) => isId(d.id) && d.title)
+    .slice(-100)
+    .map((d) => ({
+      id: d.id,
+      title: cut(String(d.title), 300),
+      kind: ["bug", "factory"].includes(d.kind) ? d.kind : "change",
+      size: ["small", "normal", "large"].includes(d.size) ? d.size : null,
+      screens: Boolean(d.screens),
+      waits: (d.waits ?? []).filter(positive).slice(0, 50),
+      examples: (d.examples ?? [])
+        .slice(0, 15)
+        .map((e) => cut(String(e), 2000)),
+      mockups: (d.mockups ?? []).slice(0, 20).map((m) => ({
+        name: cut(String(m.name), 300),
+        agreed: Boolean(m.agreed),
+      })),
+      state: ["filed", "dropped"].includes(d.state) ? d.state : "drafting",
+      issue: positive(d.issue) ? d.issue : null,
+      at: d.at,
+      updatedAt: d.updatedAt ?? d.at,
+    }));
+  const proposals = (chat?.proposals ?? [])
+    .filter(
+      (p) => isId(p.id) && isId(p.item) && ["kind", "title"].includes(p.field),
+    )
+    .slice(-100)
+    .map((p) => ({
+      id: p.id,
+      item: p.item,
+      field: p.field,
+      to: cut(String(p.to), 300),
+      detail: p.detail ? cut(String(p.detail), 2000) : null,
+      state: ["applied", "failed"].includes(p.state) ? p.state : "proposed",
+      at: p.at,
+    }));
+  const updates = (chat?.updates ?? [])
+    .filter((u) => isId(u.id) && u.text)
+    .slice(-200)
+    .map((u) => ({
+      id: u.id,
+      at: u.at,
+      text: cut(String(u.text), 2000),
+      item: isId(u.item) ? u.item : null,
+      needsOwner: Boolean(u.needsOwner),
+      settled: Boolean(u.settled),
+    }));
+  return { drafts, proposals, updates };
 }
 
 // The Backlog: the open factory issues the engine last read (`openIssues`, queue.mjs) that are not

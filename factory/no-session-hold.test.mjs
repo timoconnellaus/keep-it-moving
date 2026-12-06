@@ -3,7 +3,13 @@
 // is installed here, so a relaunch fails and the item is held as a factory problem at that beat.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -43,8 +49,12 @@ after(() => {
   process.env.PATH = PATH;
 });
 
-const at = (station, item = {}) =>
-  itemAt(station, { item: { pr: null, ...item } });
+// itemAt installs a stand-in guard so a launch works; these items have none, so a relaunch fails.
+const at = (station, item = {}) => {
+  const p = itemAt(station, { item: { pr: null, ...item } });
+  rmSync(join(p.dir, "engine", "bin", "guard.mjs"));
+  return p;
+};
 const beat = (p) => p.factory(p.root, "reconcile");
 // The item's three relaunches (issue #127) tried, the last over 40 minutes ago.
 function spendRelaunches(p) {

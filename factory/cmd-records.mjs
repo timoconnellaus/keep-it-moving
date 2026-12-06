@@ -306,7 +306,7 @@ time at each station${Object.entries(m.time.byStation)
       `machine: sessions ${m.busy} of ${sessionsCap()} · ${poolStatus(s).map(poolLine).join(" · ")}`,
     );
     console.log(engineLine(s));
-    refreshNeeds(s);
+    refreshNeeds(s, null, true, false);
     const plan = stagePlan(s);
     const items = order(open(s), plan.ranking, plan.pulls, plan.unblocks);
     // The open issues feed doesn't add yet, as feed or queue last read them: those waiting on a

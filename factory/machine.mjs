@@ -868,6 +868,10 @@ function transition(item, e) {
       });
 
     case "blocked": {
+      // A finished item has no session left to hold (issue #300: refused before any fix issue
+      // is filed for it).
+      if (FINISHED.includes(item.station))
+        throw new TransitionError(`${item.id} is ${item.station}`);
       // A session that can't finish its station says why, and what kind of hold it is: the
       // factory's fault (it waits on the factory-fix issues in `issues`), a spec defect (it waits
       // on the coordinator), or a product choice (the owner decides).
@@ -1074,6 +1078,24 @@ function transition(item, e) {
         verdict: null,
       });
     }
+
+    // Feed refused a queued item on beat after beat (an issue start refuses at intake): the
+    // doctor holds it for the coordinator, with the refusal, so it stops being tried blind and
+    // shows as waiting (issue #300). `resolve` puts it back on the line.
+    case "feed-refused":
+      expect(item, "queued");
+      if (item.waiting) throw new TransitionError(`${item.id} is already held`);
+      return hold(
+        item,
+        `feed refuses it: ${e.detail}`,
+        "feed-refused",
+        e.detail,
+        {
+          class: "spec",
+          prevent:
+            "an issue written to the intake's rules before it is labelled for the line",
+        },
+      );
 
     // The owner moves a queued item to another factory (`factory move <id> <factory>`).
     case "move": {

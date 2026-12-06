@@ -39,6 +39,7 @@ import {
   stepId,
   stepSpec,
 } from "./queue.mjs";
+import { countRefusal } from "./doctor.mjs";
 import { load, paths, save, sessionsCap, update } from "./store.mjs";
 
 // The kinds the coordinator may set on an item (`factory kind <id> <kind>`, issue #283).
@@ -236,6 +237,57 @@ export function addItem(s, f) {
   return item;
 }
 
+// A queued item feed refused at intake: counted on the item, a beat at a time (issue #300), so the
+// doctor holds one refused on beat after beat for the coordinator, with the refusal.
+function noteRefusal(id, text) {
+  try {
+    update((d) => {
+      const i = d.items[id];
+      if (i?.station === "queued") i.feedRefused = countRefusal(i, text);
+    });
+  } catch (err) {
+    console.error(`(couldn't note the refusal: ${err.message})`);
+  }
+}
+
+// An item's kind changed, kept as it is otherwise (issue #283): in its history and the change
+// log, `by` the coordinator (`factory kind`) or the owner (a confirmed proposal, chat.mjs).
+// Returns the kind it had and the change logged (none when it was that kind already).
+export function changeKind(id, to, { why = "", by = "coordinator" } = {}) {
+  if (!ITEM_KINDS.includes(to))
+    throw new Error(
+      `no kind ${to}: an item's kind is ${ITEM_KINDS.slice(0, -1).join(", ")} or ${ITEM_KINDS.at(-1)}`,
+    );
+  const from = update((s) => {
+    const item = s.items[id];
+    if (!item) throw new Error(`no item ${id}`);
+    const was = item.kind;
+    if (was === to) return was;
+    item.kind = to;
+    item.history = [
+      ...(item.history ?? []),
+      {
+        at: new Date().toISOString(),
+        event: "kind",
+        station: item.station,
+        detail: `kind ${was} → ${to} (${by})${why ? `: ${why}` : ""}`,
+        from: was,
+        to,
+        by,
+      },
+    ];
+    return was;
+  });
+  if (from === to) return { from, change: null };
+  const change = logChange({
+    kind: "kind",
+    text: `kind ${id} ${from} → ${to}`,
+    project: P.name,
+    by,
+  });
+  return { from, change };
+}
+
 export const queueCommands = {
   queue(f) {
     const s = load();
@@ -405,6 +457,8 @@ export const queueCommands = {
       open(s).filter(
         (i) =>
           i.station === "queued" &&
+          // Held queued (feed refused it on beat after beat, issue #300): the coordinator's.
+          !i.waiting &&
           !plan.waits[i.id] &&
           !f.skip?.includes(i.id) &&
           !(linkError && i.source?.issue !== undefined),
@@ -556,6 +610,7 @@ export const queueCommands = {
       // whole feed. It stays queued and is tried again once it is fixed.
       if (!err?.intake) throw err;
       console.log(`${err.message} (${item.id} not fed until it is fixed)`);
+      noteRefusal(item.id, err.message);
       return commands.feed({ ...f, skip: [...(f.skip ?? []), item.id] });
     }
   },
@@ -589,33 +644,8 @@ export const queueCommands = {
         `no kind ${to}: an item's kind is ${ITEM_KINDS.slice(0, -1).join(", ")} or ${ITEM_KINDS.at(-1)}`,
       );
     const why = typeof f.detail === "string" ? f.detail.trim() : "";
-    const from = update((s) => {
-      const item = s.items[id];
-      if (!item) throw new Error(`no item ${id}`);
-      const was = item.kind;
-      if (was === to) return was;
-      item.kind = to;
-      item.history = [
-        ...(item.history ?? []),
-        {
-          at: new Date().toISOString(),
-          event: "kind",
-          station: item.station,
-          detail: `kind ${was} → ${to} (coordinator)${why ? `: ${why}` : ""}`,
-          from: was,
-          to,
-          by: "coordinator",
-        },
-      ];
-      return was;
-    });
+    const { from, change } = changeKind(id, to, { why, by: "coordinator" });
     if (from === to) return console.log(`${id} is already ${to}`);
-    const change = logChange({
-      kind: "kind",
-      text: `kind ${id} ${from} → ${to}`,
-      project: P.name,
-      by: "coordinator",
-    });
     console.log(`${id} kind ${from} → ${to} (change ${change.n})`);
   },
 

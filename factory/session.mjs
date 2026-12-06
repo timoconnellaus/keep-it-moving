@@ -292,6 +292,65 @@ export function sessionCommand(
         : { item: "retro", role: "retro", station: null },
     };
   }
+  // The coordinator behind kim's chat (README, "The chat and the coordinator"): lean, and
+  // through the relay while the factory is on kim, which is how its replies reach the chat and
+  // the owner's messages reach it. It resumes the session its launch names, when fresh.
+  if (
+    !item &&
+    state.coordinatorWorktree &&
+    isInside(cwd, state.coordinatorWorktree)
+  ) {
+    const l = launches("coordinator");
+    const fresh = l?.at && now - Date.parse(l.at) < RESUME_FRESH_MS;
+    const lean = leanArgs(argv, {
+      role: "coordinator",
+      user,
+      read,
+      home,
+      configDir,
+      resume: fresh ? (l?.resume ?? null) : null,
+      skills: skillOverrides(projectSkills, l?.skills ?? null),
+      codeMode: l?.codeMode === true,
+      tools: l?.tools ?? null,
+    });
+    const record = {
+      item: "coordinator",
+      role: "coordinator",
+      station: null,
+      resumed: lean.resumed,
+    };
+    const factory = kim ?? state?.kim?.id;
+    if (!factory)
+      return {
+        command: real,
+        args: lean.args,
+        env: lean.env,
+        relayed: false,
+        record,
+      };
+    return {
+      command: "kim",
+      args: [
+        "factory",
+        "relay",
+        factory,
+        "--item",
+        "coordinator",
+        "--role",
+        "coordinator",
+        "--title",
+        "Coordinator",
+        "--",
+        real,
+        ...lean.args,
+      ],
+      env: lean.env,
+      lean: lean.args,
+      relayed: true,
+      secret: false,
+      record,
+    };
+  }
   if (!item || ["done", "dropped"].includes(item.station)) return direct;
   const l = launches(item.id);
   // A session launched for one station whose item has left it before the chat started (a
@@ -369,7 +428,7 @@ export function sessionCommand(
 
 // The stand-in's shell script. Fast for everything that isn't a factory chat: it finds the real
 // `claude` (the next one on the PATH), and hands over unless the call is a stream-json chat whose
-// folder is exactly an item's workspace (or the standing retro workspace) in an installed project's state (Orca starts chats at
+// folder is exactly an item's workspace (or the standing retro or coordinator workspace) in an installed project's state (Orca starts chats at
 // its root). Only then does Node start, to run `relay.mjs`. `states` are the state files of
 // every installed project (`factory install` writes the script again for each new one).
 export function standIn({
@@ -397,7 +456,7 @@ case " $* " in
 esac
 found=
 for s in ${files}; do
-  grep -qF -e "\\"worktree\\": \\"$(pwd -P)\\"" -e "\\"retroWorktree\\": \\"$(pwd -P)\\"" "$s" 2>/dev/null && { found=1; break; }
+  grep -qF -e "\\"worktree\\": \\"$(pwd -P)\\"" -e "\\"retroWorktree\\": \\"$(pwd -P)\\"" -e "\\"coordinatorWorktree\\": \\"$(pwd -P)\\"" "$s" 2>/dev/null && { found=1; break; }
 done
 [ -n "$found" ] || exec "$real" "$@"
 command -v node >/dev/null 2>&1 || exec "$real" "$@"

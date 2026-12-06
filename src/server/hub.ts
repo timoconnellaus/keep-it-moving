@@ -1758,7 +1758,7 @@ const KEY_ALLOWED: Array<[method: string, path: RegExp]> = [
   ["POST", /^\/api\/sessions\/factories$/],
   [
     "POST",
-    new RegExp(`^/api/sessions/factories/${ID}/(blobs/missing|line|ack)$`),
+    new RegExp(`^/api/sessions/factories/${ID}/(blobs/missing|line|ack|chat)$`),
   ],
   [
     "PUT",

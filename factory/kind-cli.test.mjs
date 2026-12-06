@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,6 +15,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { decide } from "./guard.mjs";
 import { loadProject } from "./project.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 import { itemAt, withExamples } from "./test-helpers.mjs";
 
 const ID = "i280";
@@ -144,9 +144,7 @@ test("a held item whose kind changed relaunches, after resolve, with a prompt na
 function addIssue(labels) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "i283-")));
   const root = join(base, "repo");
-  const bin = join(base, "bin");
   mkdirSync(join(root, ".factory"), { recursive: true });
-  mkdirSync(bin);
   mkdirSync(join(base, "state"));
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
   writeFileSync(
@@ -168,16 +166,8 @@ function addIssue(labels) {
     labels: labels.map((name) => ({ name })),
     body: withExamples("Records the scenes."),
   };
-  writeFileSync(
-    join(bin, "gh"),
-    `#!/usr/bin/env node
-const [a, b] = process.argv.slice(2);
-if (a === "api") { console.log(JSON.stringify({ data: { repository: { issue: { number: 280, title: "", blockedBy: { nodes: [] } } } } })); process.exit(0); }
-if (a === "issue" && b === "view") { console.log(${JSON.stringify(JSON.stringify(issue))}); process.exit(0); }
-process.exit(1);
-`,
-  );
-  chmodSync(join(bin, "gh"), 0o755);
+  const fakes = fakeTools(base, { gh: { "issue view": issue } });
+  const bin = fakes.bin;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith("FACTORY_")),
   );

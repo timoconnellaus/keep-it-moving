@@ -36,6 +36,22 @@ repository, as `test-helpers.mjs` does), and one that needs `main` says `-b main
 runs give its engine items the same settings (`scenarios.env`, below). The engine itself never
 loads `test-env.mjs` nor sets git's config: outside the tests, git runs with its caller's.
 
+Every engine test shares one fake `gh` and `orca` (issue #238): `fakeTools(dir, answers)` in
+[`test-fakes.mjs`](test-fakes.mjs) writes both programs into a new folder under `dir` and returns
+`{ bin, calls }`. With `bin` first on the `PATH`, every call the engine makes (feed, start, launch,
+event, reconcile, merge) gets a valid empty or default answer: no blocked-by links, each issue open,
+labelled `factory` and with five examples, a new git workspace for `orca worktree create`, a PR
+whose head and trailer are the workspace's (`FAKES_WORKSPACE`, which `itemAt` sets, or the folder it is asked from). A call they don't know exits 1 with
+`fake gh: no answer for <args>` (or `fake orca`), so a new engine call is answered once, there.
+`answers` overrides calls by their first words (`{ gh: { "issue view": {…} } }`, `--repo`
+ignored, the longest key wins), and `calls()` is the log, `{ tool, args }`, oldest first.
+`itemAt` runs its `factory` commands with them (`opts.answers`, `p.fakes.calls()`) and a stand-in
+guard in its engine home, so `p.run(p.root, "launch", p.id)` launches a session with no setup.
+[`test-fakes.test.mjs`](test-fakes.test.mjs) fails when a test in `factory/` writes its own `gh` or
+`orca` program, unless it is an adopted scenario (`factory-<id>`) or on `STUB_ALLOW_LIST`, which
+may only shrink; and `contract-ok` is refused while one of the item's scenario files bound for
+`factory/….test.mjs` writes one (`engineStubProblem`, `scenarios.mjs`).
+
 ## Using it
 
 1. **Install it** from a checkout of this repository, once a project has its config:
@@ -774,6 +790,46 @@ conflicts in a row that no merge of main resolved: a `fixed` whose commits since
 head (`conflictSha`) include a merge with a parent from `origin/<main>` starts the count again, so a
 busy main doesn't hold an item whose every conflict was resolved.
 
+### The doctor
+
+`factory doctor` checks the state's invariants (`doctor.mjs`, issue #300) and prints each finding
+with its repair, or `state is consistent`; it exits 1 when there are findings, 0 when there are none.
+`--json` prints the findings as an array of `{ invariant, item, detail, repair }` and exits 0.
+Neither form changes anything. The checks are `checkState(state, { github, now })`, a pure
+function, so a simulation can call it after every `machine.apply`:
+
+- `history out of order: <id> at entry <n>`: an entry earlier than the one before it (open items).
+- `<event> entry <n> of <id> has no hold/class`: a `blocked`, `mockup-ready` or `walkthrough-ready`
+  entry without `hold` or `class` (open items).
+- `retro for <id> launched <n>m ago and never finished`: a retro launched over an hour ago with no
+  `cause`.
+- `orphan hold issue #<n> for <id>`: an open `factory-fix` issue whose body names the item, while
+  nothing in the item's history, hold or retro names the issue.
+- `hold on #<n> will never be fed`: a hold waiting on an open issue without the `factory` label.
+- `feed refused <id> on <n> beats: <refusal>`: a queued item, not held, that feed refused at intake
+  on three beats (refusals within a minute of each other count as one beat; `feedRefused`).
+
+The GitHub checks read the open `factory-fix` issues and each held-on issue; when `gh` fails they
+are skipped with a line saying why. **Every `reconcile` ends with the doctor**, which prints each
+finding (`doctor: …`) and makes only the safe repairs, each in the item's history:
+
+- a stalled retro is relaunched once (a `doctor` entry; `retro.relaunches`); stalled again, one
+  `factory-fix` issue is filed (`retro.stalledIssue`, the entry naming it). Not while
+  `FACTORY_NO_RETRO` is set.
+- a queued item feed keeps refusing is held for the coordinator (event `feed-refused`, a `spec`
+  hold: "feed refuses it: <refusal>"). Feed passes over a held queued item; `resolve` puts it back.
+
+While the project's line is stopped (by the owner, or by the engine's check), the doctor still
+prints its findings but makes no repair: nothing is relaunched, filed or held.
+
+Every other finding is the coordinator's. Two causes are closed at the source: a `blocked --class
+factory` files its new fix issue only after the machine accepts the block (a block on a finished
+item is refused, with nothing filed), and history entries appended under the state's lock
+(`update`, `appendHistory`, a `save`'s merge) are stamped no earlier than the entry before them.
+`factory status` (and `doctor`, `where`, `config`) change no state: the cleanup of finished items,
+the retro's launch and the push to kim happen after the commands that move items and on the
+heartbeat.
+
 ## Models
 
 Each station's model is picked by the work (the owner, 2026-12-04; `models.mjs`). The contract
@@ -953,8 +1009,13 @@ the event, saying `Node 22 isn't installed` and to run `nvm install 22`. A proje
 The contract session writes the item's scenarios to `<home>/scenarios/<item>/` with a
 `manifest.json` (`scenarios.mjs`): the files, where each goes in the checkout (`to`), the commands
 that run them and, for a screen item, the walkthrough (`{ command, videos }`, recording every
-width in `screens.widths`). Each `to` carries the item's id in its file name
-(`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
+width in `screens.widths`; its videos are made small, H.264, by `shrinkVideos`, and each
+starts on its first scene, not on the sign-in and loading before it: every `.webm` is cut at the
+earliest `start` (seconds from the page's recording, written by `e2e/factory-scene.ts`) among the
+`scene-*.json` files in its folder, when that is half a second or more). Each `to` carries the item's id in its file name
+(`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. So is one bound for
+the engine's own tests (`factory/….test.mjs`) that writes its own `gh` or `orca` program: engine
+scenarios use `fakeTools` (`factory/test-fakes.mjs`) or `itemAt`. A scenario never
 overwrites a file of the builder's: the run refuses, and the adoption after the verdict holds
 the item at verify for the factory (class `factory`, #301), before changing anything, a `to` the
 build already has at its commit that isn't one of the item's own scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
@@ -1143,7 +1204,10 @@ can see what changed before a measure moved (`changes.mjs`; the machine's one lo
   is only recorded;
 - the owner's apply of a retro's slots fix from kim (below), as `factory slots`;
 - `factory kind <id> <kind>` that changes an item's kind (`kind i280 change → factory`, with
-  `by: "coordinator"` and the project's name);
+  `by: "coordinator"` and the project's name), or the owner's confirm of a kind proposal from
+  kim's chat (the same, `by: "owner"`);
+- the owner's confirm of a title proposal from kim's chat (`title i280 "Old" → "New"`, kind
+  `item`, `by: "owner"`, with the project's name);
 - each `factory engine --retest`, naming main's commit and, when it had failed, why.
 
 The same value, a refused one, or a command that only shows (`factory slots`, `factory
@@ -1339,7 +1403,8 @@ factory queue            # what could become an item
 factory add 91.2         # a ready stage step becomes an item (or: add issue 702 --kind bug)
 factory next             # what to start
 factory start s91-2      # its Orca workspace and contract session
-factory status           # the items on the line, and the machine's sessions and slots
+factory status           # the items on the line, and the machine's sessions and slots (changes nothing)
+factory doctor           # the state's invariants: each finding and its repair (--json), exit 1/0
 factory run e2e <spec>   # from an item's workspace: a command the config names, in its slot
 factory slots heavy 3    # the machine's pools: how many heavy runs at once, every project
 factory sessions 20      # how many items every project on the machine works at once
@@ -1357,6 +1422,9 @@ factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markd
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it
+factory draft new --title "..." --examples-file ex.md   # the coordinator's draft, for kim's chat
+factory propose i7 --kind bug --detail "..."   # a change the owner confirms in kim's chat
+factory update "Moved i7 on" [--needs-owner]   # the coordinator's update in kim's chat
 ```
 
 ## Sessions
@@ -1427,6 +1495,46 @@ half of it the owner's own setup):
   the path and why (`builder resumes its last session`, `rebuild starts fresh: resume trial`, or
   `rebuild starts fresh: ` and why it couldn't resume), with `resumed`, `resume` (the session, or
   null) and `trial`; an item with one already is past its first rebuild.
+
+## The chat and the coordinator
+
+The owner talks to the factory's coordinator in kim's chat (kim issue #312; docs/factory.md, "The
+chat"). kim keeps what was said; the engine keeps what the coordinator prepares (`chat.mjs`, the
+state's `chat`, pushed as the snapshot's `chat`) and does what the owner confirms
+(`chat-events.mjs`).
+
+- **The session.** The coordinator runs in its standing workspace (`factory-coordinator`, on
+  `factory/coordinator`, the state's `coordinatorWorktree`), through kim's relay, so its last
+  words at each stop are its reply in the chat and the owner's next message is its next turn.
+  When none runs, kim hands the messages to the engine as `chat.message`, and the engine launches
+  it (`launchCoordinator`, on the `coordinator` role's model): it resumes its last session when
+  that ended under `RESUME_UNDER` tokens, else starts fresh with its role, its memory file and the
+  chat's recent history. The memory file (`.factory/coordinator/memory.md` in its workspace, never
+  committed) is kept in the shared folder too, so a new workspace starts with it.
+- **Drafts.** A new item starts as `factory draft new` (title, kind, size, screens, the issues it
+  waits behind, its examples, its data lines, its mockups: agreed and not chosen), changed with
+  `draft set <id>`, dropped with `draft drop <id>`. On the owner's Add to the line
+  (`draft.confirmed`) the engine files one issue from it (labels `factory`, `bug` or
+  `factory-fix` by kind, `screens`, and `mockup-agreed` when a mockup is agreed), links the issues
+  it waits behind as its blockers, adds it to the line (with `--force` when it waits) and marks the
+  draft filed. A draft whose examples don't pass `add`'s check isn't filed, and the coordinator is
+  told why.
+- **Proposals.** A change to an item on the line, its kind or its title, is `factory propose <id>
+--kind <k> | --title <t>`. Nothing changes until the owner confirms it (`proposal.confirmed`);
+  then the engine applies it, in the item's history and the change log, `by: "owner"`.
+- **Updates.** `factory update "<text>"` notes what the coordinator did on its own; with
+  `--needs-owner` it is in the owner's Your turn until `factory update --settle <id>`.
+- **Wakes.** At the end of each reconcile, the heartbeat wakes the coordinator through the chat
+  (`kim factory chat --type wake`), with no owner's message, for: a hold that is its (class
+  `spec`, not off the feed), a retro's fix issue, a queued item that can't start (its spec waits
+  on a step), `factory doctor`'s findings it doesn't repair itself, and an engine change installed since the last beat. Each reason wakes it once (the
+  chat's `wakes`); a factory not on kim has no chat, so nothing is woken.
+- **What it may not do.** The coordinator prepares; the owner decides. In its workspace
+  `factory` refuses what is the owner's (`chat.mjs`, `coordinatorRefusal`): a gate's answer (only
+  a hold's `resolve` or `reclass` is its), `merge` (the heartbeat merges), `add` (a draft),
+  `kind` (a proposal), running the line again, and every command outside its list. The guard
+  refuses the same through `gh` (merging, approving, writing the API, GitHub's settings, secrets
+  and identity, filing an issue), any `kim` call, the factory's home and its own Claude settings.
 
 ## Sessions in kim
 
