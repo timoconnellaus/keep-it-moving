@@ -656,9 +656,10 @@ export async function loadProject(root, { factories = true } = {}) {
   const config = validate(mod.default, { root: dir, file });
   const defined = factories
     ? await loadFactories(dir, ConfigError)
-    : { file: null, factories: [mainFactory()] };
+    : { file: null, factories: [mainFactory()], default: "main" };
   config.factories = defined.factories;
   config.factoriesFile = defined.file;
+  config.defaultFactory = defined.default ?? "main";
   return config;
 }
 
