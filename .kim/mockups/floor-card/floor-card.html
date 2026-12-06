@@ -1,103 +1,514 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Floor card</title>
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<style>:root{--ground:#e8eaed;--panel:#f6f6f7;--card:#fff;--ink:#0e0f11;--muted:#676c74;--faint:#9aa0a9;--line:#e4e6ea;--line-strong:#d3d7dd;--blue:#1f6bff;--blue-soft:#e8f0ff;--yellow:#ffd23f;--yellow-soft:#fff3c4;--yellow-line:#e2bd2b;--pink:#f2357b;--pink-soft:#fde7ef;--grey-soft:#eef0f3;--green:#2fbf71;--green-ink:#17703d;--green-soft:#e4f6ec;
---display:"Outfit",ui-sans-serif,system-ui,sans-serif;--body:"Figtree",ui-sans-serif,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
-*{box-sizing:border-box}
-body{margin:0;background:var(--ground);font-family:var(--body);color:var(--ink);-webkit-font-smoothing:antialiased}
-.floor{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;max-width:1240px;margin:0 auto;padding:20px 16px}
-.station{background:var(--panel);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:10px;min-width:0}
-.station h2{display:flex;justify-content:space-between;margin:2px 4px 0;font:600 12.5px var(--display);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
-.station h2 span{font-family:var(--mono);font-weight:500}
-@media (max-width:760px){.floor{grid-template-columns:1fr;padding:12px}}
-a{color:inherit;text-decoration:none}
-.id{color:var(--muted);font:500 12px var(--mono)}
-.full{width:24px;height:24px;display:grid;place-items:center;border-radius:7px;color:var(--muted);flex:none}
-.full:hover{background:var(--panel);color:var(--ink)}
-.title{font:600 15px/1.3 var(--display);overflow-wrap:anywhere}
-.marks{display:inline-flex;gap:10px;align-items:center;color:var(--muted);font:600 12px var(--body);font-variant-numeric:tabular-nums}
-.marks span{display:inline-flex;align-items:center;gap:3px}
-.marks svg{width:14px;height:14px}
-.cost{font:600 12.5px var(--mono);color:var(--ink)}
-.pulse{width:8px;height:8px;border-radius:50%;background:var(--pink);flex:none;animation:p 1s ease-in-out infinite}
-@keyframes p{50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){.pulse{animation:none}}
-.status{display:flex;align-items:center;gap:7px;font-size:12.5px;line-height:1.4;min-width:0}
-.status .txt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.status .st{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
-.status.coord,.status.waiting{color:var(--muted)}
-.status svg{flex:none}
-.issue{color:var(--muted);font:600 12px var(--mono);text-decoration:none}.issue:hover{color:var(--blue);text-decoration:underline}
-.glance{display:flex;align-items:center;flex-wrap:wrap;gap:5px 6px;font-size:11.5px;color:var(--muted)}
-.glance .sp{flex:1}
-.size{display:inline-flex;align-items:flex-end;gap:2px;height:12px;padding-right:2px}
-.size i{display:block;width:3px;border-radius:1px;background:var(--line-strong)}.size i.on{background:var(--ink)}
-.scr{display:inline-flex;color:var(--ink)}
-.lab{padding:1px 7px;border-radius:999px;background:var(--grey-soft);color:#3d424a;font-weight:600;line-height:1.5}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Floor card</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ground: #e8eaed;
+        --panel: #f6f6f7;
+        --card: #fff;
+        --ink: #0e0f11;
+        --muted: #676c74;
+        --faint: #9aa0a9;
+        --line: #e4e6ea;
+        --line-strong: #d3d7dd;
+        --blue: #1f6bff;
+        --blue-soft: #e8f0ff;
+        --yellow: #ffd23f;
+        --yellow-soft: #fff3c4;
+        --yellow-line: #e2bd2b;
+        --pink: #f2357b;
+        --pink-soft: #fde7ef;
+        --grey-soft: #eef0f3;
+        --green: #2fbf71;
+        --green-ink: #17703d;
+        --green-soft: #e4f6ec;
+        --display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+        --body: "Figtree", ui-sans-serif, system-ui, sans-serif;
+        --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--ground);
+        font-family: var(--body);
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+      .floor {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 20px 16px;
+      }
+      .station {
+        background: var(--panel);
+        border-radius: 14px;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+      }
+      .station h2 {
+        display: flex;
+        justify-content: space-between;
+        margin: 2px 4px 0;
+        font: 600 12.5px var(--display);
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .station h2 span {
+        font-family: var(--mono);
+        font-weight: 500;
+      }
+      @media (max-width: 760px) {
+        .floor {
+          grid-template-columns: 1fr;
+          padding: 12px;
+        }
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .id {
+        color: var(--muted);
+        font: 500 12px var(--mono);
+      }
+      .full {
+        width: 24px;
+        height: 24px;
+        display: grid;
+        place-items: center;
+        border-radius: 7px;
+        color: var(--muted);
+        flex: none;
+      }
+      .full:hover {
+        background: var(--panel);
+        color: var(--ink);
+      }
+      .title {
+        font: 600 15px/1.3 var(--display);
+        overflow-wrap: anywhere;
+      }
+      .marks {
+        display: inline-flex;
+        gap: 10px;
+        align-items: center;
+        color: var(--muted);
+        font: 600 12px var(--body);
+        font-variant-numeric: tabular-nums;
+      }
+      .marks span {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+      }
+      .marks svg {
+        width: 14px;
+        height: 14px;
+      }
+      .cost {
+        font: 600 12.5px var(--mono);
+        color: var(--ink);
+      }
+      .pulse {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--pink);
+        flex: none;
+        animation: p 1s ease-in-out infinite;
+      }
+      @keyframes p {
+        50% {
+          opacity: 0.35;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pulse {
+          animation: none;
+        }
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12.5px;
+        line-height: 1.4;
+        min-width: 0;
+      }
+      .status .txt {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .status .st {
+        flex: none;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .status.coord,
+      .status.waiting {
+        color: var(--muted);
+      }
+      .status svg {
+        flex: none;
+      }
+      .issue {
+        color: var(--muted);
+        font: 600 12px var(--mono);
+        text-decoration: none;
+      }
+      .issue:hover {
+        color: var(--blue);
+        text-decoration: underline;
+      }
+      .glance {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px 6px;
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      .glance .sp {
+        flex: 1;
+      }
+      .size {
+        display: inline-flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 12px;
+        padding-right: 2px;
+      }
+      .size i {
+        display: block;
+        width: 3px;
+        border-radius: 1px;
+        background: var(--line-strong);
+      }
+      .size i.on {
+        background: var(--ink);
+      }
+      .scr {
+        display: inline-flex;
+        color: var(--ink);
+      }
+      .lab {
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--grey-soft);
+        color: #3d424a;
+        font-weight: 600;
+        line-height: 1.5;
+      }
 
-.plan{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.pbar{width:34px;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.pbar span{display:block;height:100%;background:var(--ink)}
-</style></head><body><main class="floor" id="floor"></main><script>// The same items in every direction. who: agent | you | coord | waiting (for a session slot) | done
-window.STATIONS=[
- {name:"Build",items:[
-  {id:"i282",labels:["engine","retro"],plan:[3,5],size:3,screens:false,title:"Retro is a station after Merge, shown in kim, and an item isn't done until its fix is filed and followed",who:"agent",role:"Builder",doing:"Writing the retro station's tests",state:"14m",line:"9h 12m",cost:"$6.80",marks:{}},
-  {id:"i280",labels:["walkthrough"],plan:[4,4],size:1,screens:true,title:"A walkthrough starts on its first screen, not after the sign-in and loading",who:"agent",role:"Builder",doing:"Running the walkthrough check",state:"41m",line:"14h 3m",cost:"$9.15",marks:{bounces:1}},
-  {id:"i303",labels:["floor"],plan:[0,3],size:1,screens:true,title:"A factory-fault hold is shown as the coordinator's, never as waiting for the owner",who:"waiting",role:"Builder",doing:"Next when a session is free",state:"3m",line:"3m",cost:"$0.40",marks:{}}
- ]},
- {name:"Verify",items:[
-  {id:"i65",labels:["item page"],plan:[5,5],size:2,screens:true,title:"An item's page says how the build differs from its brief",who:"agent",role:"Verifier",doing:"Checking scenario 4 of 9 at phone width",state:"6m",line:"5h 40m",cost:"$3.10",marks:{changes:1}}
- ]},
- {name:"CI fix",items:[
-  {id:"i238",labels:["engine","tests"],plan:[2,3],size:2,screens:false,title:"The engine's tests share one fake gh and orca, so a new engine call is answered in one place",who:"coord",role:"Coordinator",doing:"Spec defect: two new tests write their own fakes",state:"1h 5m",line:"1d 6h",cost:"$18.40",marks:{bounces:2,ci:3}}
- ]},
- {name:"Walkthrough",items:[
-  {id:"i64",labels:["decisions"],plan:[4,4],size:2,screens:true,title:"A decision is answered in its Waiting-for-you box, with no Decide button",who:"you",role:"You",doing:"Watch the walkthrough",state:"7h 10m",line:"11h 20m",cost:"$7.25",marks:{bounces:1}}
- ]}
-];
-window.ICONS={
- bounces:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 2.5 7.5 6 11"/><path d="M3 7.5h6.5a4 4 0 0 1 0 8H8"/></svg>',
- ci:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5a3 3 0 0 0-3.6 3.9L2.5 10.8a1.4 1.4 0 0 0 2 2l4.4-4.4a3 3 0 0 0 3.9-3.6l-1.9 1.9-1.6-.4-.4-1.6z"/></svg>',
- changes:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
- full:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>',
- right:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>',
- bot:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="10" height="8" rx="2.5"/><path d="M8 2.5V5M6 9h.01M10 9h.01"/></svg>',
- you:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.7"/><path d="M2.8 13.5a5.2 5.2 0 0 1 10.4 0"/></svg>',
- coord:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13 5v3.2c0 2.8-2.1 4.7-5 5.3-2.9-.6-5-2.5-5-5.3V5z"/><path d="m5.8 8 1.5 1.5 3-3"/></svg>',
- clock:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.3"/></svg>'
-};
-window.MARKNAMES={bounces:["bounce","bounces"],ci:["CI fix","CI fixes"],changes:["change asked","changes asked"]};
-window.marks=m=>{const k=Object.keys(m).filter(x=>m[x]>0);if(!k.length)return"";return '<span class="marks" data-name="counts">'+k.map(x=>`<span title="${m[x]} ${MARKNAMES[x][m[x]===1?0:1]}" aria-label="${m[x]} ${MARKNAMES[x][m[x]===1?0:1]}">${ICONS[x]}${m[x]}</span>`).join("")+"</span>"};
-window.renderFloor=card=>{document.getElementById("floor").innerHTML=STATIONS.map(s=>`<section class="station" data-name="${s.name} station"><h2>${s.name}<span>${s.items.length}</span></h2>${s.items.map(card).join("")}</section>`).join("")};
-window.statusLine=i=>{const ic=i.who==="agent"?'<span class="pulse" aria-label="An agent is working on this"></span>':i.who==="coord"?ICONS.coord:ICONS.clock;
- const txt=i.who==="coord"?`Coordinator · ${i.doing}`:i.doing;
- return `<div class="status ${i.who}" data-name="what's being done"><span style="display:inline-flex">${ic}</span><span class="txt" title="${txt}">${txt}</span><span class="st" title="In this state for ${i.state}" data-name="time in this state">${i.state}</span></div>`};
-window.lineTime=i=>`<span title="On the line since it left the queue" data-name="time on the line" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap">${ICONS.clock}${i.line}</span>`;
-window.ICONS.screen='<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6 14h4"/></svg>';
-const SIZES=["","Small","Medium","Large"];
-window.issueLink=i=>`<a class="issue" href="#" title="Open #${i.id.slice(1)} on GitHub" data-name="issue number">#${i.id.slice(1)}</a>`;
-window.sizeBars=i=>`<span class="size" title="${SIZES[i.size]}" aria-label="${SIZES[i.size]}" data-name="size">${[1,2,3].map(n=>`<i class="${n<=i.size?"on":""}" style="height:${3+n*3}px"></i>`).join("")}</span>`;
-window.planProgress=i=>{const[d,t]=i.plan;return `<span class="plan" title="Step ${d} of ${t} of its plan" data-name="plan progress"><span class="pbar"><span style="width:${Math.round(d/t*100)}%"></span></span>${d}/${t}</span>`};
-window.glance=i=>`<div class="glance" data-name="what it is">${sizeBars(i)}${i.screens?`<span class="scr" title="Changes screens" aria-label="Changes screens" data-name="changes screens">${ICONS.screen}</span>`:""}${i.labels.map(l=>`<span class="lab" data-name="label">${l}</span>`).join("")}<span class="sp"></span>${planProgress(i)}</div>`;
-</script><style>
-.card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden;cursor:pointer}
-.card:hover{border-color:var(--line-strong)}
-.you{border-color:var(--yellow-line);box-shadow:0 0 0 3px rgb(255 210 63/.25)}
-.band{display:flex;align-items:center;gap:6px;padding:8px 10px 8px 12px;background:var(--yellow);font-size:12.5px;font-weight:700}
-.band .t{margin-left:auto;font:700 17px/1 var(--display);font-variant-numeric:tabular-nums}
-.body{display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px}
-.row{display:flex;align-items:center;gap:8px}.row .full{margin:-4px -6px -4px auto}
-.act{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px;border-radius:8px;background:var(--ink);color:#fff;font-size:12.5px;font-weight:600}
-.foot{display:flex;align-items:center;gap:12px;margin-top:2px;color:var(--muted);font-size:12px}
-.foot .cost{margin-left:auto}
-</style>
-<script>
-function card(i){const you=i.who==="you";
- return `<article class="card ${i.who}" data-name="${i.id} card">
- ${you?`<div class="band" data-name="waiting for you">${ICONS.you}Waiting for you<span class="t" data-name="time waiting">${i.state}</span></div>`:""}
+      .plan {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .pbar {
+        width: 34px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--line);
+        overflow: hidden;
+      }
+      .pbar span {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="floor" id="floor"></main>
+    <script>
+      // The same items in every direction. who: agent | you | coord | waiting (for a session slot) | done
+      window.STATIONS = [
+        {
+          name: "Build",
+          items: [
+            {
+              id: "i282",
+              labels: ["engine", "retro"],
+              plan: [3, 5],
+              size: 3,
+              screens: false,
+              title:
+                "Retro is a station after Merge, shown in kim, and an item isn't done until its fix is filed and followed",
+              who: "agent",
+              role: "Builder",
+              doing: "Writing the retro station's tests",
+              state: "14m",
+              line: "9h 12m",
+              cost: "$6.80",
+              marks: {},
+            },
+            {
+              id: "i280",
+              labels: ["walkthrough"],
+              plan: [4, 4],
+              size: 1,
+              screens: true,
+              title:
+                "A walkthrough starts on its first screen, not after the sign-in and loading",
+              who: "agent",
+              role: "Builder",
+              doing: "Running the walkthrough check",
+              state: "41m",
+              line: "14h 3m",
+              cost: "$9.15",
+              marks: { bounces: 1 },
+            },
+            {
+              id: "i303",
+              labels: ["floor"],
+              plan: [0, 3],
+              size: 1,
+              screens: true,
+              title:
+                "A factory-fault hold is shown as the coordinator's, never as waiting for the owner",
+              who: "waiting",
+              role: "Builder",
+              doing: "Next when a session is free",
+              state: "3m",
+              line: "3m",
+              cost: "$0.40",
+              marks: {},
+            },
+          ],
+        },
+        {
+          name: "Verify",
+          items: [
+            {
+              id: "i65",
+              labels: ["item page"],
+              plan: [5, 5],
+              size: 2,
+              screens: true,
+              title: "An item's page says how the build differs from its brief",
+              who: "agent",
+              role: "Verifier",
+              doing: "Checking scenario 4 of 9 at phone width",
+              state: "6m",
+              line: "5h 40m",
+              cost: "$3.10",
+              marks: { changes: 1 },
+            },
+          ],
+        },
+        {
+          name: "CI fix",
+          items: [
+            {
+              id: "i238",
+              labels: ["engine", "tests"],
+              plan: [2, 3],
+              size: 2,
+              screens: false,
+              title:
+                "The engine's tests share one fake gh and orca, so a new engine call is answered in one place",
+              who: "coord",
+              role: "Coordinator",
+              doing: "Spec defect: two new tests write their own fakes",
+              state: "1h 5m",
+              line: "1d 6h",
+              cost: "$18.40",
+              marks: { bounces: 2, ci: 3 },
+            },
+          ],
+        },
+        {
+          name: "Walkthrough",
+          items: [
+            {
+              id: "i64",
+              labels: ["decisions"],
+              plan: [4, 4],
+              size: 2,
+              screens: true,
+              title:
+                "A decision is answered in its Waiting-for-you box, with no Decide button",
+              who: "you",
+              role: "You",
+              doing: "Watch the walkthrough",
+              state: "7h 10m",
+              line: "11h 20m",
+              cost: "$7.25",
+              marks: { bounces: 1 },
+            },
+          ],
+        },
+      ];
+      window.ICONS = {
+        bounces:
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 2.5 7.5 6 11"/><path d="M3 7.5h6.5a4 4 0 0 1 0 8H8"/></svg>',
+        ci: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5a3 3 0 0 0-3.6 3.9L2.5 10.8a1.4 1.4 0 0 0 2 2l4.4-4.4a3 3 0 0 0 3.9-3.6l-1.9 1.9-1.6-.4-.4-1.6z"/></svg>',
+        changes:
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
+        full: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>',
+        right:
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>',
+        bot: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="10" height="8" rx="2.5"/><path d="M8 2.5V5M6 9h.01M10 9h.01"/></svg>',
+        you: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.7"/><path d="M2.8 13.5a5.2 5.2 0 0 1 10.4 0"/></svg>',
+        coord:
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13 5v3.2c0 2.8-2.1 4.7-5 5.3-2.9-.6-5-2.5-5-5.3V5z"/><path d="m5.8 8 1.5 1.5 3-3"/></svg>',
+        clock:
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.3"/></svg>',
+      };
+      window.MARKNAMES = {
+        bounces: ["bounce", "bounces"],
+        ci: ["CI fix", "CI fixes"],
+        changes: ["change asked", "changes asked"],
+      };
+      window.marks = (m) => {
+        const k = Object.keys(m).filter((x) => m[x] > 0);
+        if (!k.length) return "";
+        return (
+          '<span class="marks" data-name="counts">' +
+          k
+            .map(
+              (x) =>
+                `<span title="${m[x]} ${MARKNAMES[x][m[x] === 1 ? 0 : 1]}" aria-label="${m[x]} ${MARKNAMES[x][m[x] === 1 ? 0 : 1]}">${ICONS[x]}${m[x]}</span>`,
+            )
+            .join("") +
+          "</span>"
+        );
+      };
+      window.renderFloor = (card) => {
+        document.getElementById("floor").innerHTML = STATIONS.map(
+          (s) =>
+            `<section class="station" data-name="${s.name} station"><h2>${s.name}<span>${s.items.length}</span></h2>${s.items.map(card).join("")}</section>`,
+        ).join("");
+      };
+      window.statusLine = (i) => {
+        const ic =
+          i.who === "agent"
+            ? '<span class="pulse" aria-label="An agent is working on this"></span>'
+            : i.who === "coord"
+              ? ICONS.coord
+              : ICONS.clock;
+        const txt = i.who === "coord" ? `Coordinator · ${i.doing}` : i.doing;
+        return `<div class="status ${i.who}" data-name="what's being done"><span style="display:inline-flex">${ic}</span><span class="txt" title="${txt}">${txt}</span><span class="st" title="In this state for ${i.state}" data-name="time in this state">${i.state}</span></div>`;
+      };
+      window.lineTime = (i) =>
+        `<span title="On the line since it left the queue" data-name="time on the line" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap">${ICONS.clock}${i.line}</span>`;
+      window.ICONS.screen =
+        '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="8.5" rx="1.5"/><path d="M6 14h4"/></svg>';
+      const SIZES = ["", "Small", "Medium", "Large"];
+      window.issueLink = (i) =>
+        `<a class="issue" href="#" title="Open #${i.id.slice(1)} on GitHub" data-name="issue number">#${i.id.slice(1)}</a>`;
+      window.sizeBars = (i) =>
+        `<span class="size" title="${SIZES[i.size]}" aria-label="${SIZES[i.size]}" data-name="size">${[1, 2, 3].map((n) => `<i class="${n <= i.size ? "on" : ""}" style="height:${3 + n * 3}px"></i>`).join("")}</span>`;
+      window.planProgress = (i) => {
+        const [d, t] = i.plan;
+        return `<span class="plan" title="Step ${d} of ${t} of its plan" data-name="plan progress"><span class="pbar"><span style="width:${Math.round((d / t) * 100)}%"></span></span>${d}/${t}</span>`;
+      };
+      window.glance = (i) =>
+        `<div class="glance" data-name="what it is">${sizeBars(i)}${i.screens ? `<span class="scr" title="Changes screens" aria-label="Changes screens" data-name="changes screens">${ICONS.screen}</span>` : ""}${i.labels.map((l) => `<span class="lab" data-name="label">${l}</span>`).join("")}<span class="sp"></span>${planProgress(i)}</div>`;
+    </script>
+    <style>
+      .card {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--card);
+        overflow: hidden;
+        cursor: pointer;
+      }
+      .card:hover {
+        border-color: var(--line-strong);
+      }
+      .you {
+        border-color: var(--yellow-line);
+        box-shadow: 0 0 0 3px rgb(255 210 63/0.25);
+      }
+      .band {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 10px 8px 12px;
+        background: var(--yellow);
+        font-size: 12.5px;
+        font-weight: 700;
+      }
+      .band .t {
+        margin-left: auto;
+        font: 700 17px/1 var(--display);
+        font-variant-numeric: tabular-nums;
+      }
+      .body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px 12px 12px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .row .full {
+        margin: -4px -6px -4px auto;
+      }
+      .act {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 7px 10px;
+        border-radius: 8px;
+        background: var(--ink);
+        color: #fff;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .foot .cost {
+        margin-left: auto;
+      }
+    </style>
+    <script>
+      function card(i) {
+        const you = i.who === "you";
+        return `<article class="card ${i.who}" data-name="${i.id} card">
+ ${you ? `<div class="band" data-name="waiting for you">${ICONS.you}Waiting for you<span class="t" data-name="time waiting">${i.state}</span></div>` : ""}
  <div class="body"><div class="row">${issueLink(i)}<a class="full" href="#" aria-label="Open the full page" data-name="full page">${ICONS.full}</a></div>
  <a class="title" href="#" data-name="title">${i.title}</a>
  ${glance(i)}
- ${you?`<a class="act" href="#" data-name="your action">${i.doing}${ICONS.right}</a>`:statusLine(i)}
- <div class="foot">${lineTime(i)}${marks(i.marks)}<span class="cost" data-name="cost">${i.cost}</span></div></div></article>`}
-renderFloor(card);
-</script>
-</body></html>
+ ${you ? `<a class="act" href="#" data-name="your action">${i.doing}${ICONS.right}</a>` : statusLine(i)}
+ <div class="foot">${lineTime(i)}${marks(i.marks)}<span class="cost" data-name="cost">${i.cost}</span></div></div></article>`;
+      }
+      renderFloor(card);
+    </script>
+  </body>
+</html>
