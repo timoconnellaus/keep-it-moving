@@ -173,6 +173,17 @@ export class FormatError extends Error {
   }
 }
 
+// Adopting the scenarios stopped because a scenario's target is a file the build already has,
+// which adopting would overwrite (s39-8): the item is held for the factory (#301, example 6).
+export class OverwriteError extends Error {
+  constructor(id, sha, files) {
+    const text = overwriteRefusal(id, sha, files);
+    super(text);
+    this.files = files;
+    this.output = text;
+  }
+}
+
 // Adopting the scenarios stopped because the branch changed an adopted scenario file, which the
 // adoption would copy over (i186): the item is held at verify with the files named.
 export class ChangedScenarioError extends Error {
@@ -288,8 +299,7 @@ export function adoptScenarios(item) {
     cwd: item.worktree,
     own: item.scenarioFiles ?? [],
   });
-  if (over.length)
-    throw new TransitionError(overwriteRefusal(item.id, head, over));
+  if (over.length) throw new OverwriteError(item.id, head, over);
   // Nor does it copy over an adopted scenario the branch changed (i186): the backstop for a
   // change that came without resolve, built or fixed. Nothing is written, committed or pushed.
   const edited = changedScenarios({

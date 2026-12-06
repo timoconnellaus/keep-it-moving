@@ -30,6 +30,8 @@ const passing = (id) =>
 
 const base = (to) => to.split("/").at(-1);
 
+// `opts.config` adds lines to the project's config (`commands: { lint: "…" },`, say), and
+// `opts.proof` lets contract-ok prove the scenarios on main, as it does for real.
 export function itemAt(station, opts = {}) {
   if (!STATIONS.includes(station))
     throw new Error(
@@ -59,7 +61,7 @@ export function itemAt(station, opts = {}) {
     `export default {
   name: "item-at",
   repo: "me/item-at",
-  paths: { state: ${JSON.stringify(stateDir)}, home: ${JSON.stringify(join(dir, "hidden"))} },
+  paths: { state: ${JSON.stringify(stateDir)}, home: ${JSON.stringify(join(dir, "hidden"))} },${opts.config ? `\n  ${opts.config}` : ""}
 };
 `,
   );
@@ -196,6 +198,11 @@ export function itemAt(station, opts = {}) {
     FACTORY_ENGINE_HOME: join(dir, "engine"),
     FACTORY_NO_RETRO: "1",
   });
+  // contract-ok proves the scenarios on main (prove.mjs, #301), and the default scenario passes
+  // there: only a test of the proof (`proof: true`) runs it.
+  // The proof's own `node --test` mustn't report to this test's runner (NODE_TEST_CONTEXT).
+  if (!opts.proof) env.FACTORY_NO_PROOF = "1";
+  else delete env.NODE_TEST_CONTEXT;
   const run = (cwd, ...args) => {
     const r = spawnSync(process.execPath, [FACTORY, ...args], {
       cwd,

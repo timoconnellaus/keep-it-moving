@@ -88,6 +88,7 @@ function project(station, { iface = INTERFACE, extra = {} } = {}) {
     FACTORY_PROJECT: root,
     FACTORY_ENGINE_HOME: join(dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
   });
   const factory = (cwd, ...args) => {
     const r = spawnSync(process.execPath, [FACTORY, ...args], {

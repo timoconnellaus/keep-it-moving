@@ -46,6 +46,26 @@ export function holdCounts(items) {
   return { holds, returns };
 }
 
+// The hidden scenarios found wrong, per item that was built, and who raised each (the verifier,
+// the CI fixer or the engine's own scenario run; "unknown" when no one was named), a hold past the
+// limit included, so a contract that writes scenarios wrong shows (#301, example 9).
+export function scenariosWrong(items) {
+  const out = [];
+  for (const i of items) {
+    const history = i.history ?? [];
+    if (!history.some((h) => h.event === "built")) continue;
+    const by = {};
+    for (const h of history)
+      if (h.event === "scenarios-wrong") {
+        const who = h.by ?? "unknown";
+        by[who] = (by[who] ?? 0) + 1;
+      }
+    const total = Object.values(by).reduce((n, x) => n + x, 0);
+    if (total) out.push({ id: i.id, total, by });
+  }
+  return out.sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
+}
+
 export function measures({
   items,
   rework = [],
@@ -117,6 +137,7 @@ export function measures({
     ).length,
     mainGreen: pct(green.length, finished.length),
     ...holdCounts(items),
+    scenariosWrong: scenariosWrong(items),
     time: timeSplit(items, { times, sessions, now }),
   };
 }
