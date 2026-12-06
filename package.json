@@ -30,7 +30,7 @@
     "desktop:build": "tauri build --config desktop/src-tauri/tauri.conf.json",
     "typecheck": "tsc -p tsconfig.cli.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.design.json && tsc -p tsconfig.e2e.json",
     "test": "vitest run && npm run test:factory",
-    "test:factory": "node --test \"factory/*.test.mjs\"",
+    "test:factory": "node --import ./factory/test-env.mjs --test \"factory/*.test.mjs\"",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "lint": "eslint src tests scripts factory vite.config.ts vitest.config.ts playwright.config.ts e2e eslint.config.js",

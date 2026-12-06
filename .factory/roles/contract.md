@@ -37,7 +37,11 @@ again once #n closes. If that work isn't an issue yet, file it first with `gh is
    `~/.keep-it-moving-factory/scenarios/<id>/`:
    - a vitest test for behaviour (`tests/`): the hub and store on `node:sqlite`, the CLI over real
      HTTP, as the suite's other tests do (`tests/helpers/`)
-   - a `node:test` file for the engine (`factory/*.test.mjs`)
+   - a `node:test` file for the engine (`factory/*.test.mjs`), run by the manifest's command
+     `node --import ./factory/test-env.mjs --test factory/factory-<id>.test.mjs`: the settings
+     module gives it CI's git settings, as `npm run test:factory` does (default branch `master`,
+     no git user), so a test's `git init` that needs `main` says `-b main` and a commit names its
+     own user
    - a Playwright journey for a change on screen (`e2e/`, with `e2e/helpers.ts`), one `test.step`
      per example, titled with it. A scenario that sets its own HTML calls `setFixture(page, html)`
      from `e2e/fixture.ts`, never `page.setContent`: it renders the page in the committed test
@@ -55,10 +59,12 @@ again once #n closes. If that work isn't an issue yet, file it first with `gh is
    {
      "files": [
        { "from": "store.test.ts", "to": "tests/factory-i42.test.ts" },
+       { "from": "engine.test.mjs", "to": "factory/factory-i42.test.mjs" },
        { "from": "journey.spec.ts", "to": "e2e/factory-i42.spec.ts" }
      ],
      "commands": [
        "npx vitest run tests/factory-i42.test.ts",
+       "node --import ./factory/test-env.mjs --test factory/factory-i42.test.mjs",
        "npx playwright test e2e/factory-i42.spec.ts --project=desktop"
      ],
      "walkthrough": {
