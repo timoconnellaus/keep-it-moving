@@ -975,7 +975,12 @@ interface and the item is required, whether or not a hidden scenario checks it; 
 makes any of it optional." `contract-ok` goes without a map, but is refused while a line of it calls
 work optional (`optionally`, `is optional`, `if time` or `nice to have`, case ignored; the bare word
 `optional`, as in an optional flag, passes), quoting the line: drop the word, or drop the behaviour
-from `interface.md` if the agreed examples don't ask for it.
+from `interface.md` if the agreed examples don't ask for it. It is refused too, for an item whose kind isn't `factory`, while
+`map.md` or `interface.md` names a file `screens.checks.files` matches (#294): those change only in
+a factory item, and the guard would refuse the builder the edit. The refusal names each file once,
+as written, and the two ways on: the coordinator runs `factory kind <id> factory` (then the
+contract sends `blocked` and the coordinator `resolve`s it), or the contract avoids those files and
+sends `contract-ok` again. A project with no `screens.checks` refuses nothing on this ground.
 
 **Open PRs on the same files.** The verifier's prompt has a line for each other open PR that also
 edits the item's files when `built` or `fixed` brought it here ("Holds", open PRs): "PR #21 (open)

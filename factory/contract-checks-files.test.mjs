@@ -91,7 +91,8 @@ test("a bug item is refused the same", () => {
 
 test("an interface naming a screen-checks file is refused too", () => {
   const p = contractItem({
-    iface: "# Interface\n\n- `scene(page, example, act)` from `e2e/factory-scene.ts` takes a new option.\n",
+    iface:
+      "# Interface\n\n- `scene(page, example, act)` from `e2e/factory-scene.ts` takes a new option.\n",
   });
   const r = contractOk(p);
   assertRefused(p, r);
@@ -107,7 +108,9 @@ test("a factory item naming the screen checks is accepted", () => {
 });
 
 test("a map naming no screen-checks file is accepted", () => {
-  const p = contractItem({ map: "- `src/web/factory/Floor.tsx`: the floor.\n" });
+  const p = contractItem({
+    map: "- `src/web/factory/Floor.tsx`: the floor.\n",
+  });
   const r = contractOk(p);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(p.state().station, "build");

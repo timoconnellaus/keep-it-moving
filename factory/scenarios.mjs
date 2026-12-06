@@ -140,7 +140,7 @@ export function checksFilesProblem(id, item, checks) {
     for (const m of (text ?? "").matchAll(global))
       if (m[0] && !named.includes(m[0])) named.push(m[0]);
   if (!named.length) return null;
-  return `the map or interface names ${named.join(", ")}, the screen checks (${checks.note ?? "the screen checks"}), which change only in a factory item, and this item is a ${item?.kind ?? "change"} item. The coordinator can change the item's kind with factory kind ${id} factory; or avoid those files and send contract-ok again`;
+  return `the map or interface names ${named.join(", ")}: the screen checks, and these files change only in a factory item; this is a ${item?.kind ?? "change"} item, so its builder would be refused the edit. The coordinator can change the item's kind with factory kind ${id} factory, or the contract can avoid those files and send contract-ok again`;
 }
 
 // The files an earlier adoption committed (its commit's message is the factory's), so a second run
