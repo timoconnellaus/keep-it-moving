@@ -21,6 +21,10 @@ Agreed with the owner in an interview, 2026-12-06. The mockup is `.kim/mockups/f
 - **Waiting for a session:** a clock, grey, "Next when a session is free".
 - **Every card:** the issue number (links to GitHub) and the full-page button; the title; size bars, screen icon, the issue's labels as chips (not line labels: factory, factory-fix, screens, small, mockup-agreed), plan progress on the right; then the time on the line, counts above 0, and cost.
 
-## Open
+## Area labels
 
-- kim's repo has no area labels yet (engine, floor, item page…). The coordinator adds them, and labels the open issues, before this is built.
+- kim's repo had none. The coordinator added them on 2026-12-06 and labelled the open issues: engine, tests, floor, item page, chat, overview, your turn, interview, hub, stage order.
+
+## Filed
+
+- Issue #325.
