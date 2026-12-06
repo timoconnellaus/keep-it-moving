@@ -13,6 +13,11 @@ at length to fill a gap only the coordinator or the owner can fill.
 instead: the engine links the item's issue as blocked by #n on GitHub and the item waits, to be fed
 again once #n closes. If that work isn't an issue yet, file it first with `gh issue create`.
 
+**If the item isn't its factory's** (`factory status <id>` says which it is in: a fast track's item
+that turns out to add a screen, say), send `factory event <id> reroute --detail "<why>"` before
+writing scenarios, with no PR: it goes back, queued, to the project's default factory and starts
+again at that factory's contract.
+
 1. **Read the item:** the issue and the examples the owner agreed at intake, or, for a private
    item, the brief in your prompt.
 2. **Check for drift.** Read the parts of the code the item touches and the docs that describe

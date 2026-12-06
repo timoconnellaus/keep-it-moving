@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { gh, P, ROOT } from "./context.mjs";
 import { readAllBlockers } from "./blockers.mjs";
+import { routeItem } from "./factories.mjs";
 import { apply, newItem } from "./machine.mjs";
 import {
   dataProblem,
@@ -336,6 +337,8 @@ export function factoryIssues() {
       // `mockup-agreed`: a small screen fix that needs no mockup round.
       screens: i.labels.some((l) => l.name === "screens"),
       mockupAgreed: i.labels.some((l) => l.name === "mockup-agreed"),
+      // Its labels' names, for the factories' routing rules (factories.mjs `route`).
+      labels: i.labels.map((l) => l.name),
     }));
   } catch {
     return [];
@@ -356,18 +359,23 @@ export function refreshBlocks(s) {
   return { error };
 }
 
-// An open factory issue as a new item, with the steps it needs.
+// An open factory issue as a new item, with the steps it needs, in the factory its labels route
+// it to.
 export function issueItem(x) {
-  return {
-    ...newItem({
-      id: `i${x.issue}`,
-      kind: x.kind,
-      title: x.title,
-      source: { issue: x.issue },
-      screens: x.screens,
-      mockupAgreed: x.mockupAgreed,
-      builderModel: P.models.roles.builder,
-    }),
-    needs: x.needs ?? [],
-  };
+  return routeItem(
+    P,
+    {
+      ...newItem({
+        id: `i${x.issue}`,
+        kind: x.kind,
+        title: x.title,
+        source: { issue: x.issue },
+        screens: x.screens,
+        mockupAgreed: x.mockupAgreed,
+        builderModel: P.models.roles.builder,
+      }),
+      needs: x.needs ?? [],
+    },
+    x.labels ?? [],
+  );
 }
