@@ -44,6 +44,7 @@ export const STUB_ALLOW_LIST = [
   "off-feed.test.mjs",
   "open-prs.test.mjs",
   "rebuild-trial.test.mjs",
+  "routing.test.mjs",
   "self-repair-relaunch.test.mjs",
   "small-fixes.test.mjs",
   "stage-waits-cli.test.mjs",
