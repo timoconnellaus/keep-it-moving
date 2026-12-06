@@ -286,7 +286,12 @@ export class FactoryStore {
     if (known?.pushedAt === pushedAt) return known.state;
     const row = first(this.sql, "SELECT state FROM factories WHERE id = ?", id);
     if (!row?.state) return null;
-    const state = json<FactorySnapshot>(row.state);
+    // Read back through the schema: a snapshot an older engine pushed, before
+    // a field was added (the chat's records), gets that field's default. One
+    // a later rule would refuse is kept as it was stored.
+    const stored = json<FactorySnapshot>(row.state);
+    const read = snapshotSchema(Boolean(this.kidOf(id))).safeParse(stored);
+    const state = read.success ? read.data : stored;
     this.snapshots.set(id, { pushedAt, state });
     return state;
   }
