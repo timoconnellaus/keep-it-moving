@@ -591,7 +591,14 @@ function Board({
     fitTo(initial, 0);
   }, [initialized, nodes.length]);
   useEffect(() => {
-    if (fit && started.current) fitTo(fit.ids);
+    if (!fit || !started.current) return;
+    fitTo(fit.ids);
+    // An open preview follows: it shows the first of the new frames.
+    if (!run || fit.ids.includes(run.id)) return;
+    const next = fit.ids.find((id) => frameData(id));
+    if (!next) return;
+    setSelected(next);
+    setRun({ id: next, device: deviceFor(frameData(next)!.w) });
   }, [fit?.key]);
 
   const frameData = (id: string) =>
