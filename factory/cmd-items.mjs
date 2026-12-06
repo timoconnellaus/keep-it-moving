@@ -34,6 +34,7 @@ import {
   NEEDS_SUMMARY,
   noteLast,
   role,
+  STATION_OF,
   TransitionError,
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
@@ -81,6 +82,9 @@ import {
   ChangedScenarioError,
   FormatError,
   formatStoredScenarios,
+  untrackedNote,
+  verdictRefusal,
+  verdictWorkspace,
 } from "./verify.mjs";
 import { cleanUp, findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
 
@@ -267,10 +271,20 @@ export const itemCommands = {
     const caller = itemAt(s, process.cwd());
     if (caller) {
       const r = role(caller);
-      if (caller.id !== id || !ROLE_EVENTS[r]?.includes(type))
+      if (caller.id !== id || !ROLE_EVENTS[r]?.includes(type)) {
+        // Another station's verdict (a design-pass while the item is at verify, #302) says where
+        // the item is and what that station expects.
+        const sentAt = Object.entries(ROLE_EVENTS)
+          .filter(([, evs]) => evs.includes(type) && type !== "blocked")
+          .map(([k]) => STATION_OF[k]);
+        const elsewhere =
+          caller.id === id && sentAt.length
+            ? ` (${id} is at ${caller.station}; ${type} is sent at ${sentAt.join(" or ")})`
+            : "";
         throw new TransitionError(
-          `the ${r} of ${caller.id} may send only: ${(ROLE_EVENTS[r] ?? []).join(", ") || "nothing"}`,
+          `the ${r} of ${caller.id} may send only: ${(ROLE_EVENTS[r] ?? []).join(", ") || "nothing"}${elsewhere}`,
         );
+      }
     }
     // A commit defaults to the caller's HEAD, so no session needs `$(git rev-parse HEAD)`, which
     // would keep the call in the sandbox. A block records it too, if it can (the loop guard asks
@@ -395,6 +409,15 @@ export const itemCommands = {
         throw new TransitionError(
           `not yet: the format step failed on the scenario files (${P.commands.format}), so nothing was stored: fix what it reports in the scenarios and send contract-ok again.\n${failed}`,
         );
+    }
+    // The verdict's workspace (#302): at the commit it names, with no change to a tracked file.
+    // Untracked files don't refuse it (the factory writes some itself); its history lists them.
+    let untracked = null;
+    if (type === "verify-pass" && item.worktree && existsSync(item.worktree)) {
+      const ws = verdictWorkspace(item.worktree);
+      const refused = verdictRefusal(type, f.sha, ws);
+      if (refused) throw new TransitionError(refused);
+      untracked = untrackedNote(ws.untracked);
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
@@ -618,6 +641,7 @@ export const itemCommands = {
         // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
         factory: type === "blocked" && cls === "factory" ? true : null,
         issue: issues[0] ?? null,
+        untracked,
       });
       // The check fails on main too: held at its station as a factory problem, waiting on the
       // shared fix, its reason naming the check, the tests and main's commit (#237).

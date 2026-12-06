@@ -642,7 +642,7 @@ nope: this project's are main, fast, design`). **`factory move <id> <factory>`**
   item (history `move`, `from fast to main`); an item past queued is refused (`i300 is at build;
 only a queued item moves`), as is an unknown factory.
 - **The contract sends an item back to be routed** (`factory event <id> reroute --detail
-"<why>"`, from its workspace: `ROLE_EVENTS.contract` in `launch.mjs`): only at the contract with
+"<why>"`, from its workspace: `ROLE_EVENTS.contract` in `machine.mjs`): only at the contract with
   no PR, the item goes back to `queued` in the project's default factory, with no hold, its
   history saying `back from fast: <why>`; its workspace is cleaned up as after `needs-issue`, and
   the feed starts it again at its new factory's first station. Without `--detail`, or from
@@ -956,7 +956,19 @@ PR's head, records the run on the item (`scenarioRun`, `by: "engine"`), and then
 The session's prompt says which of these it is, and that the verifier doesn't run `factory
 scenarios` itself unless it has a reason to run them again. `factory launch <id> --dry-run` shows
 the review's prompt; `--mode judge|reverify` the others. The run's own output goes to
-`runs/<item>.verify-run.log` in the home.
+`runs/<item>.verify-run.log` in the home. A verifier launched for an item that has left verify
+(the run ended after it moved on) is refused, naming the item's station; so is any session whose
+chat starts, within 10 minutes of its launch, after its item left the station it was launched
+for: the stand-in exits with that line before Claude starts (issue #302).
+
+**The verdict's workspace** (issue #302). `verify-pass` is refused, before anything else runs,
+while the workspace's HEAD is another commit than `--sha` (naming both), or while a tracked file
+is changed and not committed (naming it: "commit or restore it"). Untracked files never refuse it:
+the factory writes some itself (the designer's brief, a download folder such as `.pnpm-store/`),
+and the adoption stages only the scenario files. The `verify-pass` history entry lists them
+(`untracked`, a new folder once, at most 20). A verdict sent from another station's session (a
+`design-pass` while the item is at verify) is refused naming the item's station, the events it
+expects and the station the verdict belongs to.
 
 A failing run's report (`failureReport`) is the step that failed (the setup, a command or the
 walkthrough) and its output, less Node's own stack frames, so the verifier sees every failing
