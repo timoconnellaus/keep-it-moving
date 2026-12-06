@@ -6,9 +6,9 @@
 // hold, until main's latest run is green, then the front is brought up to main again. Items
 // behind the front are never pushed to, read or moved, however often main moves.
 
-import { existsSync } from "node:fs";
-import { identity, P, ROOT, sh } from "./context.mjs";
+import { P, ROOT, sh } from "./context.mjs";
 import { print } from "./line.mjs";
+import { bringUp } from "./up-to-main.mjs";
 import {
   apply,
   failingChecks,
@@ -59,60 +59,6 @@ export function readMain() {
       return run;
     },
   };
-}
-
-const git = (cwd, ...args) => sh("git", args, { cwd }).trim();
-
-// Brings the front's branch up to main in its workspace. Returns { upToDate, main },
-// { pushed, from, main }, { conflict, main }, or { error } when the workspace can't do it (no
-// checkout there): then its CI is read as it is.
-export function bringUp(item) {
-  const cwd = item.worktree;
-  if (!cwd || !existsSync(cwd)) return { error: "no workspace" };
-  const ref = `origin/${P.mainBranch}`;
-  let main;
-  let from;
-  try {
-    git(cwd, "fetch", "-q", "origin");
-    main = git(cwd, "rev-parse", ref);
-    from = git(cwd, "rev-parse", "HEAD");
-  } catch (err) {
-    return { error: String(err.message).split("\n")[0] };
-  }
-  try {
-    git(cwd, "merge-base", "--is-ancestor", ref, "HEAD");
-    return { upToDate: true, main };
-  } catch (err) {
-    if (err.status !== 1) return { error: String(err.message).split("\n")[0] };
-  }
-  try {
-    git(cwd, ...identity(cwd), "merge", "-q", "--no-edit", ref);
-  } catch (err) {
-    let conflicted = "";
-    try {
-      conflicted = git(cwd, "diff", "--name-only", "--diff-filter=U");
-    } catch {
-      // Not readable: it is no conflict we can name.
-    }
-    try {
-      git(cwd, "merge", "--abort");
-    } catch {
-      // Nothing to abort.
-    }
-    if (conflicted) return { conflict: true, main, files: conflicted };
-    return { error: String(err.message).split("\n")[0] };
-  }
-  try {
-    git(cwd, "push", "-q", "origin", "HEAD");
-  } catch (err) {
-    try {
-      git(cwd, "reset", "-q", "--hard", from);
-    } catch {
-      // Left as it is: the next beat finds it up to date, or tries again.
-    }
-    return { error: String(err.message).split("\n")[0] };
-  }
-  return { pushed: git(cwd, "rev-parse", "HEAD"), from, main };
 }
 
 const save = (s, next) => {
