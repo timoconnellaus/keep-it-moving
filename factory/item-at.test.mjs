@@ -1,6 +1,7 @@
 // itemAt (test-helpers.mjs): an item at each station as a real item is there, in its own project,
 // which the real factory command then drives on.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -153,9 +154,20 @@ test("contract-ok from an item at contract moves it to build and launches the bu
 
 test("opts.answers are the fakes' overrides", () => {
   const p = itemAt("build", {
-    answers: { gh: { "issue view": { number: 1, title: "Mine" } } },
+    answers: {
+      gh: { "issue view": { number: 1, title: "Mine" }, "only-mine": "marker" },
+    },
   });
   const r = p.run(p.root, "launch", p.id);
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(p.fakes.calls().some((c) => c.tool === "gh"));
+  // The item's own fakes answer as the overrides say, where the defaults would not.
+  const gh = (...args) =>
+    spawnSync(join(p.fakes.bin, "gh"), args, { encoding: "utf8" });
+  const view = gh("issue", "view", "1", "--repo", "o/r", "--json", "title");
+  assert.equal(view.status, 0, view.stderr);
+  assert.deepEqual(JSON.parse(view.stdout), { number: 1, title: "Mine" });
+  const mine = gh("only-mine");
+  assert.equal(mine.status, 0, mine.stderr);
+  assert.equal(mine.stdout.trim(), "marker");
+  assert.deepEqual(p.fakes.calls().at(-1), { tool: "gh", args: ["only-mine"] });
 });

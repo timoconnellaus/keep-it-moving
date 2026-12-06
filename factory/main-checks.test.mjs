@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { canSandbox } from "./checks.mjs";
 import { newItem } from "./machine.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const skip = canSandbox() ? false : "sandbox-exec can't run here";
@@ -25,21 +26,32 @@ const skip = canSandbox() ? false : "sandbox-exec can't run here";
 const CHECK = (base) =>
   `echo "$PWD" >> ${JSON.stringify(join(base, "runs.log"))}; st=0; for f in fails/*; do [ -e "$f" ] || continue; echo "not ok 1 - $(basename "$f") (3ms)"; st=1; done; exit $st`;
 
-// gh: issue create files the next number; issue view reads issues.json; the rest fails.
-const FAKE_GH = (base) => `#!/bin/sh
-echo "$*" >> ${JSON.stringify(join(base, "gh.log"))}
-if [ "$1 $2" = "issue create" ]; then
-  n=$(cat ${JSON.stringify(join(base, "next-issue"))})
-  echo $((n + 1)) > ${JSON.stringify(join(base, "next-issue"))}
-  echo "https://github.com/me/checked/issues/$n"
-  exit 0
-fi
-if [ "$1 $2" = "issue view" ]; then
-  node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(JSON.stringify({ state: s[process.argv[2]] ?? "OPEN" }))' ${JSON.stringify(join(base, "issues.json"))} "$5"
-  exit 0
-fi
-exit 1
-`;
+// gh (fakeTools): issue create files the next number; issue view reads issues.json, in the
+// fakes' folder; the rest keeps the fakes' defaults.
+const ANSWERS = {
+  gh: {
+    "issue create": (_args, { dir, require }) => {
+      const fs = require("node:fs");
+      const file = require("node:path").join(dir, "next-issue");
+      const n = fs.existsSync(file)
+        ? Number(fs.readFileSync(file, "utf8"))
+        : 300;
+      fs.writeFileSync(file, String(n + 1));
+      return "https://github.com/me/checked/issues/" + n;
+    },
+    "issue view": (args, { dir, require }) => {
+      const fs = require("node:fs");
+      const file = require("node:path").join(dir, "issues.json");
+      const s = fs.existsSync(file)
+        ? JSON.parse(fs.readFileSync(file, "utf8"))
+        : {};
+      const n = args.find(
+        (x, k) => /^\d+$/.test(x) && args[k - 1] !== "--repo",
+      );
+      return { state: s[n] ?? "OPEN" };
+    },
+  },
+};
 
 function setup({ mainFails = [], station = "build", items = ["m1"] } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "main-checks-")));
@@ -103,16 +115,17 @@ function setup({ mainFails = [], station = "build", items = ["m1"] } = {}) {
   mkdirSync(join(base, "state"), { recursive: true });
   const stateFile = join(base, "state", "state.json");
   writeFileSync(stateFile, JSON.stringify(state));
-  const bin = join(base, "bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "gh"), FAKE_GH(base), { mode: 0o755 });
-  writeFileSync(join(base, "next-issue"), "300\n");
-  writeFileSync(join(base, "issues.json"), "{}");
+  const fakes = fakeTools(base, ANSWERS);
+  const ghLog = () =>
+    fakes
+      .calls()
+      .filter((c) => c.tool === "gh")
+      .map((c) => c.args.join(" "));
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith("FACTORY_")) delete env[k];
   env.FACTORY_ENGINE_HOME = join(base, "engine");
   env.FACTORY_NO_RETRO = "1";
-  env.PATH = `${bin}:${env.PATH}`;
+  env.PATH = `${fakes.bin}:${env.PATH}`;
   // An event sent from the item's workspace (its session); `resolve` from outside it.
   const factory = (id, ...args) =>
     spawnSync(
@@ -140,7 +153,19 @@ function setup({ mainFails = [], station = "build", items = ["m1"] } = {}) {
     git(cwd, "commit", "-q", "-m", `${on ? "break" : "mend"} ${name}`);
   };
   const mainSha = () => git(root, "rev-parse", "HEAD");
-  return { base, root, spaces, git, factory, read, lines, fail, mainSha };
+  return {
+    base,
+    fakes,
+    ghLog,
+    root,
+    spaces,
+    git,
+    factory,
+    read,
+    lines,
+    fail,
+    mainSha,
+  };
 }
 
 const onMainRuns = (p) =>
@@ -167,7 +192,7 @@ test(
     assert.equal(onMainRuns(p).length, 1);
     assert.equal(p.lines("setup.log").length, 1);
     assert.equal(
-      p.lines("gh.log").filter((l) => l.startsWith("issue create")).length,
+      p.ghLog().filter((l) => l.startsWith("issue create")).length,
       1,
     );
     assert.ok(p.read().mainChecks[`${p.mainSha()} ${CHECK(p.base)}`].failed);
@@ -177,13 +202,11 @@ test(
     assert.deepEqual(p.read().items.m2.waiting.issues, [300]);
     assert.equal(onMainRuns(p).length, 1);
     assert.equal(
-      p.lines("gh.log").filter((l) => l.startsWith("issue create")).length,
+      p.ghLog().filter((l) => l.startsWith("issue create")).length,
       1,
     );
     assert.ok(
-      p
-        .lines("gh.log")
-        .some((l) => /^issue view --repo me\/checked 300 /.test(l)),
+      p.ghLog().some((l) => /^issue view --repo me\/checked 300 /.test(l)),
     );
   },
 );
@@ -191,7 +214,10 @@ test(
 test("a closed shared issue is filed again on the next hold", { skip }, () => {
   const p = setup({ mainFails: ["clock drifts"], items: ["m1", "m2"] });
   assert.equal(p.factory("m1", "built", "--pr", "5").status, 0);
-  writeFileSync(join(p.base, "issues.json"), JSON.stringify({ 300: "CLOSED" }));
+  writeFileSync(
+    join(p.fakes.dir, "issues.json"),
+    JSON.stringify({ 300: "CLOSED" }),
+  );
   const r = p.factory("m2", "built", "--pr", "6");
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(p.read().items.m2.waiting.issues, [301]);
@@ -216,7 +242,7 @@ test(
     assert.equal(i.station, "build");
     assert.equal(i.waiting, null);
     assert.equal(
-      p.lines("gh.log").filter((l) => l.startsWith("issue create")).length,
+      p.ghLog().filter((l) => l.startsWith("issue create")).length,
       0,
     );
   },
