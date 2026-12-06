@@ -34,7 +34,7 @@ test(
     }));
     const REASON = "the browser can't start in the session's sandbox";
     const ON = {
-      factory: "Waiting on a factory fix",
+      factory: "With the coordinator: a factory fix",
       spec: "Waiting on the coordinator",
     } as const;
     // i60 is held with the class given (null: not held, an agent has it); i61 is always building.

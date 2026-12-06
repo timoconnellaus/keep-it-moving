@@ -708,10 +708,16 @@ The owner should only ever be asked a product choice. So every hold is classed w
   limits, the CI fix and conflict limits, and `ci-silent`. The item waits on its fix: the issues
   `--issue <n>` names (repeatable), or else a new `factory-fix` issue, as before. When every linked
   issue is closed, `reconcile` runs the item's station again by itself and says so in its history.
+  The hold is the coordinator's, never the owner's (issue #303): kim shows "With the coordinator
+  (a factory fix): …" on its card and "With the coordinator: a factory fix" on its badge. A fix
+  issue no item builds (none in the state comes from it, or only a dropped one) is one the
+  coordinator must feed: the card's line says "the coordinator must feed #<n>" before the reason.
 - **`spec`: the spec contradicts the code or itself.** Raised by `blocked --class spec` and
   `contract-drift`. The item waits on the coordinator (kim shows "Waiting on the coordinator", a
   note, not a decision), who amends the spec and sends `resolve --detail`, which runs the station
-  again with the detail.
+  again with the detail. A `resolve` sent from outside every item's workspace is the
+  coordinator's: its history entry carries `by: "coordinator"`, and kim titles it "Dealt with by
+  the coordinator" (actor `engine`), not the owner's "Dealt with".
 - **`product`: a real choice for the owner.** Raised by `blocked --class product`, and the mockup
   and walkthrough gates. The owner decides in kim, through the decision gate (`decisionOptions`).
 
