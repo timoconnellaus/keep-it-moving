@@ -18,7 +18,7 @@ import {
   mainHoldWords,
   runChecks,
 } from "./checks.mjs";
-import { gh, P, sh } from "./context.mjs";
+import { gh, P, ROOT, sh } from "./context.mjs";
 import { EngineBehind, sessionBar } from "./engine-fresh.mjs";
 import {
   mockupRoundOf,
@@ -59,6 +59,7 @@ import {
   changedScenarios,
   engineStubProblem,
   interfaceProblem,
+  interfaceText,
   mapProblem,
   overwrites,
   readManifest,
@@ -76,12 +77,14 @@ import {
   shared,
   update,
 } from "./store.mjs";
+import { proofRefusal, proveScenarios } from "./prove.mjs";
 import { takePoolSlot } from "./slots.mjs";
 import { recordAtStation } from "./times.mjs";
 import {
   adoptScenarios,
   ChangedScenarioError,
   FormatError,
+  OverwriteError,
   formatStoredScenarios,
   untrackedNote,
   verdictRefusal,
@@ -567,31 +570,32 @@ export const itemCommands = {
     let mainHold = null;
     // The checks' flaky tests and those failing on main too (#298), kept on the history entry.
     const checkNotes = { flaky: [], alsoOnMain: [] };
-    if (checked && !skipChecks && P.checks.built.length) {
-      // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
-      // who waits, and the wait is the item's time at its station (times.mjs).
-      const take = (where) => (pool, check) => {
-        const show = () => {
-          try {
-            pushKim(load());
-          } catch {
-            // pushKim logs its own failures.
-          }
-        };
-        const slot = takePoolSlot(pool, {
-          label: `${P.name} ${item.id} ${type} check${where}: ${check.run}`,
-          state: load(),
-          waiting: show,
-        });
-        if (slot.waited) {
-          show();
-          recordAtStation(shared(), item.id, "slot", slot.waitedFrom, slot.at, {
-            pool,
-            run: check.run,
-          });
+    // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
+    // who waits, and the wait is the item's time at its station (times.mjs). The contract's
+    // proof (#301) takes its slots the same way.
+    const take = (where) => (pool, check) => {
+      const show = () => {
+        try {
+          pushKim(load());
+        } catch {
+          // pushKim logs its own failures.
         }
-        return slot;
       };
+      const slot = takePoolSlot(pool, {
+        label: `${P.name} ${item.id} ${type} check${where}: ${check.run}`,
+        state: load(),
+        waiting: show,
+      });
+      if (slot.waited) {
+        show();
+        recordAtStation(shared(), item.id, "slot", slot.waitedFrom, slot.at, {
+          pool,
+          run: check.run,
+        });
+      }
+      return slot;
+    };
+    if (checked && !skipChecks && P.checks.built.length) {
       // A failing test file is run again alone before it counts (#298): one that passes alone
       // is flaky, kept on the event's history entry, and fails nothing.
       let rest = P.checks.built;
@@ -645,6 +649,48 @@ export const itemCommands = {
         rest = rest.slice(rest.indexOf(failed.check) + 1);
       }
     }
+    // The contract proves its scenarios on main before the builder starts (#301, prove.mjs): they
+    // lint and typecheck, fail on main on their tests (unless marked guards-existing), and run a
+    // test in every file. Only the coordinator, outside every item's workspace, may skip it.
+    if (f["skip-proof"] === true && type !== "contract-ok")
+      throw new TransitionError("--skip-proof is only for contract-ok");
+    const skipProof = type === "contract-ok" && f["skip-proof"] === true;
+    if (skipProof && caller)
+      throw new TransitionError(
+        `--skip-proof may be sent only from outside an item's workspace (by the coordinator); fix what the proof reports and send contract-ok again`,
+      );
+    let proved = null;
+    if (
+      type === "contract-ok" &&
+      !skipProof &&
+      !process.env.FACTORY_NO_PROOF &&
+      existsSync(join(paths.scenarios(id), "manifest.json"))
+    ) {
+      const main = fetchMain(ROOT, { main: P.mainBranch });
+      if (main.error)
+        throw new TransitionError(
+          `not yet: the scenarios can't be proven on main: ${main.error}`,
+        );
+      console.log(
+        `proving ${id}'s scenarios on main at ${main.sha.slice(0, 7)} (lint, typecheck, each scenario; this takes minutes)`,
+      );
+      const proof = proveScenarios({
+        id,
+        sha: main.sha,
+        repoRoot: ROOT,
+        setup: P.scenarios.setup,
+        lint: P.commands.lint ?? null,
+        typecheck: P.commands.typecheck ?? null,
+        ports: P.ports,
+        run: P.run,
+        env: P.scenarios.env ?? null,
+        iface: interfaceText(id) ?? "",
+        take: (pool, cmd) => take(" proof")(pool, { run: cmd }),
+      });
+      if (proof.problems.length)
+        throw new TransitionError(proofRefusal(main.sha, proof.problems));
+      proved = main.sha.slice(0, 12);
+    }
     // The event on an item as it is (`base`). The slow steps' results (the scenarios adopted, the
     // open PRs read, the gates opened) are kept, so running it again under the lock, on the item
     // as another process left it since this one loaded it, does none of them twice (i185).
@@ -670,6 +716,8 @@ export const itemCommands = {
             }))
           : null,
         alsoOnMain: checkNotes.alsoOnMain.length ? checkNotes.alsoOnMain : null,
+        skipProof: skipProof || null,
+        proved,
         summary: summary?.slice(0, 500),
         // Who found the scenarios wrong, for the contract's prompt.
         // The engine's own scenario run at verify sends it with `by: "engine"` (i52).
@@ -720,7 +768,8 @@ export const itemCommands = {
           } catch (err) {
             if (
               !(err instanceof FormatError) &&
-              !(err instanceof ChangedScenarioError)
+              !(err instanceof ChangedScenarioError) &&
+              !(err instanceof OverwriteError)
             )
               throw err;
             slow.adopted = err;
@@ -742,6 +791,15 @@ export const itemCommands = {
             detail: slow.adopted.output,
             prevent:
               "the stored scenarios formatted at contract-ok, in a workspace whose format command runs",
+          });
+        else if (slow.adopted instanceof OverwriteError)
+          next = apply(base, {
+            type: "blocked",
+            class: "factory",
+            summary: slow.adopted.message.slice(0, 500),
+            detail: slow.adopted.output,
+            prevent:
+              "scenario files named factory-<id>, which a builder's file can't take",
           });
         else next = { ...next, ...slow.adopted };
       }

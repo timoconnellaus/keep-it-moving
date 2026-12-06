@@ -138,11 +138,20 @@ again at that factory's contract.
    your map: `small` (a file or two), `normal`, or `large` (many files, or a new mechanism). In
    doubt between routine and risky, say risky.
 
+   `contract-ok` proves the scenarios on main first, which takes minutes: give the command a long
+   timeout (10 minutes). It refuses, listing every problem, a scenario that doesn't lint or
+   typecheck, passes on main already, fails in its set-up (a hook, a fixture, an import of
+   something that is neither on main nor named in `interface.md`) or runs no test. Each scenario
+   must fail on main on its assertion, so import only what main has or the interface names. A
+   scenario that guards behaviour main already has is marked `"guards-existing": true` on its
+   file in the manifest. Fix what it lists and send `contract-ok` again.
+
 **Called back with `scenarios-wrong`:** the item is built, and the verifier or CI fixer found
 your scenarios wrong (the finding is in your prompt). Fix the scenarios where the finding is right,
 keeping to the agreed examples, and don't touch the build. Keep `interface.md` true to them, but
 don't move the interface under a build that met it. Run `factory scenarios <id>` (the PR's
-head) to check them, then send `contract-ok`: the item goes straight back to verify. The
+head) to check them, then send `contract-ok` (proved on main again, as above): the item goes
+straight back to verify. The third `scenarios-wrong` holds the item for the coordinator instead. The
 scenarios may already be in the PR; the factory brings its copies in line with your manifest at
 the next verdict, removing any file you renamed or dropped. If the
 finding is wrong, or fixing it needs behaviour the examples don't state, send `contract-drift`.

@@ -127,6 +127,7 @@ function project({
     FACTORY_PROJECT: root,
     FACTORY_ENGINE_HOME: join(dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
   });
   // Runs `factory`; returns its exit status and all it printed.
   const factory = (cwd, ...args) => {
@@ -293,7 +294,7 @@ test("given an item sent back to the contract with scenarios-wrong, when the con
 // ---------------------------------------------------------------------------------------------
 // Adoption after verify-pass
 
-test("given a scenario target the builder already wrote at the build's commit, when the verifier sends verify-pass, then adoption is refused naming the file, and the builder's file, the branch and the item are unchanged", () => {
+test("given a scenario target the builder already wrote at the build's commit, when the verifier sends verify-pass, then the item is held for the factory naming the file (#301, example 6), and the builder's file and the branch are unchanged", () => {
   const target = "tests/factory-i7.test.mjs";
   const p = project({
     station: "verify",
@@ -301,8 +302,7 @@ test("given a scenario target the builder already wrote at the build's commit, w
     scenarios: { [target]: SCENARIO },
   });
   const r = verifyPass(p);
-  assert.notEqual(r.status, 0, `verify-pass was not refused:\n${r.output}`);
-  assert.ok(r.output.includes(target), r.output);
+  assert.equal(r.status, 0, r.output);
   assert.equal(readFileSync(join(p.work, target), "utf8"), BUILDERS);
   assert.equal(p.git("rev-parse", "HEAD"), p.head);
   assert.equal(p.remoteHead(), p.head);
@@ -310,9 +310,11 @@ test("given a scenario target the builder already wrote at the build's commit, w
   const i = p.read();
   assert.equal(i.station, "verify");
   assert.ok(!i.verdict?.scenariosAdded);
+  assert.equal(i.waiting?.class, "factory");
+  assert.ok(i.waiting.reason.includes(target), i.waiting.reason);
 });
 
-test("given two scenarios, the first new and the second at a file the builder wrote, when the verifier sends verify-pass, then nothing is committed or pushed and the builder's file is unchanged", () => {
+test("given two scenarios, the first new and the second at a file the builder wrote, when the verifier sends verify-pass, then nothing is committed or pushed, the builder's file is unchanged and the item is held for the factory", () => {
   const fresh = "tests/factory-i7.test.mjs";
   const taken = "tests/factory-i7-billing.test.mjs";
   const p = project({
@@ -321,8 +323,8 @@ test("given two scenarios, the first new and the second at a file the builder wr
     scenarios: { [fresh]: SCENARIO, [taken]: SCENARIO },
   });
   const r = verifyPass(p);
-  assert.notEqual(r.status, 0, `verify-pass was not refused:\n${r.output}`);
-  assert.ok(r.output.includes(taken), r.output);
+  assert.equal(r.status, 0, r.output);
+  assert.ok(p.read().waiting?.reason.includes(taken), r.output);
   assert.equal(readFileSync(join(p.work, taken), "utf8"), BUILDERS);
   assert.equal(p.git("rev-parse", "HEAD"), p.head);
   assert.equal(p.remoteHead(), p.head);

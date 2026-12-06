@@ -30,6 +30,7 @@ function start(p, args, { cwd = p.root, path = process.env.PATH } = {}) {
     FACTORY_PROJECT: p.root,
     FACTORY_ENGINE_HOME: join(p.dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
     PATH: path,
   });
   return new Promise((done) => {

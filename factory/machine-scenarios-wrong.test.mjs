@@ -149,11 +149,41 @@ test("11. contract-drift from there holds the item for the owner at the contract
   assert.match(i.waiting.reason, /spec drift/);
 });
 
-test("12. the retro hears about it, and many of them don't hold the item", () => {
+test("12. the retro hears about it, and up to the limit they don't hold the item", () => {
   let i = atVerify();
-  for (let n = 0; n < LIMITS.bounces + 2; n++) i = run(i, WRONG, "contract-ok");
+  for (let n = 0; n < LIMITS.scenariosWrong; n++)
+    i = run(i, WRONG, "contract-ok");
   assert.equal(i.station, "verify");
   assert.equal(i.waiting, null);
-  assert.equal(i.scenariosWrong, LIMITS.bounces + 2);
+  assert.equal(i.scenariosWrong, LIMITS.scenariosWrong);
   assert.ok(troubles(i).some((t) => /scenarios were wrong/.test(t)));
+});
+
+test("13. #301 example 8: after two, a third scenarios-wrong holds the item for the coordinator (spec) instead of returning it", () => {
+  assert.equal(LIMITS.scenariosWrong, 2);
+  const twice = run(atVerify(), WRONG, "contract-ok", WRONG, "contract-ok");
+  assert.equal(twice.station, "verify");
+  const i = run(twice, WRONG);
+  assert.equal(i.station, "verify", "not back at the contract");
+  assert.equal(i.waiting?.class, "spec");
+  assert.match(i.waiting.reason, /found wrong 3 times/);
+  assert.equal(i.scenariosWrong, 3);
+  const last = i.history.at(-1);
+  assert.equal(last.event, "scenarios-wrong");
+  assert.equal(last.hold, true);
+  assert.equal(last.detail, WRONG.detail);
+});
+
+test("14. #301 example 8: the third from the CI fixer holds too", () => {
+  const twice = run(atCiFix(), WRONG, "contract-ok", WRONG, "contract-ok");
+  const i = run(
+    run(
+      twice,
+      { type: "verify-pass", sha: SHA },
+      { type: "ci-failed", detail: "x" },
+    ),
+    WRONG,
+  );
+  assert.equal(i.station, "ci-fix");
+  assert.equal(i.waiting?.class, "spec");
 });

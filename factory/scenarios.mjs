@@ -273,7 +273,7 @@ export function changedScenarioRefusal(id, type, files) {
 // Returns the command's whole output, and its exit (a signal's name when one stopped it).
 // `bin` (the checkout's `.nvmrc` Node, node.mjs) goes first on the PATH when there is one.
 // `env` is the project's `scenarios.env` (project.mjs), applied over the factory's own.
-function run(cmd, cwd, logFile, ports = null, bin = null, env = null) {
+export function run(cmd, cwd, logFile, ports = null, bin = null, env = null) {
   const port = ports
     ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
     : {};
@@ -647,6 +647,30 @@ const NODE_FRAME = new RegExp(
 // Walkthroughs are uploaded for the owner to watch, so each is made small first: H.264 at most
 // 960 wide, 10 frames a second, no sound, and clips under 2 seconds dropped. App screens are
 // mostly still, so a minute is about 200 KB. Without ffmpeg the recordings stay as they are.
+// A walkthrough starts on its first scene, not on the sign-in and loading before it: each scene's
+// file (`scene-<n>-<width>.json`, written by e2e/factory-scene.ts) holds its `start`, seconds from
+// the page's recording, and every video in a folder (one folder per test and width) is cut at the
+// earliest start among that folder's scene files, when it is half a second or more.
+export function videoCut(folder) {
+  let files;
+  try {
+    files = readdirSync(folder).filter((f) => /^scene-.*\.json$/.test(f));
+  } catch {
+    return 0;
+  }
+  let cut = Infinity;
+  for (const f of files) {
+    try {
+      const start = JSON.parse(readFileSync(join(folder, f), "utf8"))?.start;
+      if (typeof start === "number" && Number.isFinite(start) && start >= 0)
+        cut = Math.min(cut, start);
+    } catch {
+      // An unreadable scene file names no start.
+    }
+  }
+  return cut !== Infinity && cut >= 0.5 ? cut : 0;
+}
+
 export function shrinkVideos(dir, log) {
   if (!existsSync(dir)) return;
   const webms = readdirSync(dir, { recursive: true })
@@ -655,12 +679,15 @@ export function shrinkVideos(dir, log) {
   for (const f of webms) {
     const from = join(dir, f);
     const to = from.replace(/\.webm$/, ".mp4");
+    const cut = videoCut(dirname(from));
     const r = spawnSync(
       "ffmpeg",
       [
         "-y",
         "-loglevel",
         "error",
+        // Before -i while re-encoding, the seek is accurate: the first frame is the scene's.
+        ...(cut ? ["-ss", cut.toFixed(3)] : []),
         "-i",
         from,
         "-vf",
