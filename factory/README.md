@@ -53,6 +53,21 @@ anything is built for it ("Items", issue #43). A queued item whose issue was clo
 starts the next queued item instead. When GitHub can't be read the item stays queued, with a line
 saying why.
 
+**Taking the `factory` label off an issue** stops its unfinished item before another session
+starts (issue #193). `reconcile` reads every unfinished issue item's labels (`gh issue view <n>
+--json labels`; private briefs and stage steps have none): one whose label is gone is held where
+it is, branch, workspace and PR kept, by the event `off-feed` ("Taken off the feed: nothing runs
+until it is put back or dropped.", a `spec` hold), recorded once, and every live session of it is
+stopped. Every launch of a station's session reads the label first too (a move such as
+`contract-ok` stands, but no session starts on an item taken off). Put the label back and the next
+`reconcile` records `on-feed`: the hold ends (a hold the item had before comes back) and the
+station's session is launched again in the same workspace; at `ci` it just waits for CI. A queued
+item without the label stays queued: `feed` passes over it with a line and starts the next, and
+`start` refuses it. Drop a held item as any other (`factory event <id> drop`). A gh call that
+fails is "can't tell": nothing is recorded and no session starts on that pass; a launch it stopped
+is made by the next `reconcile`. Neither `off-feed` nor `on-feed` is a trouble (no retro) or a
+return.
+
 When an item merges or is dropped, the factory removes its Orca workspace and branch, and its
 hidden scenarios (merged, they are regression tests in the repo). Its brief, walkthroughs and
 session transcripts stay for the retro. In a project with a deploy (its config's `deploy`), a
@@ -851,7 +866,13 @@ changing anything, a `to` the build already has at its commit that isn't one of 
 scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
 so the builder renames it in its own session: nothing is saved or launched, the refusal names only
 the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
-sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands: a pass means "this
+sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands, then, once they have all passed, the project's
+typecheck (`commands.typecheck`, when the config names one) over the checkout with the scenarios in
+place, once per run. A typecheck that fails on an error in a scenario file (a path that is a `to`,
+or the end of one, as a workspace's typecheck prints it relative to its package) is the contract's
+fault, not the build's: the run fails with `fault: "scenarios"` and every such error line, and its
+report starts "The scenarios don't typecheck" and lists them, one per line. One that fails only on
+the build's files is reported as any failed step. A pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
 
@@ -885,13 +906,14 @@ background, taking its slots in the browser and heavy pools as any run does). It
 PR's head, records the run on the item (`scenarioRun`, `by: "engine"`), and then
 (`machine.mjs`, `verifyMode`):
 
-| The run                                                                                                    | Then                                                                                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| passed, on a new build                                                                                     | the verifier (`models.roles.verifier`, or the other model from the builder), told the scenarios passed at the commit: its job narrows to the review, the diff against the spec and examples, test gaps and quality |
-| failed                                                                                                     | a short **judge** (`models.roles.judge`, Opus), handed the failure report and `interface.md`: `verify-fail` (the build is wrong, with the failing examples for the builder) or `scenarios-wrong`                   |
-| passed, back from the contract, at the commit a verifier already reviewed (`verified`, the last verdict's) | `verify-pass` with no session                                                                                                                                                                                      |
-| passed, after a CI fix (or another new head) on a reviewed build                                           | a **re-verify** (`models.roles.reverify`, Sonnet) that reads only the diff since the reviewed commit; the CI fixer still may not edit tests                                                                        |
-| couldn't start (the checkout, its setup, or the web server didn't start)                                   | tried once more, then held as a factory problem with the log's tail, never a session                                                                                                                               |
+| The run                                                                                                    | Then                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| passed, on a new build                                                                                     | the verifier (`models.roles.verifier`, or the other model from the builder), told the scenarios passed at the commit: its job narrows to the review, the diff against the spec and examples, test gaps and quality                                                                              |
+| failed on the scenarios' own type errors (`fault: "scenarios"`)                                            | the engine sends `scenarios-wrong` itself (`by: "engine"`), its detail the report with every error in a scenario file, and launches the contract; no judge, no verdict, nothing adopted. Its `contract-ok` sends the item straight back to verify, where the run (the typecheck too) goes again |
+| failed (anything else)                                                                                     | a short **judge** (`models.roles.judge`, Opus), handed the failure report and `interface.md`: `verify-fail` (the build is wrong, with the failing examples for the builder) or `scenarios-wrong`                                                                                                |
+| passed, back from the contract, at the commit a verifier already reviewed (`verified`, the last verdict's) | `verify-pass` with no session                                                                                                                                                                                                                                                                   |
+| passed, after a CI fix (or another new head) on a reviewed build                                           | a **re-verify** (`models.roles.reverify`, Sonnet) that reads only the diff since the reviewed commit; the CI fixer still may not edit tests                                                                                                                                                     |
+| couldn't start (the checkout, its setup, or the web server didn't start)                                   | tried once more, then held as a factory problem with the log's tail, never a session                                                                                                                                                                                                            |
 
 The session's prompt says which of these it is, and that the verifier doesn't run `factory
 scenarios` itself unless it has a reason to run them again. `factory launch <id> --dry-run` shows
@@ -924,7 +946,12 @@ The run's full log, every step, stays in the home (`runs/`), closed to the verif
 - **No session changes its own Claude settings.**
 - **`factory` and `gh` run as plain commands**, which run outside the sandbox: a compound call
   would run inside it and fail, so the guard refuses it with the reason, adding that nothing in the
-  command ran, not even a file it would have written.
+  command ran, not even a file it would have written. A backtick anywhere in the call, even
+  quoted or escaped, makes it compound too, so the guard refuses it, saying nothing was sent:
+  `factory event <id> <type> --detail-file <path>` takes the detail from a file, exactly as
+  written, for Markdown with backticks (which the guard refuses in a command line), and gh's
+  `--body-file <path>` does the same for a PR or comment body. A path in the hidden home is
+  refused, and so are `--detail` and `--detail-file` together.
 - **A red main stops the line** (`factory line stop`).
 - **Browser and heavy work runs through the factory.** Chromium can't start in a session's
   sandbox (it registers a macOS service at launch), and many sessions running heavy tests at
@@ -1173,6 +1200,7 @@ factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
+factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markdown with backticks, from a file
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it

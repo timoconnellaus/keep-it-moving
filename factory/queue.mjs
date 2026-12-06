@@ -257,6 +257,33 @@ export function dropIfClosed(item) {
   };
 }
 
+// Whether an issue item is on the feed (issue #193): its issue has the `factory` label. Gives
+// { onFeed: true|false }, or { error } when gh fails: then nobody can tell, so nothing is recorded
+// and no session starts on it this pass. An answer with no label list says nothing was taken off.
+export function feedLabel(issue) {
+  try {
+    const { labels } = JSON.parse(
+      gh(["issue", "view", String(issue), "--json", "labels"]),
+    );
+    if (!Array.isArray(labels)) return { onFeed: true };
+    return { onFeed: labels.some((l) => (l?.name ?? l) === FEED_LABEL) };
+  } catch (err) {
+    return { error: String(err?.message ?? err).split("\n")[0] };
+  }
+}
+export const FEED_LABEL = "factory";
+
+// A queued issue item taken off the feed, by the line feed prints and start's refusal, or null
+// when it is on the feed, not an issue item, or its labels can't be read.
+export function offFeedQueued(item) {
+  if (item.station !== "queued" || item.source?.issue === undefined)
+    return null;
+  const { onFeed } = feedLabel(item.source.issue);
+  return onFeed === false
+    ? `${item.id} is taken off the feed: issue #${item.source.issue} has no ${FEED_LABEL} label, so it isn't started (put the label back, or drop it)`
+    : null;
+}
+
 // What a stage-step item waits on by its spec as the stages say now (issue #43), in the owner's
 // words ("waits on 39.4"), or null: when it isn't a stage step, its spec needs nothing unbuilt, or
 // the stages weren't read (nothing is moved on a failed fetch).

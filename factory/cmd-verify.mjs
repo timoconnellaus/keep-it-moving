@@ -3,7 +3,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { commands, gh, P, ROOT, sh } from "./context.mjs";
-import { launch } from "./launch.mjs";
+import { launch, NotLaunched } from "./launch.mjs";
 import { print } from "./line.mjs";
 import { apply, noteLast, verifyMode } from "./machine.mjs";
 import { failureReport, runScenarios } from "./scenarios.mjs";
@@ -41,6 +41,7 @@ export const verifyCommands = {
       ports: P.ports,
       own: item.scenarioFiles ?? [],
       run: P.run,
+      typecheck: P.commands.typecheck ?? null,
     });
     const fresh = load();
     fresh.items[item.id] = { ...fresh.items[item.id], scenarioRun: result };
@@ -135,6 +136,27 @@ export const verifyCommands = {
         console.log(print(s.items[id]));
         return;
       }
+      // The scenarios themselves don't typecheck (i52): the contract's fault, not the build's. The
+      // engine sends the item back to the contract itself, with every error in a scenario file;
+      // no judge, no verdict, nothing adopted. The event launches the contract.
+      if (out.failure?.fault === "scenarios")
+        try {
+          console.log(
+            `FAIL (${out.failure.command}) at ${sha}: the scenarios don't typecheck, back to the contract`,
+          );
+          commands.event({
+            _: [id, "scenarios-wrong"],
+            by: "engine",
+            summary:
+              "The checks on the owner's examples had type errors, so they went back to be fixed.",
+            detail: failureReport(out.failure),
+          });
+          return;
+        } catch (err) {
+          console.error(
+            `(couldn't send ${id} back to the contract: ${err.message.split("\n")[0]}; the verifier judges it)`,
+          );
+        }
       const run = { ...out.run, by: "engine" };
       const mode = verifyMode(item, run);
       s.items[id] = { ...item, scenarioRun: run };
@@ -165,10 +187,16 @@ export const verifyCommands = {
             `(couldn't pass ${id} with no session: ${err.message.split("\n")[0]}; the verifier reviews it)`,
           );
         }
-      const l = launch(load().items[id], {
-        mode: mode === "pass" ? "review" : mode,
-      });
-      console.log(`launched ${l.role} (${mode}) for ${id} on ${l.model}`);
+      try {
+        const l = launch(load().items[id], {
+          mode: mode === "pass" ? "review" : mode,
+        });
+        console.log(`launched ${l.role} (${mode}) for ${id} on ${l.model}`);
+      } catch (err) {
+        // Taken off the feed, or its labels unread (issue #193): no verifier now.
+        if (!(err instanceof NotLaunched)) throw err;
+        console.log(err.message);
+      }
     } finally {
       rmSync(mark, { force: true });
     }

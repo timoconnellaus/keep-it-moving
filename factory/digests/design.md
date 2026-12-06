@@ -7,3 +7,4 @@
   a finding back unfixed from your last return). The owner can pass the design over a finding.
 - Only a factory item changes the project's screen checks: a wrong finding from them is a
   `blocked --class factory`, never a change to the known-problems list.
+- Any `--detail "…"` may be `--detail-file <path>` instead, for Markdown with backticks.

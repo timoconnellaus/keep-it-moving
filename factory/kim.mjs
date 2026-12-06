@@ -87,6 +87,8 @@ const EVENTS = {
   "needs-issue": ["Waits for an issue it needs", "agent"],
   reroute: ["Sent back to be routed", "agent"],
   move: ["Moved to another factory", "owner"],
+  "off-feed": ["Taken off the feed", "owner"],
+  "on-feed": ["Put back on the feed", "owner"],
 };
 
 const MAX_HISTORY = 200;

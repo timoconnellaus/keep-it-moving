@@ -1,8 +1,8 @@
 // The commands that move an item: start, launch, event.
 
 import { defaultFactoryOf, stationsOf } from "./factories.mjs";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { factoryIssue, watchCi } from "./bot.mjs";
 import {
   addBlocker,
@@ -19,7 +19,7 @@ import {
   openWalkthroughGate,
   pushKim,
 } from "./floor.mjs";
-import { launch, ROLE_EVENTS, ROLE_MODEL } from "./launch.mjs";
+import { launch, NotLaunched, ROLE_EVENTS, ROLE_MODEL } from "./launch.mjs";
 import { budgetHold, print } from "./line.mjs";
 import {
   apply,
@@ -42,6 +42,7 @@ import {
   dropIfClosed,
   issueNeeds,
   needsStages,
+  offFeedQueued,
   screensDataProblem,
   specWaits,
 } from "./queue.mjs";
@@ -96,6 +97,9 @@ export const itemCommands = {
           `${print(checked)}\n${item.id} isn't started: ${why}, so it is dropped`,
         );
       }
+      // An issue whose `factory` label was taken off isn't started (issue #193).
+      const off = f["no-gh"] ? null : offFeedQueued(item);
+      if (off) throw new TransitionError(off);
       const needs = issueNeeds(item.source.issue);
       if (needs) item.needs = needs;
       const waits = waitsOn(item.needs, needsStages());
@@ -208,7 +212,14 @@ export const itemCommands = {
       });
       save(s);
     }
-    const l = launch(s.items[item.id], { dryRun: f["dry-run"] });
+    let l;
+    try {
+      l = launch(s.items[item.id], { dryRun: f["dry-run"] });
+    } catch (err) {
+      // Started; its session waits for the label, or for GitHub (issue #193).
+      if (!(err instanceof NotLaunched)) throw err;
+      return console.log(`${print(s.items[item.id])}\n${err.message}`);
+    }
     console.log(`${print(s.items[item.id])}\nlaunched ${l.role} on ${l.model}`);
   },
 
@@ -233,7 +244,9 @@ export const itemCommands = {
     if (!item) throw new Error(`no item ${id}`);
     // A session in an item's workspace may send only its own role's events: a builder cannot
     // declare its own work verified. The owner and the bot, outside item workspaces, may send any.
-    // `--detail` with no text parses as true; a detail is always words.
+    // `--detail` with no text parses as true; a detail is always words. `--detail-file` reads
+    // it from a file (Markdown with backticks, which the guard refuses in a command line).
+    if (f["detail-file"] !== undefined) f.detail = detailFile(f);
     if (f.detail === true) throw new Error("--detail needs its text");
     const caller = itemAt(s, process.cwd());
     if (caller) {
@@ -417,7 +430,11 @@ export const itemCommands = {
     // An issue that turns out to need another first (issue #70): the other is linked on GitHub as
     // blocking it, and the item goes back to wait, re-fed once that closes. Nothing changes when
     // the link can't be made.
-    let detail = words(f.detail);
+    // A detail from --detail-file is the file's text exactly as written (#189).
+    let detail =
+      f["detail-file"] !== undefined && f.detail.trim()
+        ? f.detail
+        : words(f.detail);
     if (type === "needs-issue") {
       const raw = f._[2] ?? [f.issue ?? []].flat()[0];
       const m = Number(String(raw ?? "").replace(/^#/, ""));
@@ -561,7 +578,15 @@ export const itemCommands = {
         skipChecks: skipChecks || null,
         summary: summary?.slice(0, 500),
         // Who found the scenarios wrong, for the contract's prompt.
-        by: type === "scenarios-wrong" && caller ? role(caller) : null,
+        // The engine's own scenario run at verify sends it with `by: "engine"` (i52).
+        by:
+          type !== "scenarios-wrong"
+            ? null
+            : caller
+              ? role(caller)
+              : f.by === "engine"
+                ? "engine"
+                : null,
         // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
         factory: type === "blocked" && cls === "factory" ? true : null,
         issue: issues[0] ?? null,
@@ -691,3 +716,44 @@ export const itemCommands = {
       watchCi(next);
   },
 };
+
+// `--detail-file <path>`: the detail is the file's text, exactly as written, so Markdown with
+// backticks (which the guard refuses in a command line, #189) can be sent. Read before anything
+// is checked, saved or sent; the factory's hidden home is never read from.
+export function detailFile(f) {
+  const given = f["detail-file"];
+  if (f.detail !== undefined)
+    throw new Error("use --detail or --detail-file, not both");
+  if (given === true || given === "")
+    throw new Error("--detail-file needs its path");
+  const path = resolve(process.cwd(), String(given));
+  const real = (p) => {
+    // The deepest part that exists, resolved, with the rest put back: a symlink or `..` can't
+    // slip a path into the home, whether or not the file exists.
+    let head = p;
+    const rest = [];
+    while (!existsSync(head) && dirname(head) !== head) {
+      rest.unshift(head.slice(dirname(head).length).replace(/^[\\/]/, ""));
+      head = dirname(head);
+    }
+    try {
+      return join(realpathSync(head), ...rest);
+    } catch {
+      return p;
+    }
+  };
+  const inside = (a, b) => {
+    const r = relative(b, a);
+    return (
+      r === "" || (r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r))
+    );
+  };
+  const h = home();
+  if (inside(path, h) || inside(real(path), real(h)))
+    throw new Error(
+      `--detail-file ${given} is inside the factory's hidden home, which is closed to sessions`,
+    );
+  if (!existsSync(path) || !statSync(path).isFile())
+    throw new Error(`no file at ${given}`);
+  return readFileSync(path, "utf8");
+}

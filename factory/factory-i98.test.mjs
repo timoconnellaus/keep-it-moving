@@ -63,7 +63,7 @@ if (a[0] === "api" && a[1] === "graphql") {
 } else if (a[0] === "issue" && a[1] === "view") {
   const n = a.slice(2).find((x) => String(Number(x)) === x);
   const body = [1, 2, 3, 4, 5].map((k) => "- Given case " + k + ", when it runs, then it works.").join(String.fromCharCode(10));
-  console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body, labels: [] }));
+  console.log(JSON.stringify({ number: Number(n), state: "OPEN", title: "Issue " + n, body, labels: [{ name: "factory" }] }));
 } else console.log("[]");
 `,
   );

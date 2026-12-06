@@ -5,7 +5,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modelFor, P, sh } from "./context.mjs";
 import { EngineBehind, heldForEngine, sessionBar } from "./engine-fresh.mjs";
-import { FINISHED, role, troubles, verifierModel } from "./machine.mjs";
+import {
+  apply,
+  FINISHED,
+  isOffFeed,
+  role,
+  troubles,
+  verifierModel,
+} from "./machine.mjs";
 import { pick } from "./models.mjs";
 import {
   digest,
@@ -27,9 +34,10 @@ import {
   writeLaunch,
 } from "./sessions.mjs";
 import { mergeMain } from "./pr-check.mjs";
-import { appendHistory, shared } from "./store.mjs";
+import { feedLabel } from "./queue.mjs";
+import { appendHistory, peek, shared, update } from "./store.mjs";
 import { startVerifyRun } from "./verify.mjs";
-import { guardWorkspace, retroWorkspace } from "./workspace.mjs";
+import { checkpoint, guardWorkspace, retroWorkspace } from "./workspace.mjs";
 
 export function launchRetro(s, item) {
   const worktree = retroWorkspace(s);
@@ -126,10 +134,58 @@ const advisorOf = (item, r) =>
 const effortArgs = (r) =>
   P.models.effort?.[r] ? ["--effort", P.models.effort[r]] : [];
 
+// The roles whose sessions write the item's code: what one leaves uncommitted when it is stopped
+// is committed as a checkpoint (issue #267). A reviewer's or verifier's stray edits are not.
+const WRITERS = new Set(["builder", "ci-fixer"]);
+
+// Waits (at most `ms`) for a stopped session's processes to exit, so its last writes are on disk.
+function waitGone(rec, ms = 5000) {
+  const until = Date.now() + ms;
+  const gone = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (err) {
+      return err.code !== "EPERM";
+    }
+  };
+  const pids = [rec.pid, rec.child].filter(Boolean);
+  while (Date.now() < until && !pids.every(gone))
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+}
+
+// A stopped writer's uncommitted work, committed to the item's branch, with a history line; a
+// commit that fails is said in the history too, so the next station's refusal has its cause.
+export function checkpointStopped(id, rec, why) {
+  if (!WRITERS.has(rec.role)) return null;
+  const worktree = peek().items?.[id]?.worktree;
+  if (!worktree) return null;
+  waitGone(rec);
+  const done = checkpoint(worktree, {
+    role: rec.role,
+    station: rec.station,
+    why,
+  });
+  if (!done) return null;
+  const summary = done.error
+    ? `couldn't commit the stopped ${rec.role}'s work: ${done.error}`
+    : `checkpoint ${done.sha.slice(0, 7)}: the stopped ${rec.role}'s uncommitted work, committed`;
+  appendHistory(id, {
+    at: new Date().toISOString(),
+    event: "checkpoint",
+    station: rec.station,
+    summary,
+    ...(done.sha ? { sha: done.sha } : {}),
+  });
+  console.log(`${id}: ${summary}`);
+  return done;
+}
+
 // One session per item and station (issue #93): every live session of the item (any role) is
-// stopped before the next starts. One that is this process's own ancestor (it sent the event that
-// launches the next) is stopped a little later, so its command can finish.
-function stopItemSessions(id, { why = "a new session starts" } = {}) {
+// stopped before the next starts, and a writer's uncommitted work is committed first (#267). One
+// that is this process's own ancestor (it sent the event that launches the next) is stopped a
+// little later, so its command can finish.
+export function stopItemSessions(id, { why = "a new session starts" } = {}) {
   const live = readRecords(shared(), id).filter((r) => isLive(r));
   const mine = live.length ? ancestors() : new Set();
   const stopped = [];
@@ -139,6 +195,7 @@ function stopItemSessions(id, { why = "a new session starts" } = {}) {
     console.log(
       `stopped ${id}'s ${rec.role} session (pid ${rec.pid})${how === "later" ? " in 90s, once its command finishes" : ""}: ${why}`,
     );
+    if (how === "now") checkpointStopped(id, rec, why);
   }
   return stopped;
 }
@@ -161,6 +218,50 @@ function lastBuilder(item) {
   return { record: prev, context, resume: path.resume, path };
 }
 
+// A launch that doesn't happen, while the move that asked for it stands (issue #193): the
+// item's issue was taken off the feed (held by off-feed), or its labels couldn't be read (the
+// next reconcile launches it). Callers that let an EngineBehind pass let this pass too.
+export class NotLaunched extends EngineBehind {}
+
+// An issue item's label, read before its session starts (issue #193). Taken off the feed: the
+// item is held by `off-feed` (in the state file now, and on `item`, so the caller's own later save
+// keeps it), its live sessions are stopped, and nothing is launched. A read that fails records
+// nothing and launches nothing; the next reconcile launches the station's session.
+function checkFeed(item) {
+  if (item.source?.issue === undefined) return;
+  const { onFeed, error } = feedLabel(item.source.issue);
+  if (error) {
+    heldForEngine(item.id);
+    throw new NotLaunched(
+      `${item.id}'s session isn't launched: issue #${item.source.issue}'s labels couldn't be read on GitHub (${error}); the next reconcile launches it`,
+    );
+  }
+  if (onFeed) return;
+  const held = update((d) => {
+    const now = d.items?.[item.id];
+    if (!now || FINISHED.includes(now.station) || isOffFeed(now)) return now;
+    d.items[item.id] = apply(now, {
+      type: "off-feed",
+      detail: `issue #${item.source.issue} has no factory label`,
+    });
+    return d.items[item.id];
+  });
+  if (held && isOffFeed(held)) {
+    const entry = held.history.at(-1);
+    item.waiting = held.waiting;
+    if (
+      !(item.history ?? []).some(
+        (h) => h.at === entry.at && h.event === entry.event,
+      )
+    )
+      item.history = [...(item.history ?? []), entry];
+  }
+  stopItemSessions(item.id, { why: `${item.id} is taken off the feed` });
+  throw new NotLaunched(
+    `${item.id} is taken off the feed (issue #${item.source.issue} has no factory label): it is held, and nothing is launched until the label is back`,
+  );
+}
+
 // The station's session. At verify the engine runs the scenarios first (verify-run, in the
 // background), and that run launches the verifier in the mode its result calls for; `mode` is
 // that launch. A dry run shows the session's launch (the review, unless `mode` says otherwise).
@@ -179,6 +280,7 @@ export function launch(item, { dryRun, mode = null } = {}) {
     heldForEngine(item.id);
     throw new EngineBehind(`${item.id} ${bar}`);
   }
+  if (!dryRun) checkFeed(item);
   // Its scenario run comes first; any session still live for the item stops now, not when the
   // run's verifier starts.
   if (r === "verifier" && !mode && !dryRun) {
@@ -293,9 +395,15 @@ export function sweepSessions(s) {
     for (const rec of live) {
       if (rec === keep) continue;
       stopSession(rec);
+      const why = !item
+        ? "no such item"
+        : rec.role === current
+          ? "a newer one runs"
+          : `the item is at ${item.station}`;
       console.log(
-        `stopped ${id}'s ${rec.role} session (pid ${rec.pid}): ${!item ? "no such item" : rec.role === current ? "a newer one runs" : `the item is at ${item.station}`}`,
+        `stopped ${id}'s ${rec.role} session (pid ${rec.pid}): ${why}`,
       );
+      if (item && rec.role !== current) checkpointStopped(id, rec, why);
     }
   }
 }

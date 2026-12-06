@@ -7,14 +7,31 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gh, P, ROOT, sh } from "./context.mjs";
 import { deploy } from "./deploy.mjs";
-import { checkEngine, sessionBar, takeHeld } from "./engine-fresh.mjs";
+import {
+  checkEngine,
+  EngineBehind,
+  sessionBar,
+  takeHeld,
+} from "./engine-fresh.mjs";
 import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
-import { sweepSessions } from "./launch.mjs";
-import { launchMoved, noRoom, open, print, waitForRoom } from "./line.mjs";
-import { apply, closeComment, role } from "./machine.mjs";
+import { launch, stopItemSessions, sweepSessions } from "./launch.mjs";
+import {
+  budgetHold,
+  launchMoved,
+  noRoom,
+  open,
+  print,
+  waitForRoom,
+} from "./line.mjs";
+import { apply, closeComment, isOffFeed, role } from "./machine.mjs";
 import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
-import { dropIfClosed, specWaits, stagesFromMain } from "./queue.mjs";
+import {
+  dropIfClosed,
+  feedLabel,
+  specWaits,
+  stagesFromMain,
+} from "./queue.mjs";
 import { CONFIG } from "./project.mjs";
 import { load, peek, save, shared, update } from "./store.mjs";
 import { isLive, readRecords } from "./sessions.mjs";
@@ -24,15 +41,18 @@ import { factoryIssue } from "./bot.mjs";
 // An open item at a station whose role has a session, not held, with no live session of that
 // role, has lost its session (i185: a session stopped, or was never started, and nothing said so):
 // the first beat that finds it so notes it on the item (`noSession`), and the next beat that still
-// does holds it as a factory problem, "no session at <station>", filing the fix issue (best
-// effort). A live session in between clears the note, as does a move or a hold. At verify, the
-// engine's own scenario run is the station's work while it runs. An item waiting on a red main
-// (`mainRed`) has no session by design. `skip` names items this beat moved or launched. While the
-// installed engine is behind main's (`sessionBar`), no session starts by design: a refused launch
-// is recorded (engine-held.json) and launched again by the reconcile that installs the engine, so
-// nothing is noted or held then, and earlier notes clear.
+// does launches the station's session again (issue #127), with a history line. A relaunch whose
+// session is lost again is tried again after 10, then 20, then 40 minutes; after the third, or
+// when a launch throws, the item is held as a factory problem, "no session at <station>", filing
+// the fix issue (best effort). A live session in between clears the note and its count, as does
+// a move or a hold. At verify, the engine's own scenario run is the station's work while it runs.
+// An item waiting on a red main (`mainRed`) has no session by design. `skip` names items this
+// beat moved or launched. While the installed engine is behind main's (`sessionBar`), no session
+// starts by design: a refused launch is recorded (engine-held.json) and launched again by the
+// reconcile that installs the engine, so nothing is noted or held then, and earlier notes clear.
 // The state is changed under the lock, on the item as it is in the file.
-export function holdSessionless(skip = new Set()) {
+export const RELAUNCH_WAITS = [10, 20, 40];
+export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
   const barred = !!sessionBar(peek());
   // Where `ps` can't run (a sandbox), a session whose process is there counts as live, rather
   // than every item being held for a session it can't see.
@@ -61,14 +81,73 @@ export function holdSessionless(skip = new Set()) {
     );
   };
   const due = (item) => item.noSession?.station === item.station && lost(item);
-  const summary = (item) =>
-    `no session at ${item.station}: the factory has no session working on it, so it would wait forever`;
+  const tries = (item) => item.noSession?.tries ?? 0;
+  const spent = (item) => tries(item) >= RELAUNCH_WAITS.length;
+  // A relaunch waits its turn: 10 minutes after the first, 20 after the second, 40 after the third.
+  const ready = (item) =>
+    tries(item) === 0 ||
+    Date.now() - Date.parse(item.noSession.lastTry) >=
+      RELAUNCH_WAITS[tries(item) - 1] * 60_000;
+  const summary = (item, error) =>
+    error
+      ? `no session at ${item.station}: relaunching it failed (${error})`
+      : `no session at ${item.station}: the factory has no session working on it, so it would wait forever`;
+  // The relaunches, outside the lock (a launch takes the lock itself): what each one did.
+  const relaunched = {};
+  for (const item of open(peek()).filter(
+    (i) => due(i) && !spent(i) && ready(i),
+  )) {
+    const held = budgetHold(peek(), item);
+    if (held) {
+      relaunched[item.id] = { held };
+      continue;
+    }
+    try {
+      const l = relaunch(item);
+      relaunched[item.id] = { ok: true };
+      console.log(
+        `${item.id}: relaunched its ${l?.role ?? role(item)}: nothing was running at ${item.station}`,
+      );
+    } catch (err) {
+      // A launch the engine or the feed refused by design waits for the beat that allows it.
+      if (err instanceof EngineBehind) continue;
+      relaunched[item.id] = { error: String(err.message).split("\n")[0] };
+    }
+  }
   // The fix issues are filed before the lock (gh is slow), for the items due a hold.
   const filed = {};
-  for (const item of open(peek()).filter(due))
-    filed[item.id] = factoryIssue(item, summary(item));
+  for (const item of open(peek()).filter(
+    (i) => due(i) && (spent(i) || relaunched[i.id]?.error),
+  ))
+    filed[item.id] = factoryIssue(
+      item,
+      summary(item, relaunched[item.id]?.error),
+    );
   update((d) => {
     for (const item of open(d)) {
+      const r = relaunched[item.id];
+      if (r?.held) {
+        d.items[item.id] = r.held;
+        continue;
+      }
+      if (r?.ok) {
+        const entry = {
+          at: now,
+          event: "relaunched",
+          station: item.station,
+          summary: `relaunched: nothing was running at ${item.station}`,
+        };
+        d.items[item.id] = {
+          ...item,
+          noSession: {
+            ...item.noSession,
+            tries: tries(item) + 1,
+            lastTry: now,
+          },
+          history: [...(item.history ?? []), entry],
+        };
+        continue;
+      }
       if (!lost(item)) {
         if (item.noSession) {
           const rest = { ...item };
@@ -85,13 +164,16 @@ export function holdSessionless(skip = new Set()) {
         console.log(`${item.id}: no session at ${item.station} (noted)`);
         continue;
       }
+      if (!r?.error && !spent(item)) continue; // its next relaunch waits its turn
       const { noSession, ...rest } = item;
       const issue = filed[item.id] ?? null;
       d.items[item.id] = apply(rest, {
         type: "blocked",
         class: "factory",
-        summary: summary(item),
-        detail: `The heartbeat found no live ${role(item)} session for ${item.id} at ${item.station} on two beats in a row (first at ${noSession.at}).`,
+        summary: summary(item, r?.error),
+        detail: r?.error
+          ? `The heartbeat found no live ${role(item)} session for ${item.id} at ${item.station} (first at ${noSession.at}), and launching one failed: ${r.error}`
+          : `The heartbeat found no live ${role(item)} session for ${item.id} at ${item.station} (first at ${noSession.at}), and relaunched it ${tries(item)} times.`,
         prevent:
           "a session that stops, or isn't started, says why (an event), so the item never waits on nothing",
         issues: issue ? [issue] : [],
@@ -252,6 +334,37 @@ export const heartbeatCommands = {
     // carries on at its station by itself, and its history says so.
     // Items whose session a stale engine refused get it once the engine is up to date.
     const again = new Set(sessionBar(s) ? [] : takeHeld());
+    // An issue item whose `factory` label was taken off is held where it is (issue #193), and
+    // every live session of it stopped; put back, the hold ends and its station's session is
+    // launched again. A queued one just stays queued (feed and start pass it over), and one whose
+    // labels can't be read is left as it is this beat.
+    for (const item of open(s).filter(
+      (i) => i.station !== "queued" && i.source?.issue !== undefined,
+    )) {
+      const { onFeed, error } = feedLabel(item.source.issue);
+      if (error) {
+        console.error(
+          `(couldn't read ${item.id}'s labels on issue #${item.source.issue}: ${error})`,
+        );
+        continue;
+      }
+      const held = isOffFeed(item);
+      if (onFeed === held) {
+        const n = item.source.issue;
+        s.items[item.id] = apply(item, {
+          type: onFeed ? "on-feed" : "off-feed",
+          detail: onFeed
+            ? `issue #${n} has the factory label again`
+            : `issue #${n} has no factory label`,
+        });
+        console.log(print(s.items[item.id]));
+        if (onFeed) again.add(item.id);
+        else
+          stopItemSessions(item.id, {
+            why: `${item.id} is taken off the feed`,
+          });
+      }
+    }
     // An item whose CI fixer found main red waits; once main's latest run is green, its fixer
     // runs again (once).
     for (const id of wakeMainRed(s, main)) again.add(id);

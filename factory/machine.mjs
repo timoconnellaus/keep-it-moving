@@ -185,6 +185,11 @@ function hold(
 
 export class TransitionError extends Error {}
 
+// The hold an item whose issue lost its `factory` label waits in (issue #193).
+export const OFF_FEED =
+  "Taken off the feed: nothing runs until it is put back or dropped.";
+export const isOffFeed = (item) => item.waiting?.reason === OFF_FEED;
+
 // An item that arrives at ci joins the merge queue: the time it arrived (its move's history entry)
 // is its place in it. A move to design keeps none.
 function toCi(item) {
@@ -405,7 +410,11 @@ export function apply(item, e) {
 // hold's entry to it.
 function answered(item, e, next) {
   const w = item.waiting;
-  if (!w || ["reclass", "spec-waits"].includes(e.type) || next.waiting === w)
+  if (
+    !w ||
+    ["reclass", "spec-waits", "off-feed", "on-feed"].includes(e.type) ||
+    next.waiting === w
+  )
     return next;
   if ((w.class ?? "product") !== "product") return next;
   const n = item.history?.length ?? 0;
@@ -921,6 +930,34 @@ function transition(item, e) {
 
     case "drop":
       return move(item, "dropped", "drop", { detail: e.detail });
+
+    // The issue's `factory` label was taken off (issue #193): the item stays at its station, with
+    // its branch, workspace and PR, and is held until the label is back (`on-feed`) or it is
+    // dropped. Recorded once: an item already held so is left as it is. A hold it had before is
+    // kept under the off-feed one and comes back with on-feed. Neither event is a trouble or a
+    // return (troubles counts neither).
+    case "off-feed": {
+      if (FINISHED.includes(item.station))
+        throw new TransitionError(`${item.id} is ${item.station}`);
+      if (isOffFeed(item)) return item;
+      const held = hold(item, OFF_FEED, "off-feed", e.detail, {
+        class: "spec",
+      });
+      return item.waiting
+        ? { ...held, waiting: { ...held.waiting, before: item.waiting } }
+        : held;
+    }
+
+    // The label is back: the off-feed hold ends and the station carries on (its session is
+    // launched again by whoever applied it).
+    case "on-feed":
+      if (!isOffFeed(item))
+        throw new TransitionError(`${item.id} is not taken off the feed`);
+      return {
+        ...item,
+        waiting: item.waiting.before ?? null,
+        history: log(item, "on-feed", e.detail, item.station),
+      };
 
     // A stage step whose spec now needs a step not yet built (issue #43): back to queued (or kept
     // there) with no hold, so it neither asks the owner nor takes a place on the line; the plan

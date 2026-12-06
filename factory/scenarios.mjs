@@ -300,6 +300,7 @@ export function runScenarios({
   ports = null,
   own = [],
   run: commands = {},
+  typecheck = null,
 }) {
   const manifest = readManifest(id);
   const dir = join(home(), "runs", `${id}-${sha.slice(0, 12)}`);
@@ -390,6 +391,31 @@ export function runScenarios({
       cpSync(join(paths.scenarios(id), f.from), to);
     }
     for (const cmd of manifest.commands) if (passed) passed = step(cmd);
+    // The project's typecheck (`commands.typecheck`), once, with the scenarios in place: an error
+    // in a scenario file is the contract's fault, not the build's (i52).
+    if (passed && typecheck) {
+      const pool = whole ? null : stepPool(typecheck, commands);
+      const held = pool ? takeTimed(pool) : null;
+      worked = true;
+      try {
+        const r = run(typecheck, dir, log, ports, node?.bin ?? null);
+        if (!r.ok) {
+          passed = false;
+          const errors = scenarioErrors(
+            r.output,
+            manifest.files.map((f) => f.to),
+          );
+          failure = {
+            command: r.command,
+            exit: r.exit,
+            output: r.output,
+            ...(errors.length ? { fault: "scenarios", errors } : {}),
+          };
+        }
+      } finally {
+        held?.release();
+      }
+    }
     if (passed && walkthrough && manifest.walkthrough) {
       passed = step(
         `FACTORY_VIDEO=1 ${manifest.walkthrough.command}`,
@@ -421,6 +447,37 @@ export function runScenarios({
   return { sha, passed, at: new Date().toISOString(), log, videos, failure };
 }
 
+// The typecheck's error lines (tsc's) that name a scenario file, in the order printed. tsc prints
+// `<path>(<line>,<col>): error TS<code>: <message>`, or with --pretty
+// `<path>:<line>:<col> - error TS<code>: <message>`, possibly behind a workspace runner's prefix
+// (`@pkg/core:typecheck: `), which is left out of the line kept. A workspace's typecheck prints
+// paths relative to its package, so a path that is the end of a scenario's `to` names it.
+const TSC_ERROR =
+  /(?:^|\s)((\S+?)(?:\(\d+,\d+\): |:\d+:\d+ - )error TS\d+:.*)$/;
+// eslint-disable-next-line no-control-regex -- a colour code is an escape character
+const ANSI = /\x1b\[[0-9;]*m/g;
+const stripAnsi = (s) => s.replace(ANSI, "");
+const slashes = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
+export function isScenarioPath(path, tos) {
+  const p = slashes(path);
+  return tos.some((t) => {
+    const to = slashes(t);
+    return (
+      to === p ||
+      to.endsWith(`/${p}`) ||
+      (p.startsWith("/") && p.endsWith(`/${to}`))
+    );
+  });
+}
+export function scenarioErrors(output, tos) {
+  const errors = [];
+  for (const line of stripAnsi(String(output ?? "")).split("\n")) {
+    const m = TSC_ERROR.exec(line.trimEnd());
+    if (m && isScenarioPath(m[2], tos)) errors.push(m[1]);
+  }
+  return errors;
+}
+
 // What `factory scenarios` prints for a failing run, for the verifier: the step that failed and
 // its whole output, so every failing test's name and message is there, however many failed (the
 // run's log is in the factory's home, closed to the verifier). Stack frames inside Node itself
@@ -432,6 +489,19 @@ export function runScenarios({
 // are shown, since they say why. A step with no web server lines is reported as it was.
 export function failureReport(failure) {
   if (!failure) return "";
+  // The scenarios don't typecheck (i52): every error in a scenario file, one per line, first.
+  if (failure.fault === "scenarios" && failure.errors?.length)
+    return [
+      `The scenarios don't typecheck: the fault is the contract's, not the build's (${failure.command}, exit ${failure.exit}).`,
+      `The errors in the scenario files (${failure.errors.length}):`,
+      "",
+      ...failure.errors,
+      "",
+      "The typecheck's whole output:",
+      "",
+      stripAnsi(String(failure.output ?? "")).trimEnd() ||
+        "(it printed nothing)",
+    ].join("\n");
   const lines = String(failure.output ?? "")
     .split("\n")
     // The last frame before an error's own fields ends with their opening brace: keep that.

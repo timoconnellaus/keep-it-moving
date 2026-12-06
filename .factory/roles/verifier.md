@@ -78,3 +78,7 @@ under "Full finding", for the builder.
   itself once it is closed. A finding that is a real choice for the owner is `--class product`.
 
 **Don't fix anything yourself.** Report only what you can point to, and don't bounce on taste.
+
+**Markdown with backticks** (code names, fenced code) can't go in a command line: the guard
+refuses a `factory` or `gh` call with a backtick anywhere. Write it to a file in the workspace and
+pass `--detail-file <path>` in place of `--detail "…"` (gh: `--body-file <path>`).
