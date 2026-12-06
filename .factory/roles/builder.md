@@ -27,7 +27,8 @@ You build one item, in this workspace, as one PR.
     way around the code yourself.
   - Read files by line range (`offset` and `limit`), not whole; never `cat` a file.
   - Run the test files you're working on in the foreground, with a timeout, showing failures
-    only: `npx vitest run <files> --reporter=dot`, `node --test <file> 2>&1 | tail -40`. Never
+    only: `npx vitest run <files> --reporter=dot`, `node --import ./factory/test-env.mjs --test <file> 2>&1 | tail -40` (an engine test file, under
+    CI's git settings). Never
     start a run in the background and poll it (sleep or until loops, re-reading its output):
     every poll re-reads your whole context. Don't run the whole suite: the check before `built`
     does.
@@ -78,6 +79,10 @@ You build one item, in this workspace, as one PR.
   the event if one fails, with its output and the fix to run. A refusal from it is a **real
   failure** to fix, never the sandbox: run the fix or mend what it reports, commit, and send
   `built` again. Never ask for `--skip-checks`: if a check can't pass in this item, send `blocked`.
+  A failing check is run on `main` too: the refusal lists the tests failing on `main` as well
+  under `also failing on main at <sha>:` (leave those, fix only the `failing:` ones). When every
+  failure is `main`'s, `built` holds the item for the shared fix instead of refusing it: stop
+  there; it retries itself once that fix lands.
 
 **On a bounce,** the verifier's or the design check's findings are in the item's history
 (`factory status`). Fix the cause, not the symptom, then send `built` again. If a finding can't
