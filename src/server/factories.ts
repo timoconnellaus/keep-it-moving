@@ -29,7 +29,7 @@ import {
   type Grant,
 } from "../shared/schema.js";
 import type { FactorySession } from "../shared/factorySessions.js";
-import { ChatStore, CHAT_LIMITS } from "./factoryChat.js";
+import { ChatStore, CHAT_LIMITS, type ChatConfirm } from "./factoryChat.js";
 import { SESSIONS_TABLE, SessionStore } from "./factorySessions.js";
 import { first, type Row, type Sql } from "./sql.js";
 import { LIMIT_REACHED, type InterviewStore } from "./store.js";
@@ -368,6 +368,7 @@ export class FactoryStore {
       chat: {
         entries: this.chat.list(id),
         session: this.sessions.coordinator(id)?.id ?? null,
+        confirming: this.confirmingAll(id, state),
       },
       createdAt: String(row.created_at),
     };
@@ -816,8 +817,12 @@ export class FactoryStore {
     if (!known) throw new Error("Draft not found");
     if (known.state !== "drafting")
       throw new Error(`This draft is ${known.state} already`);
+    // Pressed again before the engine took the first: one filing, not two.
+    const waiting = this.confirming(id, "draft", draft);
+    if (waiting) return { at: waiting.at, draft };
     const at = now();
-    this.queue(id, "draft.confirmed", { draft });
+    const event = this.queue(id, "draft.confirmed", { draft });
+    this.chat.confirmed(id, { kind: "draft", target: draft, event, at });
     return { at, draft };
   }
 
@@ -833,9 +838,61 @@ export class FactoryStore {
     if (!known) throw new Error("Proposal not found");
     if (known.state !== "proposed")
       throw new Error(`This proposal is ${known.state} already`);
+    const waiting = this.confirming(id, "proposal", proposal);
+    if (waiting) return { at: waiting.at, proposal };
     const at = now();
-    this.queue(id, "proposal.confirmed", { proposal });
+    const event = this.queue(id, "proposal.confirmed", { proposal });
+    this.chat.confirmed(id, { kind: "proposal", target: proposal, event, at });
     return { at, proposal };
+  }
+
+  /**
+   * The owner's confirm of a draft or a proposal the engine hasn't taken
+   * yet: its event is unacknowledged, or no snapshot came after it. Once the
+   * engine has pushed with the draft still drafting (its examples failed the
+   * check, say), the confirm is over and the owner may confirm again.
+   */
+  private confirming(
+    id: string,
+    kind: ChatConfirm["kind"],
+    target: string,
+  ): ChatConfirm | null {
+    const known = this.chat.confirm(id, kind, target);
+    if (!known) return null;
+    const row = this.row(id);
+    const pushed = optional(row.pushed_at);
+    return known.event > Number(row.acked_through) ||
+      !pushed ||
+      pushed < known.at
+      ? known
+      : null;
+  }
+
+  /** The drafts and proposals the owner confirmed that the engine hasn't done yet. */
+  private confirmingAll(
+    id: string,
+    state: FactorySnapshot | null,
+  ): FactoryView["chat"]["confirming"] {
+    const open = {
+      draft: new Set(
+        (state?.chat.drafts ?? [])
+          .filter((one) => one.state === "drafting")
+          .map((one) => one.id),
+      ),
+      proposal: new Set(
+        (state?.chat.proposals ?? [])
+          .filter((one) => one.state === "proposed")
+          .map((one) => one.id),
+      ),
+    };
+    return this.chat
+      .confirms(id)
+      .filter(
+        (one) =>
+          open[one.kind].has(one.target) &&
+          this.confirming(id, one.kind, one.target),
+      )
+      .map(({ kind, target, at }) => ({ kind, id: target, at }));
   }
 
   private touch(id: string): void {

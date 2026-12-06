@@ -29,6 +29,8 @@ import {
   shownFloorView,
   backlogOf,
   backlogUrl,
+  chatUrl,
+  firstSentence,
   nextInBacklog,
   runsFromIssues,
   stageLists,
@@ -81,21 +83,7 @@ export function Floor({ factory }: { factory: string }) {
     writeFloorView(next);
   };
 
-  // Each station's fold, where the owner chose one: kept for this factory.
-  const [folds, setFolds] = useState<Folds>(() => readFolds(factory));
-  const fold: Fold = {
-    folded: (station, count) => isFolded(folds, station, count),
-    toggle: (station, count) => {
-      const next = withFold(
-        folds,
-        station,
-        count,
-        !isFolded(folds, station, count),
-      );
-      setFolds(next);
-      writeFolds(factory, next);
-    },
-  };
+  const fold = useFold(factory);
 
   // The item whose sheet is open: the address says which, so Back closes it.
   const [sheet, setSheet] = useState<string | null>(() =>
@@ -122,7 +110,12 @@ export function Floor({ factory }: { factory: string }) {
   };
 
   return (
-    <Shell page={page} title="Factory" crumbs={[{ label: "Factory" }]}>
+    <Shell
+      page={page}
+      title="Factory"
+      crumbs={[{ label: "Factory" }]}
+      views="floor"
+    >
       {(view) => {
         const opened = view.state?.items.find((item) => item.id === sheet);
         const mine = waitingCount(view);
@@ -188,12 +181,30 @@ export function Floor({ factory }: { factory: string }) {
 }
 
 /** Opens an item's sheet. */
-type Open = (item: string) => void;
+export type Open = (item: string) => void;
 
 /** The stations' folds: whether one is folded, and the owner's toggle. */
-interface Fold {
+export interface Fold {
   folded: (station: Station, count: number) => boolean;
   toggle: (station: Station, count: number) => void;
+}
+
+/** Each station's fold, where the owner chose one: kept for this factory. */
+export function useFold(factory: string): Fold {
+  const [folds, setFolds] = useState<Folds>(() => readFolds(factory));
+  return {
+    folded: (station, count) => isFolded(folds, station, count),
+    toggle: (station, count) => {
+      const next = withFold(
+        folds,
+        station,
+        count,
+        !isFolded(folds, station, count),
+      );
+      setFolds(next);
+      writeFolds(factory, next);
+    },
+  };
 }
 
 /** A click that should stay on this page, not one for a new tab. */
@@ -254,17 +265,57 @@ const floorItems = (view: FactoryView) => {
     const item = state.items.find((known) => known.id === thing.item);
     return item ? [{ item, thing }] : [];
   });
-  return { state, stations, at, label, waiting };
+  // The coordinator's updates that ask something of the owner about no item.
+  const asks = view.waiting.filter(
+    (thing) =>
+      thing.update && !state.items.some((known) => known.id === thing.item),
+  );
+  return { state, stations, at, label, waiting, asks };
 };
 
-/** What the owner does about an item that waits: open its gate, or the item. */
-function WaitingAction({
+/** A coordinator's update that waits for the owner, with no item to show. */
+function AskRow({
+  view,
+  thing,
+  now,
+}: {
+  view: FactoryView;
+  thing: FactoryView["waiting"][number];
+  now: number;
+}) {
+  return (
+    <div className="home-row floor-row you">
+      <span className="home-row-main">
+        <a className="home-row-title" href={chatUrl(view.id)}>
+          {firstSentence(thing.reason)}
+        </a>
+        <span className="home-row-meta">
+          <span className="station-word">{thing.title}</span>
+          <span className="when">{relativeTime(thing.since, now)}</span>
+        </span>
+      </span>
+      <WaitingAction view={view} thing={thing} />
+    </div>
+  );
+}
+
+/**
+ * What the owner does about an item that waits: open its gate, or the item;
+ * or, for the coordinator's update, answer it in the chat.
+ */
+export function WaitingAction({
   view,
   thing,
 }: {
   view: FactoryView;
   thing: FactoryView["waiting"][number];
 }) {
+  if (thing.update)
+    return (
+      <a className="submit" href={chatUrl(view.id)}>
+        Answer in the chat
+      </a>
+    );
   if (thing.approval)
     return (
       <a className="submit" href={sessionUrl(view.id, thing.approval.session)}>
@@ -381,7 +432,7 @@ function List({
   open: Open;
   fold: Fold;
 }) {
-  const { state, stations, at, label, waiting } = floorItems(view);
+  const { state, stations, at, label, waiting, asks } = floorItems(view);
   const now = useNow(30_000);
   const [all, setAll] = useState<ReadonlySet<string>>(new Set());
   const waitingIds = new Set(waiting.map(({ item }) => item.id));
@@ -419,7 +470,7 @@ function List({
       </nav>
       <div className="floor-grid">
         <div className="floor-main">
-          {waiting.length > 0 && (
+          {waiting.length + asks.length > 0 && (
             <section
               className="home-list waiting-list"
               id="st-waiting"
@@ -427,8 +478,18 @@ function List({
             >
               <h2>
                 Waiting for you{" "}
-                <span className="waiting-dot">{waiting.length}</span>
+                <span className="waiting-dot">
+                  {waiting.length + asks.length}
+                </span>
               </h2>
+              {asks.map((thing) => (
+                <AskRow
+                  key={waitingKey(thing)}
+                  view={view}
+                  thing={thing}
+                  now={now}
+                />
+              ))}
               {waiting.map(({ item, thing }) => (
                 <Row
                   key={waitingKey(thing)}
@@ -673,7 +734,7 @@ function BacklogNow({ view }: { view: FactoryView }) {
   );
 }
 
-function Board({
+export function Board({
   view,
   open,
   fold,
@@ -682,7 +743,7 @@ function Board({
   open: Open;
   fold: Fold;
 }) {
-  const { stations, at, label, waiting } = floorItems(view);
+  const { stations, at, label, waiting, asks } = floorItems(view);
   const now = useNow(30_000);
   const [all, setAll] = useState<ReadonlySet<string>>(new Set());
   const waitingIds = new Set(waiting.map(({ item }) => item.id));
@@ -692,15 +753,23 @@ function Board({
       <Measures view={view} />
       <StageNow view={view} />
       <BacklogNow view={view} />
-      {waiting.length > 0 && (
+      {waiting.length + asks.length > 0 && (
         <section
           className="home-list waiting-lane"
           aria-label="Waiting for you"
         >
           <h2>
             Waiting for you{" "}
-            <span className="waiting-dot">{waiting.length}</span>
+            <span className="waiting-dot">{waiting.length + asks.length}</span>
           </h2>
+          {asks.map((thing) => (
+            <AskRow
+              key={waitingKey(thing)}
+              view={view}
+              thing={thing}
+              now={now}
+            />
+          ))}
           {waiting.map(({ item, thing }) => (
             <div className="home-row" key={waitingKey(thing)}>
               <span className="home-row-main">
@@ -866,7 +935,7 @@ function Factories({
   factories: FactoryLine[];
   open: Open;
 }) {
-  const { state, label, waiting } = floorItems(view);
+  const { state, label, waiting, asks } = floorItems(view);
   const now = useNow(30_000);
   const names = new Map(
     factories.map((factory, index) => [
@@ -879,7 +948,7 @@ function Factories({
       <LineBar view={view} />
       <StageNow view={view} />
       <BacklogNow view={view} />
-      {waiting.length > 0 && (
+      {waiting.length + asks.length > 0 && (
         <section
           className="home-list waiting-list"
           id="st-waiting"
@@ -887,8 +956,16 @@ function Factories({
         >
           <h2>
             Waiting for you{" "}
-            <span className="waiting-dot">{waiting.length}</span>
+            <span className="waiting-dot">{waiting.length + asks.length}</span>
           </h2>
+          {asks.map((thing) => (
+            <AskRow
+              key={waitingKey(thing)}
+              view={view}
+              thing={thing}
+              now={now}
+            />
+          ))}
           {waiting.map(({ item, thing }) => (
             <Row
               key={waitingKey(thing)}

@@ -1,4 +1,5 @@
 import { Backlog } from "./Backlog.js";
+import { Chat } from "./Chat.js";
 import { Floor } from "./Floor.js";
 import { Gate } from "./Gate.js";
 import { Item } from "./Item.js";
@@ -17,6 +18,7 @@ export function FactoryApp() {
   }
   if (route.page === "stages") return <StageOrder factory={route.factory} />;
   if (route.page === "backlog") return <Backlog factory={route.factory} />;
+  if (route.page === "chat") return <Chat factory={route.factory} />;
   if (route.page === "stage")
     return <Stage factory={route.factory} stage={route.stage} />;
   if (route.page === "item")
