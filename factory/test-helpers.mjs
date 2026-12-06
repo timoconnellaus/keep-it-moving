@@ -10,6 +10,7 @@
 //   assert.equal(p.state().verdict.sha, p.head());
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,8 +18,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { apply, newItem } from "./machine.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 
 const FACTORY = join(import.meta.dirname, "factory.mjs");
 const STATIONS = ["contract", "build", "verify", "ci", "ci-fix"];
@@ -190,13 +192,22 @@ export function itemAt(station, opts = {}) {
     ),
   );
 
+  // The fake gh and orca (test-fakes.mjs), first on the PATH of every factory command it runs, and
+  // a stand-in guard in the engine's home, so a session launches with no more setup.
+  const fakes = fakeTools(dir, opts.answers);
+  mkdirSync(join(dir, "engine", "bin"), { recursive: true });
+  writeFileSync(join(dir, "engine", "bin", "guard.mjs"), "");
+
   // The real factory command for this project, with nothing of the caller's factory in its env.
   const env = { ...process.env };
+  env.PATH = fakesFirst(fakes.bin, process.env.PATH);
   for (const k of Object.keys(env)) if (k.startsWith("FACTORY_")) delete env[k];
   Object.assign(env, {
     FACTORY_PROJECT: root,
     FACTORY_ENGINE_HOME: join(dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    // The fake gh's PR is this workspace's (test-fakes.mjs).
+    FAKES_WORKSPACE: work,
   });
   // contract-ok proves the scenarios on main (prove.mjs, #301), and the default scenario passes
   // there: only a test of the proof (`proof: true`) runs it.
@@ -251,7 +262,23 @@ export function itemAt(station, opts = {}) {
     remoteHead: () => sh(origin, "rev-parse", branch),
     writeScenario,
     manifest,
+    fakes,
   };
+}
+
+// The PATH with the fakes first, but after a test's own stand-in gh or orca: a folder in the temp
+// dir holding one, which an older test put on process.env.PATH before calling itemAt (the files on
+// STUB_ALLOW_LIST, and adopted scenarios), so its stand-in still answers.
+function fakesFirst(bin, path = "") {
+  const tmps = [tmpdir(), realpathSync(tmpdir())];
+  const parts = path.split(delimiter).filter(Boolean);
+  const own = parts.filter(
+    (p) =>
+      tmps.some((t) => p.startsWith(t)) &&
+      (existsSync(join(p, "gh")) || existsSync(join(p, "orca"))),
+  );
+  const rest = parts.filter((p) => !own.includes(p));
+  return [...own, bin, ...rest].join(delimiter);
 }
 
 // Five well-formed examples (issue #47), for a test issue's body that adding and starting it

@@ -14,22 +14,21 @@ import {
   noSessionByDesign,
   unpairedNoSessionPaths,
 } from "./no-session-reasons.mjs";
+import { fakeTools } from "./test-fakes.mjs";
 import { itemAt } from "./test-helpers.mjs";
 
 // A fake gh and orca, first on the PATH of every factory command the tests run: gh files issue
 // #77; anything else reads as nothing.
-const bin = mkdtempSync(join(tmpdir(), "no-session-reasons-bin-"));
-writeFileSync(
-  join(bin, "gh"),
-  `#!/usr/bin/env node
-const a = process.argv.slice(2);
-if (a[0] === "issue" && a[1] === "create") process.stdout.write("https://github.com/me/p/issues/77\\n");
-else if (a[0] === "issue" && a[1] === "view") process.stdout.write(JSON.stringify({ state: "OPEN" }));
-else process.stdout.write("[]");
-`,
-  { mode: 0o755 },
+const fakes = fakeTools(
+  mkdtempSync(join(tmpdir(), "no-session-reasons-bin-")),
+  {
+    gh: {
+      "issue create": "https://github.com/me/p/issues/77",
+      "issue view": { state: "OPEN" },
+    },
+  },
 );
-writeFileSync(join(bin, "orca"), "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
+const bin = fakes.bin;
 const PATH = process.env.PATH;
 process.env.PATH = `${bin}:${PATH}`;
 

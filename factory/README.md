@@ -36,6 +36,22 @@ repository, as `test-helpers.mjs` does), and one that needs `main` says `-b main
 runs give its engine items the same settings (`scenarios.env`, below). The engine itself never
 loads `test-env.mjs` nor sets git's config: outside the tests, git runs with its caller's.
 
+Every engine test shares one fake `gh` and `orca` (issue #238): `fakeTools(dir, answers)` in
+[`test-fakes.mjs`](test-fakes.mjs) writes both programs into a new folder under `dir` and returns
+`{ bin, calls }`. With `bin` first on the `PATH`, every call the engine makes (feed, start, launch,
+event, reconcile, merge) gets a valid empty or default answer: no blocked-by links, each issue open,
+labelled `factory` and with five examples, a new git workspace for `orca worktree create`, a PR
+whose head and trailer are the workspace's (`FAKES_WORKSPACE`, which `itemAt` sets, or the folder it is asked from). A call they don't know exits 1 with
+`fake gh: no answer for <args>` (or `fake orca`), so a new engine call is answered once, there.
+`answers` overrides calls by their first words (`{ gh: { "issue view": {…} } }`, `--repo`
+ignored, the longest key wins), and `calls()` is the log, `{ tool, args }`, oldest first.
+`itemAt` runs its `factory` commands with them (`opts.answers`, `p.fakes.calls()`) and a stand-in
+guard in its engine home, so `p.run(p.root, "launch", p.id)` launches a session with no setup.
+[`test-fakes.test.mjs`](test-fakes.test.mjs) fails when a test in `factory/` writes its own `gh` or
+`orca` program, unless it is an adopted scenario (`factory-<id>`) or on `STUB_ALLOW_LIST`, which
+may only shrink; and `contract-ok` is refused while one of the item's scenario files bound for
+`factory/….test.mjs` writes one (`engineStubProblem`, `scenarios.mjs`).
+
 ## Using it
 
 1. **Install it** from a checkout of this repository, once a project has its config:
@@ -989,7 +1005,9 @@ width in `screens.widths`; its videos are made small, H.264, by `shrinkVideos`, 
 starts on its first scene, not on the sign-in and loading before it: every `.webm` is cut at the
 earliest `start` (seconds from the page's recording, written by `e2e/factory-scene.ts`) among the
 `scene-*.json` files in its folder, when that is half a second or more). Each `to` carries the item's id in its file name
-(`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
+(`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. So is one bound for
+the engine's own tests (`factory/….test.mjs`) that writes its own `gh` or `orca` program: engine
+scenarios use `fakeTools` (`factory/test-fakes.mjs`) or `itemAt`. A scenario never
 overwrites a file of the builder's: the run refuses, and the adoption after the verdict holds
 the item at verify for the factory (class `factory`, #301), before changing anything, a `to` the
 build already has at its commit that isn't one of the item's own scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
