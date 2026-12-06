@@ -287,9 +287,19 @@ export function sessionCommand(
     };
   }
   if (!item || ["done", "dropped"].includes(item.station)) return direct;
+  const l = launches(item.id);
+  // A session launched for one station whose item has left it before the chat started (a
+  // verifier launched for verify, the item now at build) is refused before it does any work,
+  // naming where the item is (#302). An old launch record (a chat Orca restarts later, or one
+  // the owner opens) doesn't refuse.
+  const fresh = l?.at && now - Date.parse(l.at) < RESUME_FRESH_MS;
+  if (fresh && l.station && l.role && l.station !== item.station)
+    return {
+      refused: `factory: this ${l.role} session was launched for ${item.id} at ${l.station}, but ${item.id} is at ${item.station} now, so it doesn't start`,
+      record: null,
+    };
   const r = role(item);
   if (!r || r === "idle") return direct;
-  const l = launches(item.id);
   const resume =
     l?.resume &&
     l.role === r &&
