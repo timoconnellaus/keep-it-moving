@@ -55,7 +55,11 @@ commit `bun.lock`.
   never starts Chrome; the vitest tests that read the engine are left to CI. They run in the
   item's workspace, under the factory's checks sandbox, where the CLI tests can run. In a session's own sandbox they can't (tsx
   can't make its IPC pipe), so failures there are expected and settle nothing: the check is the
-  authority, and its refusal is a real failure to fix. `factory/kim-built-checks.test.mjs` tests
+  authority, and its refusal is a real failure to fix. The engine's tests run under CI's git
+  settings on every machine (#236, #276): `test:factory` loads `factory/test-env.mjs`, which points
+  git at `factory/test.gitconfig` (default branch `master`, no user) and clears the identity
+  variables. Run one file the same way:
+  `node --import ./factory/test-env.mjs --test factory/<file>.test.mjs`. `factory/kim-built-checks.test.mjs` tests
   it; `KIM_CHECKS_SUITE=1` runs its slow part, the whole suite on a clean checkout.
 - **A change a person sees in the web app** has an e2e journey (README, "End-to-end tests"): one
   `e2e/<journey>.spec.ts` per thing a person does, tagged `@phone` only where the phone layout

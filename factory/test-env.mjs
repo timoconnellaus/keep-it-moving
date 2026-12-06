@@ -1,14 +1,14 @@
-// The engine's tests run under CI's git settings on every machine (issues #236, #276): loaded
-// with `node --import ./factory/test-env.mjs` (package.json's test:factory). It points git's
-// global config at factory/test.gitconfig beside it (no user, init.defaultBranch = master), reads
-// no system config, and removes the identity a shell may give git. This process and every child
-// it spawns (a node --test file, git, sh) inherit it, so a commit that names no user fails here as
-// it does on CI. The engine itself never imports it: outside the tests, git runs as the caller's.
-// A scenario run of kim's engine items sets the same through kim's `scenarios.env`
-// (.factory/config.mjs).
-import { join } from "node:path";
+// The engine's tests run under CI's git settings on every machine (issues #236, #276; i75, i186,
+// i52). CI's runner has no global git config: its default branch is master and it has no user.
+// A test that leaned on this machine's init.defaultBranch or user.name passed here and failed on
+// CI. Loaded with `node --import ./factory/test-env.mjs --test ...`, this points every git the
+// tests spawn at factory/test.gitconfig (default branch master, no user, user.useConfigOnly) and
+// clears the identity variables, so such a test fails here too. The engine never imports it.
+import { fileURLToPath } from "node:url";
 
-process.env.GIT_CONFIG_GLOBAL = join(import.meta.dirname, "test.gitconfig");
+process.env.GIT_CONFIG_GLOBAL = fileURLToPath(
+  new URL("./test.gitconfig", import.meta.url),
+);
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 for (const name of [
   "GIT_AUTHOR_NAME",
@@ -16,5 +16,6 @@ for (const name of [
   "GIT_COMMITTER_NAME",
   "GIT_COMMITTER_EMAIL",
   "EMAIL",
-])
+]) {
   delete process.env[name];
+}
