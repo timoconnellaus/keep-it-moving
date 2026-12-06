@@ -20,6 +20,8 @@
 //                         (machine.mjs lists the types; --detail-file: the detail from a file);
 //                         contract-ok tags the work: --kind screens|risky|routine|docs
 //                         --size small|normal|large (models.mjs picks each station's model)
+//                         and proves the scenarios on main first (prove.mjs; [--skip-proof],
+//                         not from an item's workspace)
 //                         built and fixed run the project's checks first ([--skip-checks], not
 //                         from an item's workspace), and refuse a build with its own file at a
 //                         scenario's target; needs-issue <n> (the contract) links the item's

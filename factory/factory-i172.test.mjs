@@ -103,6 +103,7 @@ else echo '{}'; fi`,
     FACTORY_COMMAND: join(base, "cmd", "factory"),
     FACTORY_LAUNCH_AGENTS: join(base, "agents"),
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
   };
   for (const k of Object.keys(env)) {
     if (
