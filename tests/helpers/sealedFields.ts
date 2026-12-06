@@ -171,6 +171,13 @@ export const MAXIMAL_SNAPSHOT = {
         fix: "Give the browser pool more slots",
         action: { kind: "slots", pool: "browser", to: 3 },
         applied: { at: AT, change: 4 },
+        troubles: ["1 CI fix", "2 verify returns"],
+        url: "https://github.com/me/app/issues/12",
+        followed: {
+          state: "off",
+          station: "build",
+          reason: "Issue 12 has 0 examples",
+        },
       },
       waiting: {
         reason: "Waits on the factory fix",
