@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { watchCi } from "./bot.mjs";
+import { applyProposal, chatMessages, fileDraft } from "./chat-events.mjs";
 import { gh, P, sh } from "./context.mjs";
 import { applyFix, listChanges, setParallel } from "./changes.mjs";
 import { deploy } from "./deploy.mjs";
@@ -455,9 +456,15 @@ export function applyEvents(s, batch) {
   // The owner's number at a time: only the batch's latest for each factory is applied, as
   // `factory parallel <n> [<factory>]`. One for a factory the project doesn't define is ignored.
   const parallelAsked = new Map();
+  // The chat's messages for the coordinator: one launch (or resume) for the batch, after it.
+  const chat = [];
   for (const e of batch.events ?? []) {
     try {
       if (e.type === "deploy.requested") deployAsked ??= e;
+      else if (e.type === "chat.message") chat.push(e);
+      // The owner's confirms in kim's chat (chat-events.mjs): the engine files, applies and logs.
+      else if (e.type === "draft.confirmed") fileDraft(s, e.payload);
+      else if (e.type === "proposal.confirmed") applyProposal(s, e.payload);
       else if (e.type === "parallel.changed") {
         const id = parallelFactory(e.payload);
         if (parallelTo(e.payload?.to) === null)
@@ -507,6 +514,14 @@ export function applyEvents(s, batch) {
     );
   }
   if (github) console.log(`${github} GitHub event(s): reconciling`);
+  if (chat.length)
+    try {
+      chatMessages(s, chat);
+    } catch (err) {
+      console.error(
+        `(couldn't launch the coordinator for the chat: ${err.message.split("\n")[0]})`,
+      );
+    }
   if (batch.cursor != null) s.kim = { ...s.kim, cursor: batch.cursor };
   save(s);
   launchMoved(s, before, again);

@@ -270,6 +270,45 @@ export const MAXIMAL_SNAPSHOT = {
     },
   ],
   gates: [MAXIMAL_GATE],
+  chat: {
+    drafts: [
+      {
+        id: "d1",
+        title: "Show the queue on a phone",
+        kind: "change",
+        size: "small",
+        screens: true,
+        waits: [61],
+        examples: ["1. Given a queue, when I open it, then I see it."],
+        mockups: [{ name: "a-list.html", agreed: true }],
+        state: "drafting",
+        issue: 80,
+        at: AT,
+        updatedAt: AT,
+      },
+    ],
+    proposals: [
+      {
+        id: "p1",
+        item: "i1",
+        field: "title",
+        to: "A better title",
+        detail: "The old one named the wrong screen",
+        state: "proposed",
+        at: AT,
+      },
+    ],
+    updates: [
+      {
+        id: "u1",
+        at: AT,
+        text: "Resolved i1's spec hold",
+        item: "i1",
+        needsOwner: true,
+        settled: false,
+      },
+    ],
+  },
   deploy: {
     waiting: ["i1"],
     running: true,

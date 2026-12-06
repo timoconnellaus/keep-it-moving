@@ -338,6 +338,43 @@ export class SessionStore {
     return { type: "reply", text };
   }
 
+  /**
+   * The factory's coordinator now: its newest session with the role
+   * coordinator that hasn't ended, or null. The chat's messages go to it.
+   */
+  coordinator(factory: string): {
+    id: string;
+    state: "live" | "stopped";
+    startedAt: string;
+    disconnected: boolean;
+  } | null {
+    const row = first(
+      this.sql,
+      `SELECT id, state, started_at, disconnected_at FROM factory_sessions
+         WHERE factory_id = ? AND role = 'coordinator' AND state != 'ended'
+         ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+      factory,
+    );
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      state: row.state === "stopped" ? "stopped" : "live",
+      startedAt: String(row.started_at),
+      disconnected: row.disconnected_at !== null,
+    };
+  }
+
+  /** When the factory's newest coordinator session started, ended or not. */
+  coordinatorStarted(factory: string): string | null {
+    return optional(
+      first(
+        this.sql,
+        "SELECT MAX(started_at) at FROM factory_sessions WHERE factory_id = ? AND role = 'coordinator'",
+        factory,
+      )?.at,
+    );
+  }
+
   /** Whether the session streams its words (not `--content none`). */
   hasContent(factory: string, session: string): boolean {
     const row = this.row(factory, session);

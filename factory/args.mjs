@@ -21,11 +21,13 @@ export const SWITCHES = [
   "--force",
   "--check",
   "--retest",
+  "--needs-owner",
+  "--no-screens",
 ];
 
 // A flag on this list may be given more than once (`--issue 714 --issue 715`): given twice or
 // more, it reads as a list.
-export const REPEATABLE = ["--issue"];
+export const REPEATABLE = ["--issue", "--mockup"];
 
 export function flags(argv) {
   const out = { _: [] };

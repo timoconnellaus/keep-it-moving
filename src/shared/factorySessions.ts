@@ -24,8 +24,11 @@ export const SESSION_LIMITS = {
   snapshotBytes: 20 * 1024 * 1024,
   /** A tool's input in an approval, as JSON text. */
   input: 2_000,
-  /** The last assistant text of a turn. */
-  lastMessage: 1_000,
+  /**
+   * The last assistant text of a turn: the coordinator's reply in the
+   * factory chat, so a whole answer, not a preview.
+   */
+  lastMessage: 8_000,
   description: 1_000,
   /** One message from a relay (a batch of live lines): under the platform's 1 MiB. */
   relayMessage: 900 * 1024,
