@@ -157,6 +157,41 @@ export function rolePrompt(item, r, mode = null, { conflicts = [] } = {}) {
   ].join("\n");
 }
 
+// The repair's prompt (README.md, "Holds"): a factory hold the engine couldn't clear, its report
+// (the reason, the hold's detail and prevent, its fix issues), the reports of the repairs that
+// failed on it before, then the repair's digest and the project's brief (roles/repair.md).
+export function repairPrompt(item, { failed = [], tries = 1 } = {}) {
+  const file = join(P.docs.roles, "repair.md");
+  const brief = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const held = (item.history ?? []).findLast((h) => h.hold) ?? {};
+  const w = item.waiting ?? {};
+  const issues = w.issues ?? held.issues ?? [];
+  const prevent = w.prevent ?? held.prevent;
+  return [
+    `You are the repair for factory item ${item.id}: ${item.title}. It is held at ${item.station} as a factory problem the engine couldn't clear by itself; this is repair ${tries} of 2.`,
+    readFirst(),
+    `\`factory\` is a command on your PATH; run it as a plain command (no cd, pipe, redirect or $(...)). A backtick anywhere in the call is refused: put Markdown with backticks in a file and pass --detail-file <path> instead of --detail.`,
+    `When you finish, send one of: factory event ${item.id} resolve --detail "<what you did>" (the hold clears and the station's session runs again), factory event ${item.id} repair-failed --detail "<what you tried and why it didn't clear>", or factory event ${item.id} escalate --detail "<the question for the owner>". Then stop.`,
+    "",
+    "The hold's report:",
+    `- Reason: ${held.summary ?? w.reason ?? "(none given)"}`,
+    `- Detail: ${held.detail ?? "(none given)"}`,
+    `- Prevent: ${prevent ?? "(none given)"}`,
+    `- Fix issues: ${issues.length ? issues.map((n) => `#${n}`).join(", ") : "none"}`,
+    ...(failed.length
+      ? [
+          "",
+          "The repairs that failed on this hold before you:",
+          ...failed.map((r, k) => `${k + 1}. ${r}`),
+        ]
+      : []),
+    "",
+    digest("repair"),
+    "",
+    brief,
+  ].join("\n");
+}
+
 // The engine has run the hidden scenarios before the verifier's session (verify-run), so the
 // session starts from the result: what it is there to do in each mode (machine.mjs, verifyMode).
 // This goes before the role's brief and replaces its step that runs the scenarios.

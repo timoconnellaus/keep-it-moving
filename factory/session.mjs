@@ -34,7 +34,13 @@ export const isChat = (argv) =>
 // (COMPACT_WINDOW less Claude Code's 33k buffer) instead of growing toward the 1M window, and the
 // short stations write the prompt cache for 5 minutes, not an hour (SHORT_ROLES).
 export const COMPACT_WINDOW = "185k";
-export const SHORT_ROLES = new Set(["verifier", "design", "ci-fixer", "retro"]);
+export const SHORT_ROLES = new Set([
+  "verifier",
+  "design",
+  "ci-fixer",
+  "retro",
+  "repair",
+]);
 export const LEAN_ENV = {
   ENABLE_CLAUDEAI_MCP_SERVERS: "false",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",

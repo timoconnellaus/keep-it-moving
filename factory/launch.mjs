@@ -9,6 +9,7 @@ import {
   apply,
   FINISHED,
   isOffFeed,
+  repairState,
   ROLE_EVENTS,
   role,
   troubles,
@@ -20,6 +21,7 @@ import {
   digest,
   NOTES,
   readFirst,
+  repairPrompt,
   resumePrompt,
   rolePrompt,
 } from "./prompts.mjs";
@@ -154,6 +156,74 @@ function launchRetroStation(item, { dryRun } = {}) {
     `launched the retro for ${item.id}: ${record.troubles.join("; ")}`,
   );
   return { role: "retro", model, resume: null, stopped: stopped.length };
+}
+
+// The repair session of a factory hold (README.md, "Holds"), launched by the heartbeat's
+// reconcile (cmd-heartbeat.mjs, repairHolds) in the item's own workspace, as a station's session
+// is: the item's live sessions stop, the guard is written for the role `repair`, and the launch
+// is recorded (role repair, the item's station) so the relay records the session as the
+// repair's. The launch goes in the item's history (`repair`, with its try), in the state file and
+// on the item returned.
+export function launchRepair(item) {
+  if (!item.worktree) throw new Error(`${item.id} has no workspace`);
+  const r = repairState(item);
+  if (r.open) throw new Error(`${item.id}'s repair is already open`);
+  const tries = r.failed.length + 1;
+  const model = modelFor("repair");
+  const prompt = repairPrompt(item, { failed: r.failed, tries });
+  stopItemSessions(item.id, { why: `${item.id} launches its repair` });
+  guardWorkspace(item.worktree, { role: "repair", id: item.id });
+  writeLaunch(shared(), item.id, {
+    role: "repair",
+    station: item.station,
+    at: new Date().toISOString(),
+    resume: null,
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+    tools: P.sessions?.tools?.repair ?? null,
+  });
+  // The repair is open before its session starts: the session's stand-in (session.mjs) reads its
+  // role from the item, so it starts as the repair's.
+  const next = update((d) => {
+    const now = d.items?.[item.id];
+    if (!now) return null;
+    d.items[item.id] = apply(now, { type: "repair" });
+    return d.items[item.id];
+  });
+  try {
+    sh("orca", [
+      "agent",
+      "launch",
+      "--agent",
+      "claude",
+      "--worktree",
+      `path:${item.worktree}`,
+      "--model",
+      model,
+      ...effortArgs("repair"),
+      "--prompt",
+      prompt,
+      "--json",
+    ]);
+  } catch (err) {
+    // A launch that fails is a failed repair, with its error, so it can't loop.
+    const why = `the repair session couldn't launch: ${String(err.message).split("\n")[0]}`;
+    update((d) => {
+      const now = d.items?.[item.id];
+      if (!now || !repairState(now).open) return;
+      d.items[item.id] = apply(now, {
+        type: "repair-failed",
+        detail: why,
+        by: "engine",
+      });
+      return d.items[item.id];
+    });
+    throw err;
+  }
+  console.log(
+    `${item.id}: launched its repair (try ${next?.history.findLast((h) => h.event === "repair")?.try ?? r.count + 1}) on ${model}`,
+  );
+  return { role: "repair", model, item: next };
 }
 
 // The coordinator behind kim's chat (README, "The chat and the coordinator"), woken by the
@@ -435,6 +505,11 @@ export function launch(item, { dryRun, mode = null } = {}) {
   const r = role(item);
   if (!r || r === "idle")
     throw new Error(`${item.id} at ${item.station} has no session to launch`);
+  // A repair's session is the heartbeat's to launch (launchRepair), never a station's.
+  if (r === "repair")
+    throw new Error(
+      `${item.id} has a repair open: no station session launches`,
+    );
   // The retro's issue was closed at the merge, so its label isn't read; its workspace may be the
   // standing retro one.
   if (r === "retro") {

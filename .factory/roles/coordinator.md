@@ -136,7 +136,11 @@ waits behind it), and only `product` holds are the owner's:
   you. Amend the spec (the issue, its agreed examples, or the stage), with the owner if it changes
   what they agreed, then run `factory event <id> resolve --detail "<what changed in the spec>"`,
   which runs the station again with your detail.
-- **`factory`**: it waits on its `factory-fix` issues and retries by itself when they close.
+- **`factory`**: it waits on its `factory-fix` issues and retries by itself when they close. The
+  heartbeat also starts a repair session on it (`.factory/roles/repair.md`), the sweep you used to
+  do by hand: it resolves the hold, reports that it couldn't, or escalates a question to the
+  owner. After two failed repairs the engine hands the hold to the owner as a product hold, with
+  both reports. Leave a hold with an open repair to it (`factory status` shows its live session).
 - **Misclassed?** `factory event <id> reclass --class factory|spec|product`.
 
 A hold that repeats the one before it (same station and class, no new commit, no merged fix, no
