@@ -91,6 +91,44 @@ function noteRefusal(id, text) {
   }
 }
 
+// An item's kind changed, kept as it is otherwise (issue #283): in its history and the change
+// log, `by` the coordinator (`factory kind`) or the owner (a confirmed proposal, chat.mjs).
+// Returns the kind it had and the change logged (none when it was that kind already).
+export function changeKind(id, to, { why = "", by = "coordinator" } = {}) {
+  if (!ITEM_KINDS.includes(to))
+    throw new Error(
+      `no kind ${to}: an item's kind is ${ITEM_KINDS.slice(0, -1).join(", ")} or ${ITEM_KINDS.at(-1)}`,
+    );
+  const from = update((s) => {
+    const item = s.items[id];
+    if (!item) throw new Error(`no item ${id}`);
+    const was = item.kind;
+    if (was === to) return was;
+    item.kind = to;
+    item.history = [
+      ...(item.history ?? []),
+      {
+        at: new Date().toISOString(),
+        event: "kind",
+        station: item.station,
+        detail: `kind ${was} → ${to} (${by})${why ? `: ${why}` : ""}`,
+        from: was,
+        to,
+        by,
+      },
+    ];
+    return was;
+  });
+  if (from === to) return { from, change: null };
+  const change = logChange({
+    kind: "kind",
+    text: `kind ${id} ${from} → ${to}`,
+    project: P.name,
+    by,
+  });
+  return { from, change };
+}
+
 export const queueCommands = {
   queue(f) {
     const s = load();
@@ -601,33 +639,8 @@ export const queueCommands = {
         `no kind ${to}: an item's kind is ${ITEM_KINDS.slice(0, -1).join(", ")} or ${ITEM_KINDS.at(-1)}`,
       );
     const why = typeof f.detail === "string" ? f.detail.trim() : "";
-    const from = update((s) => {
-      const item = s.items[id];
-      if (!item) throw new Error(`no item ${id}`);
-      const was = item.kind;
-      if (was === to) return was;
-      item.kind = to;
-      item.history = [
-        ...(item.history ?? []),
-        {
-          at: new Date().toISOString(),
-          event: "kind",
-          station: item.station,
-          detail: `kind ${was} → ${to} (coordinator)${why ? `: ${why}` : ""}`,
-          from: was,
-          to,
-          by: "coordinator",
-        },
-      ];
-      return was;
-    });
+    const { from, change } = changeKind(id, to, { why, by: "coordinator" });
     if (from === to) return console.log(`${id} is already ${to}`);
-    const change = logChange({
-      kind: "kind",
-      text: `kind ${id} ${from} → ${to}`,
-      project: P.name,
-      by: "coordinator",
-    });
     console.log(`${id} kind ${from} → ${to} (change ${change.n})`);
   },
 

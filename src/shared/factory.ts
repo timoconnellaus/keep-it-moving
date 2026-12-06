@@ -556,7 +556,7 @@ function schemas(text: Text) {
               id: FactoryIdSchema,
               title: text(300),
               kind: word(["bug", "factory", "change"]),
-              size: word(["small", "medium", "large"]).nullable().default(null),
+              size: word(["small", "normal", "large"]).nullable().default(null),
               screens: z.boolean().default(false),
               /** The issues it waits behind (blocked by on GitHub once filed). */
               waits: z.array(z.number().int().positive()).max(50).default([]),

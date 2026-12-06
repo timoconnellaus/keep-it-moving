@@ -1178,7 +1178,10 @@ can see what changed before a measure moved (`changes.mjs`; the machine's one lo
   is only recorded;
 - the owner's apply of a retro's slots fix from kim (below), as `factory slots`;
 - `factory kind <id> <kind>` that changes an item's kind (`kind i280 change → factory`, with
-  `by: "coordinator"` and the project's name);
+  `by: "coordinator"` and the project's name), or the owner's confirm of a kind proposal from
+  kim's chat (the same, `by: "owner"`);
+- the owner's confirm of a title proposal from kim's chat (`title i280 "Old" → "New"`, kind
+  `item`, `by: "owner"`, with the project's name);
 - each `factory engine --retest`, naming main's commit and, when it had failed, why.
 
 The same value, a refused one, or a command that only shows (`factory slots`, `factory
@@ -1378,6 +1381,9 @@ factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markd
 factory deploy           # deploy main for the merged items waiting (kim's Deploy button)
 factory measures
 factory config           # the project's config, as the engine reads it
+factory draft new --title "..." --examples-file ex.md   # the coordinator's draft, for kim's chat
+factory propose i7 --kind bug --detail "..."   # a change the owner confirms in kim's chat
+factory update "Moved i7 on" [--needs-owner]   # the coordinator's update in kim's chat
 ```
 
 ## Sessions
@@ -1448,6 +1454,46 @@ half of it the owner's own setup):
   the path and why (`builder resumes its last session`, `rebuild starts fresh: resume trial`, or
   `rebuild starts fresh: ` and why it couldn't resume), with `resumed`, `resume` (the session, or
   null) and `trial`; an item with one already is past its first rebuild.
+
+## The chat and the coordinator
+
+The owner talks to the factory's coordinator in kim's chat (kim issue #312; docs/factory.md, "The
+chat"). kim keeps what was said; the engine keeps what the coordinator prepares (`chat.mjs`, the
+state's `chat`, pushed as the snapshot's `chat`) and does what the owner confirms
+(`chat-events.mjs`).
+
+- **The session.** The coordinator runs in its standing workspace (`factory-coordinator`, on
+  `factory/coordinator`, the state's `coordinatorWorktree`), through kim's relay, so its last
+  words at each stop are its reply in the chat and the owner's next message is its next turn.
+  When none runs, kim hands the messages to the engine as `chat.message`, and the engine launches
+  it (`launchCoordinator`, on the `coordinator` role's model): it resumes its last session when
+  that ended under `RESUME_UNDER` tokens, else starts fresh with its role, its memory file and the
+  chat's recent history. The memory file (`.factory/coordinator/memory.md` in its workspace, never
+  committed) is kept in the shared folder too, so a new workspace starts with it.
+- **Drafts.** A new item starts as `factory draft new` (title, kind, size, screens, the issues it
+  waits behind, its examples, its data lines, its mockups: agreed and not chosen), changed with
+  `draft set <id>`, dropped with `draft drop <id>`. On the owner's Add to the line
+  (`draft.confirmed`) the engine files one issue from it (labels `factory`, `bug` or
+  `factory-fix` by kind, `screens`, and `mockup-agreed` when a mockup is agreed), links the issues
+  it waits behind as its blockers, adds it to the line (with `--force` when it waits) and marks the
+  draft filed. A draft whose examples don't pass `add`'s check isn't filed, and the coordinator is
+  told why.
+- **Proposals.** A change to an item on the line, its kind or its title, is `factory propose <id>
+--kind <k> | --title <t>`. Nothing changes until the owner confirms it (`proposal.confirmed`);
+  then the engine applies it, in the item's history and the change log, `by: "owner"`.
+- **Updates.** `factory update "<text>"` notes what the coordinator did on its own; with
+  `--needs-owner` it is in the owner's Your turn until `factory update --settle <id>`.
+- **Wakes.** At the end of each reconcile, the heartbeat wakes the coordinator through the chat
+  (`kim factory chat --type wake`), with no owner's message, for: a hold that is its (class
+  `spec`, not off the feed), a retro's fix issue, a queued item that can't start (its spec waits
+  on a step), `factory doctor`'s findings it doesn't repair itself, and an engine change installed since the last beat. Each reason wakes it once (the
+  chat's `wakes`); a factory not on kim has no chat, so nothing is woken.
+- **What it may not do.** The coordinator prepares; the owner decides. In its workspace
+  `factory` refuses what is the owner's (`chat.mjs`, `coordinatorRefusal`): a gate's answer (only
+  a hold's `resolve` or `reclass` is its), `merge` (the heartbeat merges), `add` (a draft),
+  `kind` (a proposal), running the line again, and every command outside its list. The guard
+  refuses the same through `gh` (merging, approving, writing the API, GitHub's settings, secrets
+  and identity, filing an issue), any `kim` call, the factory's home and its own Claude settings.
 
 ## Sessions in kim
 

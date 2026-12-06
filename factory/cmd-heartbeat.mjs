@@ -16,6 +16,7 @@ import {
   sessionBar,
   takeHeld,
 } from "./engine-fresh.mjs";
+import { wakeForBeat } from "./chat-events.mjs";
 import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
 import { launch, stopItemSessions, sweepSessions } from "./launch.mjs";
@@ -555,12 +556,23 @@ export const heartbeatCommands = {
         ),
       ),
     );
-    // The doctor last, on the state as this beat left it (issue #300).
+    // The doctor last, on the state as this beat left it (issue #300); then what the coordinator
+    // behind kim's chat is woken for, without a message (chat.mjs, wakeReasons): a hold for it, a
+    // retro's fix issue, a queued item that can't start, the doctor's findings it doesn't repair
+    // itself, a merged engine change. Each once.
+    let findings = [];
     try {
-      doctorBeat();
+      findings = doctorBeat().filter((f) => !SAFE.includes(f.invariant));
     } catch (err) {
       console.error(
         `(the doctor couldn't run: ${String(err.message).split("\n")[0]})`,
+      );
+    }
+    try {
+      wakeForBeat({ findings });
+    } catch (err) {
+      console.error(
+        `(couldn't wake the coordinator: ${String(err.message).split("\n")[0]})`,
       );
     }
   },
