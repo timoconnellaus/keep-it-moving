@@ -3,6 +3,7 @@
 The chat is the coordinator. It is where the owner talks about what he wants done. It creates work, and it acts on the work that already exists.
 
 ## Decided
+
 - **Layout:** a chat with a canvas beside it.
 - **Design before filing:** a new item is drafted on the canvas, and the design round happens in the chat, so the item reaches the line with its mockup agreed.
 - **What the canvas shows:**
@@ -12,6 +13,7 @@ The chat is the coordinator. It is where the owner talks about what he wants don
   - the board, or the Your turn screen.
 
   It does not show a session's live work.
+
 - **The design round:** talking by default. When there are several choices to make, the coordinator opens a kim interview **on the canvas**. That interview has **no chat of its own**: the factory chat is its chat, and the coordinator hears answers and replies there.
 - **An agreed mockup skips the factory's mockup round.** It becomes the binding design in the brief, and the item goes straight to contract and build. The walkthrough still checks the built screen.
 
@@ -25,6 +27,7 @@ The chat is the coordinator. It is where the owner talks about what he wants don
   - a merged engine change, after which it reinstalls.
 
   Its work shows in the chat as short updates.
+
 - **On a phone:** the chat fills the screen, and a canvas item opens as a full-screen sheet from its chip.
 
 - **The drafts list:** a collapsible strip at the top of the chat.
@@ -33,4 +36,5 @@ The chat is the coordinator. It is where the owner talks about what he wants don
 - **The agreed mockups:** the six screens in `.kim/mockups/factory-chat/`.
 
 ## Next
+
 Commit the mockups → rewrite #26 with them as its binding design → add it to the line.
