@@ -131,7 +131,8 @@ export function launchMoved(s, before, again = new Set()) {
     if (!was || item.waiting) continue;
     if (was.station === item.station && !again.has(item.id)) continue;
     if (["idle", null].includes(role(item))) continue;
-    const held = budgetHold(s, item);
+    // The retro is the item's last station and costs little: it is never held over budget.
+    const held = role(item) === "retro" ? null : budgetHold(s, item);
     if (held) {
       s.items[item.id] = held;
       save(s);

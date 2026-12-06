@@ -81,7 +81,7 @@ import { verifyCommands } from "./cmd-verify.mjs";
 import { seeModels } from "./changes.mjs";
 import { pushKim } from "./floor.mjs";
 import { launchRetro } from "./launch.mjs";
-import { FINISHED, role, TransitionError, troubles } from "./machine.mjs";
+import { FINISHED, role, TransitionError } from "./machine.mjs";
 import {
   ConfigError,
   loadProject,
@@ -136,6 +136,7 @@ const ROLE_COMMANDS = {
   verifier: ["event", "run", "browser", "scenarios", "status", "where"],
   design: ["event", "run", "browser", "scenarios", "status", "where"],
   "ci-fixer": ["event", "run", "browser", "status", "where"],
+  retro: ["retro", "rework", "status", "measures", "where"],
   idle: ["status", "where"],
 };
 // The project, before anything else. Only install runs without one (it installs the engine).
@@ -199,12 +200,15 @@ try {
     }
     save(after);
   }
-  // An item that finished with trouble gets its quick retro, once; so does one held over budget.
+  // An item held over budget gets its retro while it waits, once. An item merged with trouble
+  // has its retro at the Retro station (launch.mjs), not here.
   const needRetro = Object.values(after.items).filter(
     (i) =>
       !i.retro &&
-      ((FINISHED.includes(i.station) && troubles(i).length) ||
-        (i.waiting && i.budgetHolds)),
+      i.station !== "retro" &&
+      !FINISHED.includes(i.station) &&
+      i.waiting &&
+      i.budgetHolds,
   );
   if (
     needRetro.length &&

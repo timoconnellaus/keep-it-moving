@@ -339,7 +339,13 @@ export const itemCommands = {
       let sha = f.sha;
       if (!sha && item.worktree && existsSync(item.worktree))
         sha = sh("git", ["rev-parse", "HEAD"], { cwd: item.worktree }).trim();
-      const problem = checkPr({ id, type, pr: prNumber, sha });
+      const problem = checkPr({
+        id,
+        type,
+        pr: prNumber,
+        sha,
+        issue: item.source?.issue ?? null,
+      });
       if (problem) throw new TransitionError(problem);
     }
     // A fix that merged main since the PR conflicted starts the conflict count again (#112).
@@ -718,7 +724,7 @@ export const itemCommands = {
       if (
         !next.waiting &&
         next.station !== base.station &&
-        !["idle", null].includes(role(next))
+        !["idle", null, "retro"].includes(role(next))
       )
         next = budgetHold(s, next) ?? next;
       return next;

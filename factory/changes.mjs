@@ -239,9 +239,18 @@ export function changeLine(c) {
 }
 
 // A retro's structured fix (`factory retro … --action '<json>'`), checked: a slots action
-// `{ kind: "slots", pool, to }` or an issue action `{ kind: "issue", number }`. Anything else is
+// `{ kind: "slots", pool, to }` or an issue action `{ kind: "issue", number }`. The bare word
+// `issue` is the issue action on the retro's `--issue` (`issue`, needed). Anything else is
 // refused, naming what is wrong.
-export function parseAction(text) {
+export function parseAction(text, { issue } = {}) {
+  if (String(text).trim() === "issue") {
+    const n = Number(String(issue ?? "").replace("#", ""));
+    if (!(Number.isInteger(n) && n > 0))
+      throw new Error(
+        "--action issue needs --issue <n>: the fix issue the retro filed",
+      );
+    return { kind: "issue", number: n };
+  }
   let a;
   try {
     a = JSON.parse(String(text));

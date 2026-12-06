@@ -27,6 +27,7 @@ export const STATIONS = [
   "ci", // waiting for CI on the verified commit
   "ci-fix",
   "merge",
+  "retro", // merged with trouble: the retro session records what went wrong and files its fix
   "deployable", // merged, waiting for the owner's Deploy (only when the config has `deploy`)
   "done",
   "dropped",
@@ -49,16 +50,17 @@ export const DEFAULT_STATIONS = [
   "ci",
   "ci-fix",
   "merge",
+  "retro",
   "deployable",
 ];
 
 // Whether a station the factory lists is one this item goes through on its way forward. The
 // screens-only stations apply only to screens items (the mockup only without an agreed one);
-// ci-fix is reached only by a CI failure, and deployable only by the merge.
+// ci-fix is reached only by a CI failure, and retro and deployable only by the merge.
 function stationApplies(item, station) {
   if (station === "mockup") return !!item.screens && !item.mockupAgreed;
   if (station === "design" || station === "walkthrough") return !!item.screens;
-  return !["ci-fix", "deployable"].includes(station);
+  return !["ci-fix", "retro", "deployable"].includes(station);
 }
 
 // The station an item moves to after `from`, in its factory's `stations` (the engine's order
@@ -767,9 +769,16 @@ function transition(item, e) {
     // An issue item's issue closes at its merge (README.md, "Issues close at the merge"): the
     // close is left pending on the item for the heartbeat to make, and retried until it is made.
     // A PR whose body says `Part of #n` built only part of it: the issue stays open.
+    // An item that had trouble (`troubles`) goes to the retro first: it isn't done until its
+    // retro is recorded (`retro-recorded`, README.md "Retros").
     case "merged": {
       expect(item, "merge", "ci");
-      const merged = move(item, e.deploy ? "deployable" : "done", "merged", {
+      const after = troubles(item).length
+        ? "retro"
+        : e.deploy
+          ? "deployable"
+          : "done";
+      const merged = move(item, after, "merged", {
         detail: e.sha,
       });
       const issue = Number(item.source?.issue);
@@ -801,6 +810,14 @@ function transition(item, e) {
     case "deployed":
       expect(item, "deployable");
       return move(item, "done", "deployed", { detail: e.sha });
+
+    // The retro is recorded (`factory retro`), and its fix issue, when it filed one, is on the
+    // line: the item is done, or waits for the owner's Deploy when the config has one.
+    case "retro-recorded":
+      expect(item, "retro");
+      return move(item, e.deploy ? "deployable" : "done", "retro-recorded", {
+        detail: e.detail,
+      });
 
     case "blocked": {
       // A session that can't finish its station says why, and what kind of hold it is: the
@@ -1107,6 +1124,7 @@ export function role(item) {
       verify: "verifier",
       design: "design",
       "ci-fix": "ci-fixer",
+      retro: "retro",
     }[item.station] ?? "idle"
   );
 }
