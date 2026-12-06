@@ -30,6 +30,7 @@ import {
   readRecords,
   recordedItems,
   REBUILD_EVENT,
+  RESUME_UNDER,
   rebuildPath,
   stopSession,
   transcriptOf,
@@ -39,7 +40,14 @@ import { mergeMain } from "./pr-check.mjs";
 import { feedLabel } from "./queue.mjs";
 import { appendHistory, peek, shared, update } from "./store.mjs";
 import { startVerifyRun } from "./verify.mjs";
-import { checkpoint, guardWorkspace, retroWorkspace } from "./workspace.mjs";
+import {
+  checkpoint,
+  coordinatorMemory,
+  COORDINATOR_MEMORY,
+  coordinatorWorkspace,
+  guardWorkspace,
+  retroWorkspace,
+} from "./workspace.mjs";
 
 export function launchRetro(s, item) {
   const worktree = retroWorkspace(s);
@@ -90,6 +98,87 @@ export function launchRetro(s, item) {
     ...item,
     retro: { launchedAt: new Date().toISOString(), troubles: record.troubles },
   };
+}
+
+// The coordinator behind kim's chat (README, "The chat and the coordinator"), woken by the
+// owner's messages or the engine's wakes that kim could hand to no session of it (the hub's
+// `chat.message`): `entries` are those, `recent` the chat before them. Nothing is launched while
+// one runs (kim gives it the messages itself). Its last session is resumed while its context is
+// small (under RESUME_UNDER tokens), however long ago it spoke, so it keeps the conversation;
+// past that, or with no transcript, a fresh session starts from its role, its memory file and
+// the recent chat. Returns how it went: "running", "resumed" or "fresh".
+export function launchCoordinator(s, { entries = [], recent = [] } = {}) {
+  const records = readRecords(shared(), "coordinator");
+  if (records.some((r) => isLive(r))) return "running";
+  const worktree = coordinatorWorkspace(s);
+  s.coordinatorWorktree = worktree;
+  guardWorkspace(worktree, { role: "coordinator", id: "coordinator" });
+  const memory = coordinatorMemory(worktree);
+  const prev = records.filter((r) => r.sessionId).at(-1);
+  let context = null;
+  try {
+    context = prev ? lastContext(transcriptOf(prev)) : null;
+  } catch {
+    // No transcript: start fresh.
+  }
+  const resume =
+    context && context.tokens < RESUME_UNDER ? prev.sessionId : null;
+  const line = (e) =>
+    `- ${e.from ?? "owner"}${e.type === "wake" ? " (wake)" : ""}${e.item ? ` [${e.item}]` : ""}${e.at ? ` ${e.at}` : ""}: ${e.text}`;
+  const news = entries.length
+    ? ["New in the chat:", ...entries.map(line)]
+    : ["Nothing new in the chat: check the line (factory status)."];
+  const file = join(P.docs.roles, "coordinator.md");
+  const prompt = resume
+    ? news.join("\n")
+    : [
+        "You are the factory's coordinator, behind the owner's chat in kim. Your role is below; what you say at the end of each turn is your reply in the chat.",
+        `${readFirst()} \`factory\` is a command on your PATH; run it as a plain command.`,
+        `Your memory file is ${COORDINATOR_MEMORY} in this workspace: it is how a fresh session of you picks up, so keep it short and current (what the owner wants, what you are working out with them, what you promised). It never goes in a commit.`,
+        "",
+        "Your memory file now:",
+        memory.trim() || "(empty)",
+        "",
+        ...(recent.length
+          ? [
+              "The chat's recent history, oldest first:",
+              ...recent.map(line),
+              "",
+            ]
+          : []),
+        ...news,
+        "",
+        digest("coordinator"),
+        "",
+        existsSync(file) ? readFileSync(file, "utf8") : "",
+      ].join("\n");
+  writeLaunch(shared(), "coordinator", {
+    role: "coordinator",
+    at: new Date().toISOString(),
+    resume,
+    skills: P.sessions?.skills ?? null,
+    codeMode: P.sessions?.codeMode === true,
+    tools: P.sessions?.tools?.coordinator ?? null,
+  });
+  sh("orca", [
+    "agent",
+    "launch",
+    "--agent",
+    "claude",
+    "--worktree",
+    `path:${worktree}`,
+    "--model",
+    modelFor("coordinator"),
+    ...effortArgs("coordinator"),
+    "--prompt",
+    prompt,
+    "--json",
+  ]);
+  const how = resume ? "resumed" : "fresh";
+  console.log(
+    `launched the coordinator (${how === "resumed" ? `resuming ${resume}` : "fresh, from its memory and the recent chat"})`,
+  );
+  return how;
 }
 
 // Each role's events (machine.mjs, where a refusal names them too).
@@ -383,7 +472,7 @@ export function launch(item, { dryRun, mode = null } = {}) {
 // role. The retro's sessions are left alone.
 export function sweepSessions(s) {
   for (const id of recordedItems(shared())) {
-    if (id === "retro") continue;
+    if (id === "retro" || id === "coordinator") continue;
     const item = s.items[id];
     const live = readRecords(shared(), id).filter((r) => isLive(r));
     if (!live.length) continue;

@@ -1070,6 +1070,24 @@ async function factoryCommand(action: string | undefined, args: string[]) {
         ),
       }),
     );
+  if (action === "chat") {
+    // The engine wakes the factory's coordinator through the chat.
+    if (flag(args, "--type") !== "wake")
+      throw new Error("--type wake is required: the engine's chat is a wake");
+    const file = flag(args, "--text-file");
+    const text = file ? readFileSync(file, "utf8") : flag(args, "--text");
+    if (!text?.trim()) throw new Error("--text <text> or --text-file <file>");
+    return output(
+      await api(`${path}/chat`, {
+        method: "POST",
+        body: JSON.stringify({
+          type: "wake",
+          text,
+          item: flag(args, "--item") ?? null,
+        }),
+      }),
+    );
+  }
   if (action === "webhook") return output(await factoryWebhook(id, path, args));
   if (action === "delete") return output(await api(path, { method: "DELETE" }));
   throw new Error(`Unknown factory action: ${action ?? ""}`);
@@ -4219,6 +4237,8 @@ out in the project's repo. docs/factory.md has the state's JSON schema and the e
     ranking.changed, line.stopped, line.running, deploy.requested, fix.requested and github.*; prints {cursor, events}. Events come
     again until acknowledged: pass the cursor as --ack on the next wait, or \`factory ack\`
   factory ack [<factory>] <cursor>   acknowledge every event up to the cursor
+  factory chat [<factory>] --type wake [--item <id>] --text <text> | --text-file <file>
+    the engine wakes the factory's coordinator through the chat, with what to look at
   factory stop [<factory>] --reason <text> | run [<factory>]   stop or restart the line, as the owner
   factory relay [<factory>] --item <id> --role <role> [--title T] [--content none] -- <command> <args…>
     run an agent session (Claude Code in stream-json mode, as Orca starts it) through kim: the

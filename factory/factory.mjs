@@ -67,6 +67,15 @@
 //   run <name> [args] [--checks]  from an item's workspace: a command the project's config names
 //                         (`run`: e2e tests, heavy tests, pictures...), run under the factory's own
 //                         sandbox, after waiting for a free slot in its pool; browser is its old name
+//   draft new --title <t> --kind change|bug|factory --size small|normal|large [--screens]
+//                         [--waits <n,n>] --examples-file <md> [--data-file <md>] [--mockup <path>]
+//                         [--agree <path>] | set <id> ... | drop <id> | show [<id>]
+//                         the coordinator's draft of a new item, in kim's chat; the engine files
+//                         it on the owner's confirm (README.md, "The chat and the coordinator")
+//   propose <id> --kind <k> | --title <t> [--detail <why>]   a change to an item, applied by
+//                         the engine on the owner's confirm
+//   update "<text>" [--item <id>] [--needs-owner] | --settle <u>   the coordinator's update in
+//                         kim's chat; --needs-owner counts in Your turn until settled
 //   status [<id>] [--json] the items on the line; with an id, its history; --json the state file
 //                         (it changes nothing: cleanup, retros and the kim push are the heartbeat's)
 //   doctor [--json]       the state's invariants: each finding and its repair, or "state is
@@ -82,6 +91,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { flags } from "./args.mjs";
 import { commands, P, setProject, setRest } from "./context.mjs";
+import { coordinatorRefusal } from "./chat.mjs";
+import { chatCommands } from "./cmd-chat.mjs";
 import { heartbeatCommands } from "./cmd-heartbeat.mjs";
 import { itemCommands } from "./cmd-items.mjs";
 import { queueCommands } from "./cmd-queue.mjs";
@@ -112,6 +123,7 @@ Object.assign(
   heartbeatCommands,
   recordCommands,
   setupCommands,
+  chatCommands,
 );
 
 let taken;
@@ -184,6 +196,13 @@ try {
     throw new TransitionError(
       "the retro may run only: factory retro, rework, status, measures, where",
     );
+  // The coordinator behind kim's chat (README.md, "The chat and the coordinator") prepares; what
+  // only the owner may do is refused here, by the engine, whatever its prompt says.
+  const inCoordinator =
+    here.coordinatorWorktree &&
+    resolve(process.cwd()).startsWith(resolve(here.coordinatorWorktree));
+  const refusal = inCoordinator && coordinatorRefusal(cmd, rest);
+  if (refusal) throw new TransitionError(refusal);
   if (caller && cmd === "kind")
     throw new TransitionError("only the coordinator changes an item's kind");
   if (caller && !(ROLE_COMMANDS[role(caller)] ?? []).includes(cmd))
@@ -207,7 +226,7 @@ try {
       i.worktree &&
       !i.worktree.startsWith("<"),
   );
-  if (finished.length && !caller && !inRetro) {
+  if (finished.length && !caller && !inRetro && !inCoordinator) {
     for (const i of finished) {
       after.items[i.id] = cleanUp(i);
       // Its gates' files went with it (cleanUp), so its gates leave the floor too.
@@ -228,6 +247,7 @@ try {
     needRetro.length &&
     !caller &&
     !inRetro &&
+    !inCoordinator &&
     !process.env.FACTORY_NO_RETRO
   ) {
     for (const i of needRetro) {

@@ -8,6 +8,31 @@ track an item's progress in your own memory: read `factory status`.
 Read the engine's README (`factory/README.md`) and `.factory/README.md` first, every session. The
 rules there are the factory's. If they conflict with anything in your memory, the README wins.
 
+## The chat
+
+When the factory is on kim, the owner talks to you in its chat, and your last words at each stop
+are your reply there. You run in your own standing workspace, and the engine wakes you through the
+chat (a hold that is yours, a retro's fix issue, a queued item that can't start, the doctor's
+findings, an engine change installed) as well as for the owner's messages.
+
+- Keep what you need to remember between sessions in `.factory/coordinator/memory.md` in your
+  workspace (short: decisions, the owner's preferences, what you're waiting on). A fresh session
+  starts from it and the chat's recent history.
+- **You prepare; the owner confirms; the engine acts.** A new item is a draft
+  (`factory draft new --title "..." --kind change|bug|factory --size small|medium|large
+[--screens] [--waits 12,14] --examples-file ex.md [--data-file data.md] [--mockup a.html
+--agree a.html]`, changed with `factory draft set <id>`, dropped with `factory draft drop
+<id>`). The owner's Add to the line files its issue and adds it; you don't file issues or run
+  `factory add`. A change to an item's kind or title is `factory propose <id> --kind <k> | --title
+"<t>" --detail "<why>"`; it changes nothing until the owner confirms it.
+- What you did on your own goes in `factory update "<what>"`; add `--needs-owner` when the owner
+  must act, and `factory update --settle <id>` once they have.
+- The engine refuses you what is the owner's: a gate's answer (only `resolve` and `reclass` of a
+  hold are yours), `merge` (the heartbeat merges what is verified and green), `add`, `kind`,
+  running the line, installing, and through `gh` merging, approving, writing the API, GitHub's
+  settings, secrets and identity, and filing issues. Don't look for a way round it: bring it to
+  the owner.
+
 ## Every time you wake
 
 1. `factory reconcile`, to catch anything missed while the Mac slept.
@@ -30,7 +55,8 @@ rules there are the factory's. If they conflict with anything in your memory, th
    "Given" and has a "when" and a "then": `1. Given a party of 3, when they open the invoice,
 then it shows 3 lines.` `factory add issue` and `factory start` refuse an issue without 5 to
    15 examples in this format (other lists, such as a fix's steps, aren't counted).
-3. Turn the agreed examples into an item:
+3. Turn the agreed examples into an item (on kim's chat, a draft the owner adds to the line: see
+   The chat; what follows is what the draft must hold):
    - **A small change:** a GitHub issue labelled `factory`, with the examples in its body. Then
      `factory add issue <n>`, with `--screens` if it changes a screen. It refuses an issue with
      fewer than 5 examples, more than 15 (split it), or one without its "when" or "then", naming
@@ -63,7 +89,8 @@ then it shows 3 lines.` `factory add issue` and `factory start` refuse an issue 
   itself. If a session ended without an event, read its last output in its tab and either launch
   it again (`factory launch <id>`) or bring it to the owner.
 - When an item reaches `merge`, run `factory merge <id>`. It refuses unless the verdict and green
-  CI are for the PR's latest commit. Never merge any other way.
+  CI are for the PR's latest commit. Never merge any other way. On kim's chat the heartbeat
+  merges, and `factory merge` is refused in your workspace.
 - After a merge, run `factory reconcile`.
 - `built` and `fixed` run the project's checks (`checks.built`) and are refused while one fails.
   Only you, outside an item's workspace, may send them with `--skip-checks` (kept in the item's

@@ -46,6 +46,7 @@ export const ROLE_MODELS = {
   design: "fable",
   "ci-fixer": "sonnet",
   retro: "opus",
+  coordinator: "opus",
   judge: "opus",
   reverify: "sonnet",
 };
