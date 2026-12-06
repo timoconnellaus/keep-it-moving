@@ -747,11 +747,12 @@ function Board({
                     type="button"
                     className="station-fold"
                     aria-expanded={false}
-                    aria-label={`${station.label}: ${count}. Expand`}
+                    // The name begins with what the rail shows ("0 Mockup"), then says it in words.
+                    aria-label={`${items.length} ${station.label}: ${count}. Expand`}
                     title={`Expand ${station.label}`}
                     onClick={() => fold.toggle(station, items.length)}
                   >
-                    <span className="station-count">{items.length}</span>
+                    <span className="station-count">{items.length}</span>{" "}
                     <span className="station-name">{station.label}</span>
                   </button>
                 </section>
