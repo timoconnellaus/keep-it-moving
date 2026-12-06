@@ -12,7 +12,14 @@ locally, in Orca, on the owner's Claude subscription, and kim is where the owner
 
 It is plain Node (22.18 or later: the first Node that runs a project's `.factory/factories.ts` by
 stripping its types, with no flag; see "Factories"), with no dependencies, and is not part of the published `kim`
-package. Its tests: `npm run test:factory`. A test that needs an item at a station, as a real
+package. Its tests: `npm run test:factory`, which loads [`test-env.mjs`](test-env.mjs) first
+(`node --import`): every git the tests spawn reads [`test.gitconfig`](test.gitconfig), CI's git
+settings (default branch `master`, no user, `user.useConfigOnly`, no system config, the identity
+variables cleared), so a test that leans on this machine's git config fails here as it would on
+CI (#236, #276). A `git init` that needs `main` says `-b main`; a commit names its own user, in
+the repository's config or with `-c user.name=… -c user.email=…`. One file alone:
+`node --import ./factory/test-env.mjs --test factory/<file>.test.mjs`. The engine itself never
+loads it: a `factory` command runs git under the machine's own config. A test that needs an item at a station, as a real
 item is there (its project, workspace, branch, PR, origin, verdict and hidden scenarios), starts
 from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
 `factory` command.

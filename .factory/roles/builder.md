@@ -27,7 +27,8 @@ You build one item, in this workspace, as one PR.
     way around the code yourself.
   - Read files by line range (`offset` and `limit`), not whole; never `cat` a file.
   - Run the test files you're working on in the foreground, with a timeout, showing failures
-    only: `npx vitest run <files> --reporter=dot`, `node --test <file> 2>&1 | tail -40`. Never
+    only: `npx vitest run <files> --reporter=dot`, `node --import ./factory/test-env.mjs --test <file> 2>&1 | tail -40` (an engine test file, under
+    CI's git settings). Never
     start a run in the background and poll it (sleep or until loops, re-reading its output):
     every poll re-reads your whole context. Don't run the whole suite: the check before `built`
     does.
