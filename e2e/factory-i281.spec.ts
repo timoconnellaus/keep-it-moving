@@ -11,7 +11,7 @@ import { kim, STATE } from "./helpers.js";
 // as it is.
 
 const SPEC = "Waiting on the coordinator";
-const FIX = "Waiting on a factory fix";
+const FIX = "With the coordinator: a factory fix";
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
@@ -165,20 +165,21 @@ test(
     if (desktop) {
       await scene(
         page,
-        "Example 1: a card whose top row fits keeps the kind, id and waiting chip on one line",
+        "Example 1: in a wide column the kind and id share a line, and a chip too long for it moves under them",
         async () => {
           await open(wide, 1280);
-          // A wide column has room for "Waiting on a factory fix" beside the kind and id.
+          // "With the coordinator: a factory fix" (issue #303) is too long for even the widest
+          // column's top row, so it takes the line under the kind and id, inside the card.
           const kind = await box(card("i281").locator(".kind"));
           const id = await box(card("i281").locator(".item-id"));
           const held = await box(chip("i281", FIX));
           const middle = (b: Box) => (b.top + b.bottom) / 2;
-          expect(Math.abs(middle(held) - middle(kind))).toBeLessThan(4);
           expect(Math.abs(middle(id) - middle(kind))).toBeLessThan(4);
-          expect(held.left).toBeGreaterThan(id.right);
+          expect(held.top).toBeGreaterThanOrEqual(kind.bottom - 0.5);
           await readable("i281", FIX);
           const edge = await box(card("i281"));
           expect(held.right).toBeLessThanOrEqual(edge.right + 0.5);
+          expect(held.left).toBeGreaterThanOrEqual(edge.left - 0.5);
         },
       );
 
