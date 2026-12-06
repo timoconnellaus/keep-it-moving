@@ -306,3 +306,49 @@ test("example 6: with no rebuilds yet, the rebuilds block says so and has no row
   assert.equal(m.rebuilds.resumed.meanCost, null);
   assert.equal(m.rebuilds.fresh.meanToMerge, null);
 });
+
+test("#301 example 9: measures prints scenarios-wrong per built item and who raised each", () => {
+  const wrong = (by, extra = {}) => ({
+    event: "scenarios-wrong",
+    at: at(22),
+    station: "contract",
+    ...(by ? { by } : {}),
+    ...extra,
+  });
+  const withWrong = (id, entries) => {
+    const i = item(id, { rebuild: 1, merged: true });
+    i.history.splice(3, 0, ...entries);
+    return i;
+  };
+  const cli = setup([
+    withWrong("i601", [wrong("verifier"), wrong("ci-fixer")]),
+    withWrong("i602", [
+      wrong("verifier"),
+      wrong("verifier"),
+      wrong("engine", { hold: true, class: "spec" }),
+    ]),
+    // Never built: its contract's returns aren't a built item's.
+    {
+      id: "i603",
+      station: "contract",
+      pr: null,
+      history: [{ event: "added", at: at(0) }, wrong("verifier")],
+      sessions: [],
+    },
+    ...FIRST_ONLY,
+  ]);
+  const m = JSON.parse(cli("measures", "--json"));
+  assert.deepEqual(m.scenariosWrong, [
+    { id: "i602", total: 3, by: { verifier: 2, engine: 1 } },
+    { id: "i601", total: 2, by: { verifier: 1, "ci-fixer": 1 } },
+  ]);
+  const out = cli("measures");
+  assert.match(out, /^scenarios wrong 5$/m, out);
+  assert.match(out, /^\s+i602\s+3 \(2 verifier, 1 engine\)$/m, out);
+  assert.match(out, /^\s+i601\s+2 \(1 verifier, 1 ci-fixer\)$/m, out);
+});
+
+test("#301 example 9: with none, measures says so", () => {
+  const out = setup(FIRST_ONLY)("measures");
+  assert.match(out, /^scenarios wrong none$/m, out);
+});

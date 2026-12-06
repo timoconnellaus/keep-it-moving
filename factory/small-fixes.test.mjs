@@ -140,6 +140,7 @@ function setup({ station = "build", extra = {}, format = true } = {}) {
   env.GH_PR = prFile;
   env.FACTORY_ENGINE_HOME = join(base, "engine");
   env.FACTORY_NO_RETRO = "1";
+  env.FACTORY_NO_PROOF = "1";
   env.FACTORY_PR_RETRY_MS = "10";
   const factory = (cwd, args, more = {}) =>
     spawnSync(

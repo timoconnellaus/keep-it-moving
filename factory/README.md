@@ -738,6 +738,9 @@ contract station with the finding in the contract's prompt, keeps its build (its
 but not its verdict or scenario run, and doesn't use up the verifier's returns. The contract fixes
 the scenarios and sends `contract-ok`, which takes the item straight back to verify, not to build
 or mockup. If the finding is wrong, or needs examples nobody agreed, it sends `contract-drift`.
+The third `scenarios-wrong` on an item (`LIMITS.scenariosWrong`, 2 returns) doesn't go back: it
+holds the item where it is, class `spec`, for the coordinator to look at the spec and the
+scenarios before the contract tries again (#301).
 
 **Verdicts are tied to a commit.** CI passing on a commit the verifier didn't see, or any new commit
 on the PR after the verdict, sends the item back to verify. The one exception is the commit that
@@ -944,9 +947,9 @@ The contract session writes the item's scenarios to `<home>/scenarios/<item>/` w
 that run them and, for a screen item, the walkthrough (`{ command, videos }`, recording every
 width in `screens.widths`). Each `to` carries the item's id in its file name
 (`factory-<id>`, as `tests/factory-i42.test.ts`), or `contract-ok` is refused. A scenario never
-overwrites a file of the builder's: the run and the adoption after the verdict refuse, before
-changing anything, a `to` the build already has at its commit that isn't one of the item's own
-scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
+overwrites a file of the builder's: the run refuses, and the adoption after the verdict holds
+the item at verify for the factory (class `factory`, #301), before changing anything, a `to` the
+build already has at its commit that isn't one of the item's own scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
 so the builder renames it in its own session: nothing is saved or launched, the refusal names only
 the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
 sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands (each with the project's `scenarios.env` applied), then, once they have all passed, the project's
@@ -958,6 +961,30 @@ report starts "The scenarios don't typecheck" and lists them, one per line. One 
 the build's files is reported as any failed step. A pass means "this
 commit does what the owner's examples say", not "it worked in the builder's worktree". After the
 verdict the scenarios join the PR as regression tests.
+
+**The contract proves its scenarios first** (`prove.mjs`, issue #301). `contract-ok` runs the
+stored scenarios on a fresh checkout of origin/main in the home (they stay hidden there), set up
+as a scenario run is (`scenarios.setup`, CI's Node, `scenarios.env`, `CI=1`), each step in the
+slot pool its command names (`run`), else the heavy pool. It takes minutes, and is refused, with
+every problem listed, when:
+
+- the project's lint (`commands.lint`) fails on a line naming a scenario file, or its typecheck
+  (`commands.typecheck`) on an error in one (a failure only in main's own files isn't the
+  contract's). An error saying only that a name the build adds doesn't exist yet passes when
+  `interface.md` names it;
+- a scenario passes on main: it proves nothing about the build ("passes on main already"). One
+  that guards behaviour main already has is marked `"guards-existing": true` on its file in the
+  manifest, and may;
+- a scenario fails before reaching its tests (a hook, a fixture, an import): "fails in set-up,
+  not on the behaviour: <test>". An import of a module or export `interface.md` names is the
+  build's to make, and passes;
+- no test ran in a scenario file: "0 tests ran in <file>".
+
+A command naming several scenario files runs once per file, so each is judged on its own. The
+entry of a proved `contract-ok` carries `proved` (main's commit). The coordinator may skip the
+proof with `--skip-proof`, never from an item's workspace (kept in the history as `skipProof`);
+the factory's own tests set `FACTORY_NO_PROOF`. The proof runs on every `contract-ok`, a return
+after `scenarios-wrong` included.
 
 **The interface the examples assume.** Beside the manifest the contract writes `interface.md`: the
 operations, routes, components or commands the scenarios call, with their inputs and outputs (so
@@ -1214,6 +1241,10 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **Holds and returns:** every item's holds, per station and class, and its returns, per station
   (over every item in the state, since a held item isn't merged), so changes to the factory can be
   judged by them.
+- **Scenarios wrong:** each built item's `scenarios-wrong` events, a hold past the limit included,
+  and who raised each (`verifier`, `ci-fixer`, `engine` for the engine's own scenario run, or
+  `unknown`), most first (`scenariosWrong` in `--json`), so a contract that writes scenarios wrong
+  shows (#301).
 - **Time at each station:** every item's time at each station (from the entry that brought it
   there to the next, or to now), split four ways, per item and summed per station (`time` in
   `factory measures --json`; one line per station in the text, in minutes):

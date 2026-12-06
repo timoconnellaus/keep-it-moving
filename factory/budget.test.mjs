@@ -180,6 +180,7 @@ function project({ station, budget = 30, map = null }) {
     FACTORY_PROJECT: root,
     FACTORY_ENGINE_HOME: join(dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
   });
   const factory = (...args) => {
     const r = spawnSync(

@@ -13,6 +13,8 @@ export const LIMITS = {
   ciFixes: 2,
   conflicts: 3,
   repeats: 2,
+  // scenarios-wrong returns before the next holds for the coordinator (#301).
+  scenariosWrong: 2,
 };
 
 // Stations in order. `waiting` on an item says it is held for the owner at its station.
@@ -529,16 +531,32 @@ function transition(item, e) {
     // the examples never agreed, or don't typecheck): back to the contract with the finding. The
     // build is kept (its PR and branch), the verdict and the scenario run are not, and it doesn't
     // use up the verifier's returns; contract-ok then sends it straight back to verify.
-    case "scenarios-wrong":
+    case "scenarios-wrong": {
       expect(item, "verify", "ci-fix");
+      // Twice back to the contract already: the third goes to the coordinator, held as the
+      // spec's, rather than round again (#301).
+      const n = (item.scenariosWrong ?? 0) + 1;
+      if (n > LIMITS.scenariosWrong)
+        return hold(
+          { ...item, scenariosWrong: n },
+          `the hidden scenarios were found wrong ${n} times: the coordinator looks at the spec and the scenarios before the contract tries again`,
+          "scenarios-wrong",
+          e.detail,
+          {
+            class: "spec",
+            prevent:
+              "scenarios proven at contract-ok, and examples clear enough to write them right",
+          },
+        );
       return move(item, "contract", "scenarios-wrong", {
         contractReturn: "verify",
-        scenariosWrong: (item.scenariosWrong ?? 0) + 1,
+        scenariosWrong: n,
         verdict: null,
         scenarioRun: null,
         repeats: 0,
         detail: e.detail,
       });
+    }
 
     case "mockup-ready":
       // The designer has options, a critique and a pick. For now the owner agrees every mockup.
