@@ -1131,10 +1131,38 @@ a.card-waiting:hover {
 .item-card.done {
   color: var(--muted);
 }
+/* The top row wraps (issue #281): a held badge that doesn't fit beside the kind and id, with the
+   open-page link after it, takes a line of its own under them, and wraps its words to stay inside
+   the card. The badge keeps the link's room in its right margin, which the link then steps back
+   into, so the two always move to the next line together. No spacer: an auto margin pushes them
+   right, without the spacer's extra gap. */
 .item-card-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
+}
+.item-card-top .spacer {
+  display: none;
+}
+.item-card-top .spacer + * {
+  margin-left: auto;
+}
+.item-card-top .state-badge {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+/* The link after it (always there): an 8px gap and the 24px link. The cap keeps the badge and
+   its margin short of a whole line, so the link never wraps alone. */
+.item-card-top .state-badge {
+  max-width: calc(100% - 34px);
+  margin-right: 32px;
+}
+.item-card-top .state-badge + .full-link {
+  margin-left: -32px;
 }
 .item-card-title {
   color: inherit;

@@ -2688,11 +2688,11 @@ describe("the floor's sheet, folds and cards", () => {
     // Empty stations and resting places start folded; the rest open.
     expect(
       within(stations).getByRole("button", {
-        name: "Contract: no items. Expand",
+        name: "0 Contract: no items. Expand",
       }),
     ).toHaveAttribute("aria-expanded", "false");
     expect(
-      within(stations).getByRole("button", { name: "Done: 3 items. Expand" }),
+      within(stations).getByRole("button", { name: "3 Done: 3 items. Expand" }),
     ).toBeInTheDocument();
     expect(
       within(stations).queryByRole("link", { name: "Price list import" }),
@@ -2702,16 +2702,16 @@ describe("the floor's sheet, folds and cards", () => {
       within(stations).getByRole("button", { name: "Collapse Queued" }),
     );
     fireEvent.click(
-      within(stations).getByRole("button", { name: "Done: 3 items. Expand" }),
+      within(stations).getByRole("button", { name: "3 Done: 3 items. Expand" }),
     );
     fireEvent.click(
       within(stations).getByRole("button", {
-        name: "Contract: no items. Expand",
+        name: "0 Contract: no items. Expand",
       }),
     );
     expect(
       within(stations).getByRole("button", {
-        name: "Queued: 3 items. Expand",
+        name: "3 Queued: 3 items. Expand",
       }),
     ).toBeInTheDocument();
     expect(
@@ -2734,7 +2734,7 @@ describe("the floor's sheet, folds and cards", () => {
       within(again).getByRole("button", { name: "Collapse Done" }),
     ).toBeInTheDocument();
     expect(
-      within(again).getByRole("button", { name: "Queued: 3 items. Expand" }),
+      within(again).getByRole("button", { name: "3 Queued: 3 items. Expand" }),
     ).toBeInTheDocument();
   });
 
