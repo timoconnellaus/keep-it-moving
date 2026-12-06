@@ -307,11 +307,41 @@ function sendBack(item, e, count, check) {
   });
 }
 
+// The events a session in an item's workspace may send, by its role (role(), from the station).
+export const ROLE_EVENTS = {
+  contract: [
+    "contract-ok",
+    "contract-drift",
+    "needs-issue",
+    "reroute",
+    "blocked",
+  ],
+  designer: ["mockup-ready", "blocked"],
+  builder: ["built", "blocked"],
+  verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
+  design: ["design-pass", "design-fail", "blocked"],
+  "ci-fixer": ["fixed", "main-red", "scenarios-wrong", "blocked"],
+};
+
+// What the item's station expects, for a refusal (#302): "at verify the factory expects
+// verify-pass, verify-fail, scenarios-wrong or blocked", or "" at a station with no session.
+export function expectedAt(item) {
+  const events = ROLE_EVENTS[role(item)];
+  if (!events) return "";
+  const list =
+    events.length > 1
+      ? `${events.slice(0, -1).join(", ")} or ${events.at(-1)}`
+      : events[0];
+  return `at ${item.station} the factory expects ${list}`;
+}
+
 function expect(item, ...stations) {
-  if (!stations.includes(item.station))
+  if (!stations.includes(item.station)) {
+    const at = expectedAt(item);
     throw new TransitionError(
-      `${item.id} is at ${item.station}, not ${stations.join(" or ")}`,
+      `${item.id} is at ${item.station}, not ${stations.join(" or ")}${at ? `: ${at}` : ""}`,
     );
+  }
 }
 
 function needSha(e) {
@@ -344,6 +374,7 @@ export function newItem({
   builderPinned = false,
   mockupAgreed = false,
   factory = "main",
+  route = null,
 }) {
   if (!id || !kind || !title)
     throw new TransitionError("an item needs an id, a kind and a title");
@@ -368,7 +399,15 @@ export function newItem({
     pr: null,
     verdict: null, // { sha, model, at }: what was verified
     reworks: null, // for a bug: the PR it repairs
-    history: [{ at: at(), event: "queued", station: "queued" }],
+    // `route`: why it went to its factory (factories.mjs `route`), e.g. "to fast: label small".
+    history: [
+      {
+        at: at(),
+        event: "queued",
+        station: "queued",
+        ...(route ? { detail: route } : {}),
+      },
+    ],
   };
 }
 
@@ -979,6 +1018,41 @@ function transition(item, e) {
         verdict: null,
       });
 
+    // The contract finds the item isn't its factory's (issue #173): back to queued in the
+    // project's default factory (`e.to`), with no hold, its workspace cleaned up as after
+    // needs-issue; the feed starts it again at its new factory's first station. Only before
+    // anything is built: at the contract, with no PR.
+    case "reroute": {
+      if (item.station !== "contract" || item.pr)
+        throw new TransitionError(
+          `${item.id} is at ${item.station}: only an item at the contract with no PR is sent back to be routed`,
+        );
+      if (!e.detail)
+        throw new TransitionError(
+          "reroute needs --detail: why the item isn't this factory's",
+        );
+      const from = item.factory ?? "main";
+      return move(item, "queued", "reroute", {
+        detail: `back from ${from}: ${e.detail}`,
+        factory: e.to ?? "main",
+        verdict: null,
+      });
+    }
+
+    // The owner moves a queued item to another factory (`factory move <id> <factory>`).
+    case "move": {
+      if (item.station !== "queued")
+        throw new TransitionError(
+          `${item.id} is at ${item.station}; only a queued item moves`,
+        );
+      const from = item.factory ?? "main";
+      return {
+        ...item,
+        factory: e.to,
+        history: log(item, "move", `from ${from} to ${e.to}`, "queued"),
+      };
+    }
+
     default:
       throw new TransitionError(`unknown event ${e.type}`);
   }
@@ -1053,19 +1127,23 @@ export function order(items, ranking = [], pulls = {}, unblocks = {}) {
 
 // What a session in an item's workspace may do, from the item's station. Only the contract
 // session writes scenarios; no session may read them after that (the scenario runner is a script).
+const ROLES = {
+  contract: "contract",
+  mockup: "designer",
+  build: "builder",
+  verify: "verifier",
+  design: "design",
+  "ci-fix": "ci-fixer",
+};
 export function role(item) {
   if (!item) return null;
-  return (
-    {
-      contract: "contract",
-      mockup: "designer",
-      build: "builder",
-      verify: "verifier",
-      design: "design",
-      "ci-fix": "ci-fixer",
-    }[item.station] ?? "idle"
-  );
+  return ROLES[item.station] ?? "idle";
 }
+
+// Each role's station: the verifier's is verify.
+export const STATION_OF = Object.fromEntries(
+  Object.entries(ROLES).map(([station, r]) => [r, station]),
+);
 
 // What went wrong on an item, for the quick retro after it finishes. A clean item gives [].
 export function troubles(item) {

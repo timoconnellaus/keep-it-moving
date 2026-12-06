@@ -12,10 +12,29 @@ locally, in Orca, on the owner's Claude subscription, and kim is where the owner
 
 It is plain Node (22.18 or later: the first Node that runs a project's `.factory/factories.ts` by
 stripping its types, with no flag; see "Factories"), with no dependencies, and is not part of the published `kim`
-package. Its tests: `npm run test:factory`. A test that needs an item at a station, as a real
+package. Its tests: `npm run test:factory`, which loads [`test-env.mjs`](test-env.mjs) first
+(`node --import`): every git the tests spawn reads [`test.gitconfig`](test.gitconfig), CI's git
+settings (default branch `master`, no user, `user.useConfigOnly`, no system config, the identity
+variables cleared), so a test that leans on this machine's git config fails here as it would on
+CI (#236, #276). A `git init` that needs `main` says `-b main`; a commit names its own user, in
+the repository's config or with `-c user.name=… -c user.email=…`. One file alone:
+`node --import ./factory/test-env.mjs --test factory/<file>.test.mjs`. The engine itself never
+loads it: a `factory` command runs git under the machine's own config. A test that needs an item at a station, as a real
 item is there (its project, workspace, branch, PR, origin, verdict and hidden scenarios), starts
 from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
 `factory` command.
+
+The tests run under CI's git settings on every machine (issues #236, #276): `npm run test:factory`
+loads [`test-env.mjs`](test-env.mjs) (`node --import ./factory/test-env.mjs`), which points
+`GIT_CONFIG_GLOBAL` at [`test.gitconfig`](test.gitconfig) beside it (`init.defaultBranch = master`,
+`user.useConfigOnly = true`, and no user), sets `GIT_CONFIG_NOSYSTEM=1`, and removes
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and `EMAIL`. So,
+whatever this machine's `~/.gitconfig` or shell say, a test commit that names no user fails with
+"Author identity unknown", as on CI's runner, and `git init` makes `master`. A test that commits
+names its own user (`git -c user.name=… -c user.email=…`, or `git config user.*` in its
+repository, as `test-helpers.mjs` does), and one that needs `main` says `-b main`. kim's scenario
+runs give its engine items the same settings (`scenarios.env`, below). The engine itself never
+loads `test-env.mjs` nor sets git's config: outside the tests, git runs with its caller's.
 
 ## Using it
 
@@ -167,7 +186,7 @@ export default {
     lint: "npm run lint",
     format: "npx prettier --write",
   },
-  scenarios: { setup: "npm ci", listTests: null },
+  scenarios: { setup: "npm ci", listTests: null, env: null },
   run: {
     e2e: { run: ["npx", "playwright", "test"], slot: "browser" },
     test: { run: ["npm", "run", "test:integration"], slot: "heavy" },
@@ -214,6 +233,7 @@ export default {
 | `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the stored scenarios at `contract-ok` and on the scenarios' commit, where failing holds the item; it must leave them passing the project's `lint`, so a fixer such as `biome check --write`, not a formatter alone that leaves imports unsorted).                                                                                    | none                                                                                           |
 | `scenarios.setup`                              | sets up the clean checkout a scenario run uses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `commands.install`                                                                             |
 | `scenarios.listTests`                          | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed                                                                                                                                                                                                                                                                                                                                                             | none                                                                                           |
+| `scenarios.env`                                | `{ NAME: value }`: the environment of every command of a scenario run (setup, the manifest's commands, the typecheck, the walkthrough), over the engine's own. A string sets the variable, `null` removes it, and `{ path }` sets it to that relative path in the run's checkout, made absolute. kim sets `GIT_CONFIG_GLOBAL: { path: "factory/test.gitconfig" }`, `GIT_CONFIG_NOSYSTEM: "1"` and the five identity variables to `null`, so a hidden engine scenario runs under the settings `npm run test:factory` gives                  | none                                                                                           |
 | `run`                                          | what `factory run <name>` may run: `{ run: [command, ...args], slot }`. A command with a `slot` waits for one in that pool ("Slots and sessions"), in a session and in a scenario run, and the guard refuses running it directly in an item's workspace. `browser` is the old name: there `{ run, chromium }`, where `chromium` (true unless false) means `slot: "browser"`.                                                                                                                                                               | none                                                                                           |
 | `ports`                                        | the variable the project's e2e reads its port from, and where the browser slots' ports (`browser` + slot) and scenario runs' ports (`scenarios` + 0 to 599) start                                                                                                                                                                                                                                                                                                                                                                          | none                                                                                           |
 | `stages`                                       | the project's stages ("Stages"); none, and items are issues and briefs only                                                                                                                                                                                                                                                                                                                                                                                                                                                                | none                                                                                           |
@@ -603,6 +623,30 @@ sandbox.
   `At capacity (2/1) in fast: i1, i2`. `factory parallel <n> [<factory>]`, or kim's
   `parallel.changed` `{ to, factory? }`, sets one factory's number (main's by default); lowered,
   it drains as the line does.
+- **A new item is routed** (issue #173): a factory may say what it takes, `takes: { label?,
+kind?, screens?, source? }` (`label`: the item's issue has it; `kind`: `bug`, `change`,
+  `factory` or `step`, as the engine stores it; `screens`: true or false; `source`: `issue`,
+  `brief` or `step`), every part given holding. When an item is created (`factory add issue`,
+  `add brief`, `add <stage>.<step>`, and the issues and steps `factory feed` adds) it goes to the
+  first factory in the file's order whose `takes` matches, from what is known then (the issue's
+  labels, none for a brief or a step; its kind, screens and source); else to the project's
+  default, named by `export const defaultFactory = "<id>";` in factories.ts (`main` without it).
+  A factory with no `takes` takes nothing by routing. Its first history entry says why, shown by
+  `factory status <id>`: `to fast: label small`, `to design: kind change, screens, source issue`,
+  `to main: default`. The engine checks the rules at load, as the stations: `factory design:
+takes kind feature, not one of bug, change, factory, step`, and a `defaultFactory` that isn't
+  one of the factories. The feed starts a routed item in its own factory, when that has room.
+- **`factory add … --factory <id>`** puts the item in that factory whatever the rules say (`to
+design: --factory`); an id the project doesn't have is refused, nothing added (`no factory
+nope: this project's are main, fast, design`). **`factory move <id> <factory>`** moves a queued
+  item (history `move`, `from fast to main`); an item past queued is refused (`i300 is at build;
+only a queued item moves`), as is an unknown factory.
+- **The contract sends an item back to be routed** (`factory event <id> reroute --detail
+"<why>"`, from its workspace: `ROLE_EVENTS.contract` in `machine.mjs`): only at the contract with
+  no PR, the item goes back to `queued` in the project's default factory, with no hold, its
+  history saying `back from fast: <why>`; its workspace is cleaned up as after `needs-issue`, and
+  the feed starts it again at its new factory's first station. Without `--detail`, or from
+  another station or with a PR, it is refused and nothing changes.
 - **`factory status`** heads each factory, in the file's order, with `factory <id> (<name>): <n> at
 a time, <w> working` and its open items under it; `factory status <id>` says `factory: <id>`.
   The snapshot kim receives carries `factories: [{ id, name, stations, parallel, working }]` and
@@ -746,6 +790,24 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
 - **A failure refuses the event:** it exits non-zero, the item stays at its station, and nothing is
   saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it) and
   the end of its output. Fix it, commit, and send the event again.
+- **A failing check runs on main too** (issue #237). The engine fetches `origin/<mainBranch>` in
+  the item's workspace and runs that same check on a clean checkout of it: a detached worktree in
+  a fresh folder under the system's temporary folder (the checks' sandbox hides the factory's
+  home), set up with `scenarios.setup` (by default `commands.install`) as a scenario run is, then
+  the check, whatever its `paths`, under the same sandbox, Node and slot. The folder is removed
+  afterwards. Failures are compared by the failed tests' names (the failing lines, their marker,
+  number and duration taken off); a check whose output names no test (typecheck, lint) by main's
+  exit alone. Its result is kept in the factory's state (`mainChecks`, by main's commit and the
+  check's `run`), so while main stays at that commit no item runs it there again.
+  - **Every failure also on main:** the event isn't refused; the item is held at its station as a
+    factory problem, its reason naming the check, the failing tests and main's commit. It waits on
+    **one shared factory-fix issue per check** (`mainCheckIssues`, by `run`): the one filed before
+    while it is open, else a new one. When it closes, the item retries itself, and its next
+    `built` or `fixed` is compared with main as it is then. A session given this hold stops.
+  - **Some failures only the branch's:** refused as above, `failing:` naming only the branch's own,
+    then `also failing on main at <sha7>:` with those main has too (leave those alone).
+  - **Main couldn't be checked** (the fetch, the checkout, the setup or the check's start failed):
+    refused as above, with a line `main couldn't be checked: <why>`.
 - **A check may take a slot** (`slot: "heavy"`, issue #215): it waits for a free slot in that
   machine pool ("Slots and sessions") before it runs, saying so once (`waiting for a heavy slot`),
   and frees it when it ends, passed, failed or not started. The floor shows it waiting, and the wait
@@ -842,7 +904,7 @@ changing anything, a `to` the build already has at its commit that isn't one of 
 scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
 so the builder renames it in its own session: nothing is saved or launched, the refusal names only
 the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
-sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands, then, once they have all passed, the project's
+sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands (each with the project's `scenarios.env` applied), then, once they have all passed, the project's
 typecheck (`commands.typecheck`, when the config names one) over the checkout with the scenarios in
 place, once per run. A typecheck that fails on an error in a scenario file (a path that is a `to`,
 or the end of one, as a workspace's typecheck prints it relative to its package) is the contract's
@@ -894,7 +956,19 @@ PR's head, records the run on the item (`scenarioRun`, `by: "engine"`), and then
 The session's prompt says which of these it is, and that the verifier doesn't run `factory
 scenarios` itself unless it has a reason to run them again. `factory launch <id> --dry-run` shows
 the review's prompt; `--mode judge|reverify` the others. The run's own output goes to
-`runs/<item>.verify-run.log` in the home.
+`runs/<item>.verify-run.log` in the home. A verifier launched for an item that has left verify
+(the run ended after it moved on) is refused, naming the item's station; so is any session whose
+chat starts, within 10 minutes of its launch, after its item left the station it was launched
+for: the stand-in exits with that line before Claude starts (issue #302).
+
+**The verdict's workspace** (issue #302). `verify-pass` is refused, before anything else runs,
+while the workspace's HEAD is another commit than `--sha` (naming both), or while a tracked file
+is changed and not committed (naming it: "commit or restore it"). Untracked files never refuse it:
+the factory writes some itself (the designer's brief, a download folder such as `.pnpm-store/`),
+and the adoption stages only the scenario files. The `verify-pass` history entry lists them
+(`untracked`, a new folder once, at most 20). A verdict sent from another station's session (a
+`design-pass` while the item is at verify) is refused naming the item's station, the events it
+expects and the station the verdict belongs to.
 
 A failing run's report (`failureReport`) is the step that failed (the setup, a command or the
 walkthrough) and its output, less Node's own stack frames, so the verifier sees every failing

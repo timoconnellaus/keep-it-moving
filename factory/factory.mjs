@@ -4,8 +4,11 @@
 //
 //   queue                 ready stage steps and factory issues not yet items, in order; then the
 //                         issues waiting on others (GitHub's blocked-by links) and any cycle
-//   add <stage>.<step> | issue <n> | brief <id> --title <t> --file <md>   [--kind bug|change|factory] [--screens] [--mockup-agreed] [--builder opus|fable] [--urgent]
-//                         an issue with an open blocker is refused unless --force
+//   add <stage>.<step> | issue <n> | brief <id> --title <t> --file <md>   [--kind bug|change|factory] [--screens] [--mockup-agreed] [--builder opus|fable] [--urgent] [--factory <id>]
+//                         an issue with an open blocker is refused unless --force; the item goes
+//                         to the first factory whose `takes` matches it, else the default, unless
+//                         --factory <id> names one (README.md, "Factories")
+//   move <id> <factory>   move a queued item to another of the project's factories
 //   next                  the item to start next (respects the stopped line and parallelism)
 //   start <id> [--force]  create the item's Orca workspace and launch its contract session
 //                         (--force starts an issue still blocked by another)
@@ -18,7 +21,9 @@
 //                         built and fixed run the project's checks first ([--skip-checks], not
 //                         from an item's workspace), and refuse a build with its own file at a
 //                         scenario's target; needs-issue <n> (the contract) links the item's
-//                         issue as blocked by #n on GitHub and sends it back to wait for it
+//                         issue as blocked by #n on GitHub and sends it back to wait for it;
+//                         reroute --detail <why> (the contract) sends it back, queued, to the
+//                         project's default factory to be routed again
 //   scenarios <id> [--sha <sha>] [--walkthrough]   run the hidden scenarios from a clean checkout
 //   verify-run <id> [--sha <sha>]   the engine's own scenario run at verify, before any verifier
 //                         session (launch starts it in the background; README, "Verify")
@@ -174,12 +179,13 @@ try {
   commands[cmd](flags(rest));
   const after = load();
   // A finished item's workspace goes, and so does that of one sent back to wait on an issue
-  // (needs-issue, issue #70), which gets no retro: it isn't finished.
+  // (needs-issue, issue #70) or sent back to be routed (reroute, issue #173), which gets no
+  // retro: it isn't finished.
   const finished = Object.values(after.items).filter(
     (i) =>
       (FINISHED.includes(i.station) ||
         (i.station === "queued" &&
-          i.history?.at(-1)?.event === "needs-issue")) &&
+          ["needs-issue", "reroute"].includes(i.history?.at(-1)?.event))) &&
       i.worktree &&
       !i.worktree.startsWith("<"),
   );

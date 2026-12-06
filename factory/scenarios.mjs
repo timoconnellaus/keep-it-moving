@@ -36,7 +36,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { WIDTHS } from "./gates.mjs";
 import { slotOf, slottedIn } from "./browser.mjs";
 import { projectNode } from "./node.mjs";
@@ -241,7 +241,8 @@ export function changedScenarioRefusal(id, type, files) {
 // the scenario runs' ports start. A run takes one at random, clear of the browser slots' ports.
 // Returns the command's whole output, and its exit (a signal's name when one stopped it).
 // `bin` (the checkout's `.nvmrc` Node, node.mjs) goes first on the PATH when there is one.
-function run(cmd, cwd, logFile, ports = null, bin = null) {
+// `env` is the project's `scenarios.env` (project.mjs), applied over the factory's own.
+function run(cmd, cwd, logFile, ports = null, bin = null, env = null) {
   const port = ports
     ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
     : {};
@@ -255,12 +256,11 @@ function run(cmd, cwd, logFile, ports = null, bin = null) {
     r = spawnSync("sh", ["-c", cmd], {
       cwd,
       stdio: ["ignore", fd, fd],
-      env: {
-        ...process.env,
+      env: runEnv(process.env, cwd, env, {
         CI: "1",
         ...port,
         ...(bin ? { PATH: `${bin}:${process.env.PATH ?? ""}` } : {}),
-      },
+      }),
     });
   } finally {
     closeSync(fd);
@@ -276,6 +276,20 @@ function run(cmd, cwd, logFile, ports = null, bin = null) {
     exit: r.status ?? r.signal ?? "none",
     output,
   };
+}
+
+// A scenario command's environment: the factory's (`base`), the run's own settings (`extra`), then
+// the project's `scenarios.env`: a string sets a variable, null removes it, and { path } sets it to
+// that path in the run's checkout (`cwd`), made absolute. kim's sets the git settings its engine
+// tests run under (factory/test-env.mjs), so a scenario sees what `npm run test:factory` gives.
+export function runEnv(base, cwd, env = null, extra = {}) {
+  const out = { ...base, ...extra };
+  for (const [k, v] of Object.entries(env ?? {})) {
+    if (v === null) delete out[k];
+    else if (typeof v === "string") out[k] = v;
+    else out[k] = resolve(cwd, v.path);
+  }
+  return out;
 }
 
 // The pool a scenario step takes a slot in: the pool of the slotted command it runs (the
@@ -301,6 +315,7 @@ export function runScenarios({
   own = [],
   run: commands = {},
   typecheck = null,
+  env = null,
 }) {
   const manifest = readManifest(id);
   const dir = join(home(), "runs", `${id}-${sha.slice(0, 12)}`);
@@ -364,7 +379,7 @@ export function runScenarios({
     const slot = pool ? takeTimed(pool) : null;
     worked = true;
     try {
-      const r = run(cmd, dir, log, ports, node?.bin ?? null);
+      const r = run(cmd, dir, log, ports, node?.bin ?? null, env);
       if (!r.ok)
         failure = { command: r.command, exit: r.exit, output: r.output };
       return r.ok;
@@ -398,7 +413,7 @@ export function runScenarios({
       const held = pool ? takeTimed(pool) : null;
       worked = true;
       try {
-        const r = run(typecheck, dir, log, ports, node?.bin ?? null);
+        const r = run(typecheck, dir, log, ports, node?.bin ?? null, env);
         if (!r.ok) {
           passed = false;
           const errors = scenarioErrors(
