@@ -291,9 +291,10 @@ export function deployView(
 export type ItemState = "you" | "held" | "agent" | "queued" | "done";
 
 // Who a hold that isn't the owner's waits on, by its class (the engine's README, "Holds"): a
-// factory fault on its fix, a spec defect on the coordinator. Null for any other item.
+// factory fault and a spec defect are both the coordinator's. Null for any other item.
 export function heldOn(item: FactoryItem): string | null {
-  if (item.waiting?.class === "factory") return "Waiting on a factory fix";
+  if (item.waiting?.class === "factory")
+    return "With the coordinator: a factory fix";
   if (item.waiting?.class === "spec") return "Waiting on the coordinator";
   return null;
 }

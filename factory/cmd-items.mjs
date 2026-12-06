@@ -723,14 +723,19 @@ export const itemCommands = {
         summary: summary?.slice(0, 500),
         // Who found the scenarios wrong, for the contract's prompt.
         // The engine's own scenario run at verify sends it with `by: "engine"` (i52).
+        // A resolve run from outside every item's workspace is the coordinator's (#303).
         by:
-          type !== "scenarios-wrong"
-            ? null
-            : caller
-              ? role(caller)
-              : f.by === "engine"
-                ? "engine"
-                : null,
+          type === "resolve"
+            ? caller
+              ? null
+              : "coordinator"
+            : type !== "scenarios-wrong"
+              ? null
+              : caller
+                ? role(caller)
+                : f.by === "engine"
+                  ? "engine"
+                  : null,
         // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
         factory: type === "blocked" && cls === "factory" ? true : null,
         issue: issues[0] ?? null,
