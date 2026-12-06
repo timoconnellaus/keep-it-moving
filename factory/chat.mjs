@@ -312,6 +312,7 @@ export const COORDINATOR_COMMANDS = [
   "launch",
   "feed",
   "reconcile",
+  "install-now",
   "line",
   "changes",
   "change",
