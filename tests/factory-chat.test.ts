@@ -146,6 +146,27 @@ function setup() {
 }
 
 describe("the factory chat", () => {
+  it("loads a factory whose snapshot an older engine pushed, before the chat", async () => {
+    const s = setup();
+    const id = await s.create();
+    // Stored as the engine before the chat pushed it: no chat records.
+    const older: Record<string, unknown> = { ...STATE };
+    delete older.chat;
+    s.sql.all(
+      "UPDATE factories SET state = ?, pushed_at = ? WHERE id = ?",
+      JSON.stringify(older),
+      "2026-12-05T07:00:00.000Z",
+      id,
+    );
+    const response = await s.call("GET", `/api/browser/factories/${id}`);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().state.chat).toEqual({
+      drafts: [],
+      proposals: [],
+      updates: [],
+    });
+  });
+
   it("stores the owner's message and hands it to the engine when no coordinator runs", async () => {
     const s = setup();
     const id = await s.create();
