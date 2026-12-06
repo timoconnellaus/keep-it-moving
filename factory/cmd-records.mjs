@@ -230,6 +230,14 @@ holds ${m.holds.total} (${HOLD_CLASSES.map((c) => `${m.holds.byClass[c] ?? 0} ${
 returns ${m.returns.total}${Object.entries(m.returns.byStation)
       .map(([st, n]) => `\n  ${st.padEnd(12)} ${n}`)
       .join("")}
+scenarios wrong ${m.scenariosWrong.length ? m.scenariosWrong.reduce((n, x) => n + x.total, 0) : "none"}${m.scenariosWrong
+      .map(
+        (x) =>
+          `\n  ${x.id.padEnd(12)} ${x.total} (${Object.entries(x.by)
+            .map(([who, n]) => `${n} ${who}`)
+            .join(", ")})`,
+      )
+      .join("")}
 time at each station${Object.entries(m.time.byStation)
       .sort(([a], [b]) => STATIONS.indexOf(a) - STATIONS.indexOf(b))
       .map(

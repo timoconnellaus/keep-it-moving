@@ -100,6 +100,7 @@ function project(station, { built = {}, scenarios = {}, extra = {} } = {}) {
     FACTORY_PROJECT: root,
     FACTORY_ENGINE_HOME: join(dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
   });
   const factory = (cwd, ...args) =>
     execFileSync(process.execPath, [FACTORY, ...args], {
@@ -195,7 +196,7 @@ test("contract-ok after scenarios-wrong refuses one too, and takes the renamed m
   assert.equal(p.state().station, "verify");
 });
 
-test("verify-pass refuses a target the build already has, leaving the builder's file and the branch untouched", () => {
+test("verify-pass holds for the factory on a target the build already has, leaving the builder's file and the branch untouched (#301, example 6)", () => {
   const p = project("verify", {
     built: { "tests/factory-i50.test.mjs": BUILDERS },
     scenarios: {
@@ -203,9 +204,7 @@ test("verify-pass refuses a target the build already has, leaving the builder's 
       "tests/factory-i50.test.mjs": "hidden\n",
     },
   });
-  const err = p.refused(p.work, ...p.verifyPass());
-  assert.match(err, /tests\/factory-i50\.test\.mjs/);
-  assert.match(err, /overwrite the builder's file/);
+  p.factory(p.work, ...p.verifyPass());
   assert.equal(
     readFileSync(join(p.work, "tests/factory-i50.test.mjs"), "utf8"),
     BUILDERS,
@@ -213,8 +212,13 @@ test("verify-pass refuses a target the build already has, leaving the builder's 
   assert.equal(p.git("status", "--porcelain"), "");
   assert.equal(p.git("rev-parse", "HEAD"), p.head);
   assert.equal(p.remoteHead(), p.head);
-  assert.equal(p.state().station, "verify");
-  assert.equal(p.state().verdict ?? null, null);
+  const i = p.state();
+  assert.equal(i.station, "verify");
+  assert.equal(i.verdict ?? null, null);
+  assert.equal(i.waiting?.class, "factory");
+  const said = `${i.waiting.reason}\n${i.history.at(-1).detail ?? ""}`;
+  assert.match(said, /tests\/factory-i50\.test\.mjs/);
+  assert.match(said, /overwrite the builder's file/);
 });
 
 test("verify-pass adopts scenarios at new targets, as before", () => {

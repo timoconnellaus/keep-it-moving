@@ -242,7 +242,7 @@ export function changedScenarioRefusal(id, type, files) {
 // Returns the command's whole output, and its exit (a signal's name when one stopped it).
 // `bin` (the checkout's `.nvmrc` Node, node.mjs) goes first on the PATH when there is one.
 // `env` is the project's `scenarios.env` (project.mjs), applied over the factory's own.
-function run(cmd, cwd, logFile, ports = null, bin = null, env = null) {
+export function run(cmd, cwd, logFile, ports = null, bin = null, env = null) {
   const port = ports
     ? { [ports.env]: String(ports.scenarios + Math.floor(Math.random() * 600)) }
     : {};

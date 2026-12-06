@@ -150,6 +150,7 @@ function project({ station = "build", item = {}, scenario, config = "" }) {
     PATH: `${bin}:${process.env.PATH}`,
     FACTORY_ENGINE_HOME: engine,
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
     FACTORY_VERIFY_INLINE: "1",
     FAKE_GH_FILE: ghFile,
     FAKE_ORCA_LOG: orcaLog,

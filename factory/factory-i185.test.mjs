@@ -66,6 +66,7 @@ function factoryAsync(p, cwd, ...args) {
     FACTORY_PROJECT: p.root,
     FACTORY_ENGINE_HOME: join(p.dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    FACTORY_NO_PROOF: "1",
   });
   const child = spawn(process.execPath, [FACTORY, ...args], { cwd, env });
   const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
