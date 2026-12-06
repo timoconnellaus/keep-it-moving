@@ -766,6 +766,46 @@ conflicts in a row that no merge of main resolved: a `fixed` whose commits since
 head (`conflictSha`) include a merge with a parent from `origin/<main>` starts the count again, so a
 busy main doesn't hold an item whose every conflict was resolved.
 
+### The doctor
+
+`factory doctor` checks the state's invariants (`doctor.mjs`, issue #300) and prints each finding
+with its repair, or `state is consistent`; it exits 1 when there are findings, 0 when there are none.
+`--json` prints the findings as an array of `{ invariant, item, detail, repair }` and exits 0.
+Neither form changes anything. The checks are `checkState(state, { github, now })`, a pure
+function, so a simulation can call it after every `machine.apply`:
+
+- `history out of order: <id> at entry <n>`: an entry earlier than the one before it (open items).
+- `<event> entry <n> of <id> has no hold/class`: a `blocked`, `mockup-ready` or `walkthrough-ready`
+  entry without `hold` or `class` (open items).
+- `retro for <id> launched <n>m ago and never finished`: a retro launched over an hour ago with no
+  `cause`.
+- `orphan hold issue #<n> for <id>`: an open `factory-fix` issue whose body names the item, while
+  nothing in the item's history, hold or retro names the issue.
+- `hold on #<n> will never be fed`: a hold waiting on an open issue without the `factory` label.
+- `feed refused <id> on <n> beats: <refusal>`: a queued item, not held, that feed refused at intake
+  on three beats (refusals within a minute of each other count as one beat; `feedRefused`).
+
+The GitHub checks read the open `factory-fix` issues and each held-on issue; when `gh` fails they
+are skipped with a line saying why. **Every `reconcile` ends with the doctor**, which prints each
+finding (`doctor: …`) and makes only the safe repairs, each in the item's history:
+
+- a stalled retro is relaunched once (a `doctor` entry; `retro.relaunches`); stalled again, one
+  `factory-fix` issue is filed (`retro.stalledIssue`, the entry naming it). Not while
+  `FACTORY_NO_RETRO` is set.
+- a queued item feed keeps refusing is held for the coordinator (event `feed-refused`, a `spec`
+  hold: "feed refuses it: <refusal>"). Feed passes over a held queued item; `resolve` puts it back.
+
+While the project's line is stopped (by the owner, or by the engine's check), the doctor still
+prints its findings but makes no repair: nothing is relaunched, filed or held.
+
+Every other finding is the coordinator's. Two causes are closed at the source: a `blocked --class
+factory` files its new fix issue only after the machine accepts the block (a block on a finished
+item is refused, with nothing filed), and history entries appended under the state's lock
+(`update`, `appendHistory`, a `save`'s merge) are stamped no earlier than the entry before them.
+`factory status` (and `doctor`, `where`, `config`) change no state: the cleanup of finished items,
+the retro's launch and the push to kim happen after the commands that move items and on the
+heartbeat.
+
 ## Models
 
 Each station's model is picked by the work (the owner, 2026-12-04; `models.mjs`). The contract
@@ -1319,7 +1359,8 @@ factory queue            # what could become an item
 factory add 91.2         # a ready stage step becomes an item (or: add issue 702 --kind bug)
 factory next             # what to start
 factory start s91-2      # its Orca workspace and contract session
-factory status           # the items on the line, and the machine's sessions and slots
+factory status           # the items on the line, and the machine's sessions and slots (changes nothing)
+factory doctor           # the state's invariants: each finding and its repair (--json), exit 1/0
 factory run e2e <spec>   # from an item's workspace: a command the config names, in its slot
 factory slots heavy 3    # the machine's pools: how many heavy runs at once, every project
 factory sessions 20      # how many items every project on the machine works at once

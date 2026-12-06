@@ -221,6 +221,8 @@ else console.log("[]");
             .split("\n")
             .filter(Boolean)
             .map((l) => JSON.parse(l))
+            // The doctor's read of the open factory-fix issues (every beat) is not the check's.
+            .filter((a) => !(a[1] === "list" && a.includes("factory-fix")))
         : [],
     record: () =>
       JSON.parse(readFileSync(join(engineHome, "engine.json"), "utf8")),

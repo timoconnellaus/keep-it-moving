@@ -457,18 +457,14 @@ export const itemCommands = {
       );
     // A factory fault waits on its fix: the issues given (`--issue`, repeatable), or else a new
     // factory-fix issue, which goes first in the queue. When they all close, reconcile retries.
+    // The new issue is filed only once the machine accepts the block (below, issue #300).
     let issues = [];
-    if (type === "blocked" && cls === "factory") {
+    if (type === "blocked" && cls === "factory")
       issues = [f.issue ?? []]
         .flat()
         .flatMap((v) => String(v).split(","))
         .map((v) => Number(v.trim().replace(/^#/, "")))
         .filter((n) => n > 0);
-      if (!issues.length) {
-        const filed = factoryIssue(item, summary);
-        if (filed) issues = [filed];
-      }
-    }
     // An issue that turns out to need another first (issue #70): the other is linked on GitHub as
     // blocking it, and the item goes back to wait, re-fed once that closes. Nothing changes when
     // the link can't be made.
@@ -548,8 +544,14 @@ export const itemCommands = {
       mergedMain,
       to: type === "reroute" ? defaultFactoryOf(P) : undefined,
     };
-    // A transition the machine refuses is refused before the checks run.
+    // A transition the machine refuses is refused before the checks run, and before a factory
+    // fault's fix issue is filed: a refused block files nothing (issue #300).
     apply(item, args);
+    if (type === "blocked" && cls === "factory" && !issues.length) {
+      const filed = factoryIssue(item, summary);
+      if (filed) issues = [filed];
+      args.issues = issues;
+    }
     // The project's checks (checks.built) run before `built` or `fixed` is accepted, in the item's
     // workspace under the factory's sandbox; a failure refuses the event, and nothing is saved or
     // launched. Only the coordinator or the owner, outside every item's workspace, may skip them,

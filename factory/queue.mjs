@@ -176,8 +176,9 @@ export function issueNeeds(issue) {
 // Queued issue items added before issues had needs get theirs, once, from GitHub (not when `useGh`
 // is false: `--no-gh`); `issues` (the open factory issues, just read) brings every queued issue's
 // needs up to date with its body, and is kept in the state (`issueNeeds`: the open issues not yet
-// items that need a step; `openIssues`: every open one, for kim's Backlog), so next, status and kim's floor plan as feed does without asking GitHub.
-export function refreshNeeds(s, issues = null, useGh = true) {
+// items that need a step; `openIssues`: every open one, for kim's Backlog), so next, status and kim's floor plan as feed does without asking GitHub. `keep`
+// false changes the state only in memory (`factory status` saves nothing, issue #300).
+export function refreshNeeds(s, issues = null, useGh = true, keep = true) {
   const fresh = new Map((issues ?? []).map((x) => [`i${x.issue}`, x.needs]));
   let changed = false;
   for (const i of Object.values(s.items)) {
@@ -214,7 +215,7 @@ export function refreshNeeds(s, issues = null, useGh = true) {
       changed = true;
     }
   }
-  if (changed) save(s);
+  if (changed && keep) save(s);
   return s;
 }
 

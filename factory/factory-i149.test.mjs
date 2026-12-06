@@ -370,7 +370,11 @@ test("5. Given a stage-step item (no source.issue), when it merges, then no issu
   assert.equal(r.status, 0, r.stderr);
   assert.equal(p.state().items["s91-2"].station, "done", "it merged");
   assert.deepEqual(
-    p.ghLog().filter((a) => a[0] === "issue"),
+    p
+      .ghLog()
+      .filter((a) => a[0] === "issue")
+      // The doctor's read of the open factory-fix issues (every beat) only reads.
+      .filter((a) => !(a[1] === "list" && a.includes("factory-fix"))),
     [],
     "no gh issue command ran",
   );

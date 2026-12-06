@@ -40,6 +40,14 @@ import { load, peek, save, shared, update } from "./store.mjs";
 import { isLive, readRecords } from "./sessions.mjs";
 import { NO_SESSION_BY_DESIGN } from "./no-session-reasons.mjs";
 import { factoryIssue } from "./bot.mjs";
+import {
+  checkState,
+  doctorEntry,
+  readGithub,
+  SAFE,
+  showFinding,
+} from "./doctor.mjs";
+import { launchRetro } from "./launch.mjs";
 
 // An open item at a station whose role has a session, not held, with no live session of that
 // role, has lost its session (i185: a session stopped, or was never started, and nothing said so):
@@ -183,6 +191,92 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
   });
 }
 
+// The doctor on the heartbeat (issue #300): every finding printed, and only the safe repairs made,
+// each logged on its item's history. A stalled retro is relaunched once (not while retros are
+// off, FACTORY_NO_RETRO); one stalled again files a factory-fix issue, once. A queued item feed
+// refused on beat after beat is held for the coordinator with the refusal. Every other finding
+// is the coordinator's (`factory doctor`). `read` (GitHub), `fileIssue` and `relaunch` are
+// injectable. While the project's line is stopped (by the owner, or by the engine's check), the
+// findings are printed and no repair is made: nothing launches and no item changes.
+export function doctorBeat({
+  read = (s) => readGithub(s, gh),
+  fileIssue = factoryIssue,
+  relaunch = launchRetro,
+} = {}) {
+  const s = peek();
+  const { github, error } = read(s);
+  if (error)
+    console.error(
+      `(doctor couldn't read GitHub: ${error}; its GitHub checks wait)`,
+    );
+  const findings = checkState(s, { github });
+  for (const f of findings) console.log(`doctor: ${f.detail}`);
+  if (s.line !== "running") {
+    if (findings.some((x) => SAFE.includes(x.invariant)))
+      console.log(`doctor: no repairs while the line is stopped (${s.line})`);
+    return findings;
+  }
+  for (const f of findings.filter((x) => SAFE.includes(x.invariant))) {
+    const item = s.items[f.item];
+    try {
+      if (f.invariant === "feed-refused")
+        update((d) => {
+          const now = d.items[item.id];
+          if (now?.station !== "queued" || now.waiting) return;
+          const text = now.feedRefused?.text ?? "see factory status";
+          d.items[item.id] = {
+            ...apply(now, { type: "feed-refused", detail: text }),
+            feedRefused: null,
+          };
+          console.log(print(d.items[item.id]));
+        });
+      else if (f.invariant === "retro-stalled" && !item.retro.relaunches) {
+        if (process.env.FACTORY_NO_RETRO) continue;
+        const copy = structuredClone(s);
+        const launched = relaunch(copy, item);
+        update((d) => {
+          const now = d.items[item.id];
+          if (!now || now.retro?.cause) return;
+          if (copy.retroWorktree) d.retroWorktree = copy.retroWorktree;
+          now.retro = { ...now.retro, ...launched.retro, relaunches: 1 };
+          now.history = [
+            ...(now.history ?? []),
+            doctorEntry(
+              now,
+              `the retro launched at ${item.retro.launchedAt} never finished: relaunched it`,
+            ),
+          ];
+        });
+      } else if (f.invariant === "retro-stalled") {
+        const n = fileIssue(
+          item,
+          `the retro of ${item.id} was relaunched and still never finished`,
+        );
+        if (!n) continue;
+        update((d) => {
+          const now = d.items[item.id];
+          if (!now) return;
+          now.retro = { ...now.retro, stalledIssue: n };
+          now.history = [
+            ...(now.history ?? []),
+            doctorEntry(
+              now,
+              `the retro failed again after its relaunch: filed #${n}`,
+              { issues: [n] },
+            ),
+          ];
+        });
+        console.log(`doctor: filed #${n} for ${item.id}'s retro`);
+      }
+    } catch (err) {
+      console.error(
+        `(doctor couldn't repair ${f.item}: ${String(err.message).split("\n")[0]})`,
+      );
+    }
+  }
+  return findings;
+}
+
 // How long the heartbeat waits on kim before it reconciles anyway (the owner's choice, 2026-12-03).
 const WAIT_MS = 30 * 60_000;
 
@@ -198,6 +292,21 @@ export const heartbeatCommands = {
     }
     console.log(engineLine(peek()));
   },
+
+  // The state's invariants (doctor.mjs): each finding and its repair, or `state is consistent`.
+  // It changes nothing; --json prints the findings as data. Exit 1 with findings (plain).
+  doctor(f) {
+    const s = peek();
+    const { github, error } = readGithub(s, gh);
+    if (error)
+      console.error(`(couldn't read GitHub: ${error}; its checks are skipped)`);
+    const findings = checkState(s, { github });
+    if (f.json) return console.log(JSON.stringify(findings, null, 2));
+    if (!findings.length) return console.log("state is consistent");
+    for (const x of findings) console.log(showFinding(x));
+    process.exitCode = 1;
+  },
+
   reconcile() {
     const s = load();
     // The engine first (issue #98): main's factory/ against the installed one. A different one is
@@ -446,6 +555,14 @@ export const heartbeatCommands = {
         ),
       ),
     );
+    // The doctor last, on the state as this beat left it (issue #300).
+    try {
+      doctorBeat();
+    } catch (err) {
+      console.error(
+        `(the doctor couldn't run: ${String(err.message).split("\n")[0]})`,
+      );
+    }
   },
 
   // The heartbeat (README, "Using it"): waits on kim for events (the owner's decisions, ranking
