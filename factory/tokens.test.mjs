@@ -163,3 +163,47 @@ test("planCost: list rates × the plan's factor, by short name or id, unknown as
   assert.equal(planCost(k, "mystery", 1), planCost(k, "opus", 1));
   assert.equal(PLAN_FACTOR, 0.045);
 });
+
+test("a workspace's tokens by kind, summed over models, advisor turns and resumes once", async () => {
+  const { workspaceKinds } = await import("./tokens.mjs");
+  const ws = "/Users/x/orca/workspaces/composable-os/factory-i3";
+  const a = mkdtempSync(join(tmpdir(), "tok-k-"));
+  const b = mkdtempSync(join(tmpdir(), "tok-l-"));
+  for (const root of [a, b])
+    mkdirSync(join(root, projectDir(ws)), { recursive: true });
+  const advised = {
+    ...u,
+    iterations: [
+      {
+        type: "advisor_message",
+        model: "claude-sonnet-5-5",
+        input_tokens: 7,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 9,
+        output_tokens: 2,
+      },
+    ],
+  };
+  writeFileSync(
+    join(a, projectDir(ws), "s1.jsonl"),
+    [line("m1", u), line("m2", advised)].join("\n"),
+  );
+  // A resume in another root repeats m1 and m2.
+  writeFileSync(
+    join(b, projectDir(ws), "s2.jsonl"),
+    [line("m1", u), line("m2", advised), line("m3", u)].join("\n"),
+  );
+  const kinds = workspaceKinds(ws, { roots: [a, b] });
+  assert.deepEqual(kinds, {
+    input: 37,
+    cacheWrite: 300,
+    cacheRead: 15009,
+    output: 5,
+  });
+  assert.equal(
+    kinds.input + kinds.cacheWrite + kinds.cacheRead + kinds.output,
+    workspaceTokens(ws, { roots: [a, b] }),
+  );
+  assert.equal(workspaceKinds("/nowhere", { roots: [a, b] }), null);
+  assert.equal(workspaceKinds(null, { roots: [a] }), null);
+});

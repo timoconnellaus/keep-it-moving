@@ -21,7 +21,7 @@ import { machineBusy } from "./project.mjs";
 import { poolStatus } from "./slots.mjs";
 import { sessionsCap } from "./store.mjs";
 import { workLine } from "./models.mjs";
-import { workspaceTokens } from "./tokens.mjs";
+import { workspaceKinds, workspaceTokens } from "./tokens.mjs";
 
 export const LABELS = {
   queued: "Queued",
@@ -47,6 +47,25 @@ function tokens(worktree) {
   } catch {
     return null;
   }
+}
+
+// Its tokens by kind (input, cache writes, cache reads, output), or null as `tokens`.
+function kinds(worktree) {
+  try {
+    return workspaceKinds(worktree);
+  } catch {
+    return null;
+  }
+}
+
+// What an item's sessions used: the total and its kinds, read once so the total is their sum.
+function usage(worktree) {
+  const k = kinds(worktree);
+  if (!k) return { tokens: tokens(worktree), kinds: null };
+  return {
+    tokens: k.input + k.cacheWrite + k.cacheRead + k.output,
+    kinds: k,
+  };
 }
 
 // Each machine event as a line of history: its title, who did it, and whether it went wrong.
@@ -314,7 +333,7 @@ function toItem(
     // How long it has run and what its sessions used, for its card.
     startedAt: item.history?.[0]?.at ?? null,
     finishedAt: finishedAt(item),
-    tokens: tokens(item.worktree),
+    ...usage(item.worktree),
     retro: toRetro(item.retro),
     waiting: item.waiting
       ? {

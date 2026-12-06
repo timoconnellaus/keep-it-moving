@@ -465,3 +465,41 @@ test("an open issue feed hasn't added yet still pulls its step forward on the fl
   // Its stage goes before the ranked one, as feed works.
   assert.deepEqual(snap.stages.map((s) => s.id).slice(0, 2), ["89", "91"]);
 });
+
+test("an item carries its tokens by kind beside the total, null with no sessions", async () => {
+  const { mkdirSync, mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { projectDir } = await import("./tokens.mjs");
+  const home = mkdtempSync(join(tmpdir(), "kim-kinds-"));
+  const dir = join(home, ".claude", "projects", projectDir("/w"));
+  mkdirSync(dir, { recursive: true });
+  const usage = {
+    input_tokens: 388,
+    cache_creation_input_tokens: 600000,
+    cache_read_input_tokens: 8500000,
+    output_tokens: 69000,
+  };
+  writeFileSync(
+    join(dir, "s.jsonl"),
+    JSON.stringify({ message: { id: "m1", usage } }),
+  );
+  const was = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const snap = toSnapshot(state(), { plan });
+    const item = snap.items.find((i) => i.id === "s91-2");
+    assert.deepEqual(item.kinds, {
+      input: 388,
+      cacheWrite: 600000,
+      cacheRead: 8500000,
+      output: 69000,
+    });
+    assert.equal(item.tokens, 9169388);
+    const unstarted = snap.items.find((i) => i.id === "s89-1");
+    assert.equal(unstarted.kinds, null);
+    assert.equal(unstarted.tokens, null);
+  } finally {
+    process.env.HOME = was;
+  }
+});

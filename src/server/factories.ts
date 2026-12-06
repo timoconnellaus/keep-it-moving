@@ -51,6 +51,7 @@ const ROW = [
   "engine_seen_at",
   "deploy_at",
   "parallel",
+  "parallels",
   "created_at",
   "updated_at",
 ].join(", ");
@@ -162,7 +163,7 @@ export class FactoryStore {
       CREATE INDEX IF NOT EXISTS factory_events_delivery ON factory_events(factory_id, delivery);
     `);
     // Columns added after the first deploy; adding one that exists throws.
-    for (const column of ["deploy_at", "parallel"])
+    for (const column of ["deploy_at", "parallel", "parallels"])
       try {
         sql.exec(`ALTER TABLE factories ADD COLUMN ${column} TEXT`);
       } catch {
@@ -683,7 +684,7 @@ export class FactoryStore {
    * it as `parallel.changed` and sets its own.
    */
   setParallel(id: string, input: unknown): { to: number; at: string } {
-    this.row(id);
+    const row = this.row(id);
     const { to, factory } = (input ?? {}) as {
       to?: unknown;
       factory?: unknown;
@@ -693,12 +694,25 @@ export class FactoryStore {
     if (factory !== undefined && !FactoryIdSchema.safeParse(factory).success)
       throw new Error("Unknown factory");
     const parallel = { to, at: now() };
-    this.sql.all(
-      "UPDATE factories SET parallel = ?, updated_at = ? WHERE id = ?",
-      JSON.stringify(parallel),
-      parallel.at,
-      id,
-    );
+    if (factory === undefined)
+      this.sql.all(
+        "UPDATE factories SET parallel = ?, updated_at = ? WHERE id = ?",
+        JSON.stringify(parallel),
+        parallel.at,
+        id,
+      );
+    else {
+      // Each factory keeps its own number, so one's pending number never shows on another.
+      const kept = row.parallels
+        ? json<FactorySummary["ownerParallels"]>(row.parallels)
+        : {};
+      this.sql.all(
+        "UPDATE factories SET parallels = ?, updated_at = ? WHERE id = ?",
+        JSON.stringify({ ...kept, [factory as string]: parallel }),
+        parallel.at,
+        id,
+      );
+    }
     this.queue(
       id,
       "parallel.changed",
@@ -1084,6 +1098,9 @@ export class FactoryStore {
       ownerParallel: row.parallel
         ? json<FactorySummary["ownerParallel"]>(row.parallel)
         : null,
+      ownerParallels: row.parallels
+        ? json<FactorySummary["ownerParallels"]>(row.parallels)
+        : {},
       current: current
         ? {
             id: current.id,

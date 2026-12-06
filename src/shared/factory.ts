@@ -184,6 +184,19 @@ function schemas(text: Text) {
     finishedAt: IsoSchema.nullable().default(null),
     /** The tokens its agent sessions have used, in all. */
     tokens: z.number().int().min(0).nullable().default(null),
+    /**
+     * The same tokens by kind: fresh input, cache writes, cache reads and
+     * output. Null when they can't be read, or from an engine before kinds.
+     */
+    kinds: z
+      .object({
+        input: z.number().int().min(0),
+        cacheWrite: z.number().int().min(0),
+        cacheRead: z.number().int().min(0),
+        output: z.number().int().min(0),
+      })
+      .nullable()
+      .default(null),
     // Its quick retro's verdict and fix; null when it has had none.
     retro: retro.nullable().default(null),
     waiting: z
@@ -557,6 +570,7 @@ export type FactoryBacklogEntry = FactorySnapshot["backlog"][number];
 export type FactoryGate = FactorySnapshot["gates"][number];
 export type FactoryChange = FactorySnapshot["changes"][number];
 export type FactoryLineFactory = FactorySnapshot["factories"][number];
+export type FactoryKinds = NonNullable<FactoryItem["kinds"]>;
 export type FactoryRetro = NonNullable<FactoryItem["retro"]>;
 export const FactoryGateSchema = plain.gate;
 
@@ -709,6 +723,12 @@ export interface FactorySummary {
   } | null;
   /** The owner's last number at a time, which the engine may not have taken yet. */
   ownerParallel: { to: number; at: string } | null;
+  /**
+   * The owner's last number at a time for each of the project's factories
+   * (by factory id), set with `{ to, factory }`; the engine may not have
+   * taken them yet.
+   */
+  ownerParallels: Record<string, { to: number; at: string }>;
   /** The first stage in progress, in the owner's order. */
   current: { id: string; title: string; built: number; total: number } | null;
   /** `byStation` has every station, in floor order. */

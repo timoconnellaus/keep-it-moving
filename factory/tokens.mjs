@@ -4,7 +4,8 @@
 // profile's home. A message (`message.id`) counts once across all of one item's transcripts:
 // its usage is repeated on each of its content lines, a session can appear in more than one
 // root, and a resumed session's transcript repeats the earlier session's messages.
-// Counted: input, cache writes, cache reads and output. `countKinds` keeps them apart, by model,
+// Counted: input, cache writes, cache reads and output. `workspaceKinds` sums each kind over a
+// workspace's sessions, for the item's in, out and cache hit % in kim (issue #211). `countKinds` keeps them apart, by model,
 // for the measures (README.md, "Measures"); `planCost` prices them at the plan's rates.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -157,6 +158,17 @@ function workspaceMessages(worktree, roots) {
 export function workspaceTokens(worktree, { roots = transcriptRoots() } = {}) {
   const messages = workspaceMessages(worktree, roots);
   return messages && tokensIn(messages);
+}
+
+// The same tokens by kind, summed over every model: `{ input, cacheWrite, cacheRead, output }`
+// (for the item's in, out and cache hit % in kim), or null when no transcript is found.
+export function workspaceKinds(worktree, { roots = transcriptRoots() } = {}) {
+  const messages = workspaceMessages(worktree, roots);
+  if (!messages) return null;
+  const sum = zeroKinds();
+  for (const k of Object.values(kindsIn(messages)))
+    for (const key of Object.keys(sum)) sum[key] += k[key];
+  return sum;
 }
 
 // List prices in dollars per million tokens (Anthropic's published API rates, 2026-11), by the

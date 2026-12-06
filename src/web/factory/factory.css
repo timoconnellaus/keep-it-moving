@@ -1121,7 +1121,7 @@ a.card-waiting:hover {
   align-items: center;
   gap: 6px;
 }
-/* How long it has run and its tokens: "3h 10m · 850k tokens". */
+/* How long it has run and its tokens: "3h 10m · 600k in · 69k out · 93% cached". */
 .usage {
   color: var(--muted);
   font-size: 12px;
@@ -3957,6 +3957,346 @@ a.home-row-title:hover {
     flex-basis: 100%;
   }
   .backlog-now .stage-now-link {
+    min-height: 44px;
+  }
+}
+
+/* ------------------------------------------- floor: several factories (i174)
+   Each factory a lane: its name, its own number at a time, then its stations
+   as columns, the "Items at each station" links heading them; on a phone the
+   links wrap and the columns stack. One factory keeps the floor above. */
+.fac {
+  margin: 0 0 20px;
+  scroll-margin-top: 12px;
+}
+.lane {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card);
+}
+.fac-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 0;
+  padding: 12px 16px 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.fac-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font: 600 22px/1.2 var(--display);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+.fac-name > span:last-child {
+  min-width: 0;
+}
+.fac-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.fac-head .line-error {
+  flex: 1 1 100%;
+  order: 4;
+  color: var(--danger);
+  font-size: 13px;
+}
+.fac-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: #fff;
+  font: 600 13px/1 var(--display);
+  letter-spacing: 0;
+}
+.fac-mark.m2 {
+  background: var(--blue);
+}
+.fac-mark.m3 {
+  border: 2px solid var(--ink);
+  background: var(--card);
+  color: var(--ink);
+}
+.fac-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 1px 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.fac-tag .fac-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 10px;
+}
+.pipeline.lane-pipe {
+  grid-template-columns: var(--lane-cols);
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.lane-pipe.bare {
+  border-bottom: 0;
+}
+.lane-pipe .pipe-cell.none {
+  align-items: center;
+  padding: 10px 0;
+  background: var(--panel);
+}
+.lane-pipe .pipe-cell.none .pipe-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.lane-pipe.bare .pipe-cell.none .pipe-name {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+.lane-pipe.bare {
+  grid-template-columns: repeat(var(--cells), minmax(0, 1fr));
+}
+.lane-pipe.bare .pipe-cell.none {
+  align-items: stretch;
+  padding: 10px 6px 10px 12px;
+  background: none;
+}
+.lane-grid {
+  display: grid;
+  grid-template-columns: var(--lane-cols);
+  align-items: stretch;
+}
+.lane-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 8px 14px;
+  border-left: 1px solid var(--line);
+  scroll-margin-top: 12px;
+}
+.lane-col:first-child {
+  border-left: 0;
+}
+.lane-col.you {
+  background: #fffbea;
+}
+/* The links above head the columns; the heading is for a phone's stack. */
+.lane-col-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.lane-col-head .n {
+  color: var(--ink);
+  font: 600 12px var(--mono);
+}
+.lane-col.none {
+  align-items: center;
+  padding: 10px 0;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.lane-col.none span {
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+}
+.lane-col .more {
+  padding: 6px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.lane-col .more:hover {
+  color: var(--ink);
+}
+.lane-none-note {
+  display: none;
+}
+.fac-empty {
+  margin: 12px 14px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  color: var(--muted);
+  text-align: center;
+}
+.chip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.chip.you {
+  border-color: #e2bd2b;
+  box-shadow: 0 0 0 3px rgb(255 210 63 / 0.25);
+}
+.chip.done,
+.chip.queued .floor-row-last {
+  color: var(--muted);
+}
+.chip-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: inherit;
+  font: 600 14px/1.3 var(--display);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.chip-title:hover {
+  color: var(--blue);
+}
+.chip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chip .floor-row-last {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+@media (max-width: 900px) {
+  .pipeline.lane-pipe,
+  .lane-pipe.bare {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .lane-pipe .pipe-cell.none {
+    align-items: stretch;
+    padding: 10px 6px 10px 12px;
+    background: none;
+  }
+  .lane-pipe .pipe-cell.none .pipe-name {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+  .lane-grid {
+    display: block;
+  }
+  .lane-col {
+    padding: 12px 12px 14px;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .lane-col:first-child {
+    border-top: 0;
+  }
+  .lane-col.none {
+    display: none;
+  }
+  .lane-col-head {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: hidden;
+    clip-path: none;
+    padding: 0 2px 2px;
+    color: var(--muted);
+    font: 600 12px/1.4 var(--body);
+    letter-spacing: 0.06em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+  }
+  .lane-none-note {
+    display: block;
+    margin: 0;
+    padding: 10px 16px 12px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .chip-title {
+    font-size: 15px;
+    -webkit-line-clamp: 2;
+  }
+  .chip .card-waiting {
+    min-height: 44px;
+  }
+}
+@media (max-width: 620px) {
+  /* On a phone the stacked station headings and the "Nothing at" line say
+     what the count grid says, so the grid stays for screen readers and the
+     keyboard only (it shows while one of its links has focus). */
+  .pipeline.lane-pipe:not(:focus-within),
+  .lane-pipe.bare:not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .pipeline.lane-pipe,
+  .lane-pipe.bare {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .fac-head {
+    gap: 8px 14px;
+    padding: 12px 14px;
+  }
+  .fac-name {
+    flex: 1 1 100%;
+    font-size: 20px;
+  }
+  .fac-head .par,
+  .fac-working {
+    flex: 1 1 100%;
+  }
+  .fac-head .pbtn,
+  .fac-head .skip {
+    height: 44px;
+  }
+  .lane-col .more {
     min-height: 44px;
   }
 }

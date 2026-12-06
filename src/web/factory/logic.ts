@@ -4,6 +4,7 @@ import type {
   FactoryDecision,
   FactoryGate,
   FactoryItem,
+  FactoryKinds,
   FactorySnapshot,
   FactoryStage,
   FactorySummary,
@@ -123,6 +124,74 @@ export function parallelView(
     running,
     backlog,
     draining: running > line.parallel ? running - line.parallel : null,
+    machineCap: cap !== null && cap > 0 && cap < wanted ? cap : null,
+  };
+}
+
+/** One of the project's factories, as the snapshot lists them. */
+export type FactoryLine = FactorySnapshot["factories"][number];
+
+/**
+ * The factories the floor draws one region each for: two or more. One
+ * factory (or none, from an older engine) is the floor as it always was.
+ */
+export const floorFactories = (
+  state: Pick<FactorySnapshot, "factories"> | null,
+): FactoryLine[] =>
+  state && state.factories.length > 1 ? state.factories : [];
+
+/** The items a factory works: those whose `factory` is its id. */
+export const itemsOfFactory = (
+  state: Pick<FactorySnapshot, "items">,
+  factory: string,
+): FactorySnapshot["items"] =>
+  state.items.filter((item) => item.factory === factory);
+
+/**
+ * The stations a factory's region draws: the ones it lists, with the floor's
+ * queued and finished stations, as `floorStations` draws them for its items.
+ */
+export function factoryStations(
+  state: FactorySnapshot,
+  factory: FactoryLine,
+): Station[] {
+  const listed = new Set(factory.stations);
+  return floorStations({
+    ...state,
+    items: itemsOfFactory(state, factory.id),
+  }).filter(
+    (station) =>
+      station.terminal ||
+      station === state.stations[0] ||
+      listed.has(station.id),
+  );
+}
+
+/**
+ * A factory's own number at a time: the owner's number for it is pending
+ * until the snapshot gives the factory that number.
+ */
+export function factoryParallelView(
+  view: Pick<FactoryView, "state"> & {
+    ownerParallels?: FactorySummary["ownerParallels"];
+  },
+  factory: FactoryLine,
+): ParallelView {
+  const owner = view.ownerParallels?.[factory.id] ?? null;
+  const pending = owner && owner.to !== factory.parallel ? owner.to : null;
+  const wanted = pending ?? factory.parallel;
+  const backlog = (view.state?.items ?? []).filter(
+    (item) => item.factory === factory.id && item.station === "queued",
+  ).length;
+  const running = factory.working;
+  const cap = view.state?.machine?.sessions?.max ?? null;
+  return {
+    now: factory.parallel,
+    pending,
+    wanted,
+    running,
+    backlog,
+    draining: running > factory.parallel ? running - factory.parallel : null,
     machineCap: cap !== null && cap > 0 && cap < wanted ? cap : null,
   };
 }
@@ -363,14 +432,42 @@ export function itemDuration(
   return compactDuration(end - Date.parse(item.startedAt));
 }
 
-/** A card's meta line: "3h 10m · 850k tokens"; null when there is neither. */
+/**
+ * The share of input tokens read from the cache, rounded down so 99.6% is
+ * 99: cache reads over all input (fresh, cache writes and cache reads).
+ */
+export function cacheHitPercent(kinds: FactoryKinds): number {
+  const all = kinds.input + kinds.cacheWrite + kinds.cacheRead;
+  return all ? Math.floor((kinds.cacheRead * 100) / all) : 0;
+}
+
+/**
+ * "600k in · 69k out · 93% cached": in is what wasn't read from the cache
+ * (fresh input and cache writes).
+ */
+export const kindsText = (kinds: FactoryKinds): string =>
+  `${compactCount(kinds.input + kinds.cacheWrite)} in · ${compactCount(
+    kinds.output,
+  )} out · ${cacheHitPercent(kinds)}% cached`;
+
+/**
+ * A card's meta line: "3h 10m · 600k in · 69k out · 93% cached", or
+ * "3h 10m · 850k tokens" from an engine before kinds; null when there is
+ * nothing to show.
+ */
 export function itemUsage(
-  item: Pick<FactoryItem, "startedAt" | "finishedAt" | "tokens">,
+  item: Pick<FactoryItem, "startedAt" | "finishedAt" | "tokens"> & {
+    kinds?: FactoryKinds | null;
+  },
   now: number,
 ): string | null {
   const parts = [
     itemDuration(item, now),
-    item.tokens === null ? null : tokensText(item.tokens),
+    item.kinds
+      ? kindsText(item.kinds)
+      : item.tokens === null || item.tokens === undefined
+        ? null
+        : tokensText(item.tokens),
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }

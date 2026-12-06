@@ -1,7 +1,11 @@
 import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { FactoryItem, FactoryView } from "../../shared/factory.js";
+import type {
+  FactoryItem,
+  FactoryKinds,
+  FactoryView,
+} from "../../shared/factory.js";
 import {
   decisionFor,
   decisionWord,
@@ -9,6 +13,7 @@ import {
   GATE_NAMES,
   gateUrl,
   historyMatches,
+  cacheHitPercent,
   compactCount,
   itemBadge,
   itemDuration,
@@ -246,13 +251,17 @@ export function ItemView({
                   <dd>{duration}</dd>
                 </div>
               )}
-              {item.tokens !== null && (
-                <div>
-                  <dt>Tokens</dt>
-                  <dd title={item.tokens.toLocaleString()}>
-                    {compactCount(item.tokens)}
-                  </dd>
-                </div>
+              {item.kinds ? (
+                <KindRows kinds={item.kinds} />
+              ) : (
+                item.tokens !== null && (
+                  <div>
+                    <dt>Tokens</dt>
+                    <dd title={item.tokens.toLocaleString("en")}>
+                      {compactCount(item.tokens)}
+                    </dd>
+                  </div>
+                )
               )}
               {item.summary.map((fact, index) => (
                 <div key={index}>
@@ -456,6 +465,37 @@ function Event({
           )}
         </div>
       </li>
+    </>
+  );
+}
+
+/**
+ * What an item's sessions used, by kind: in (what wasn't read from the
+ * cache), out, and the share of input read from the cache, each with its
+ * full numbers on hover.
+ */
+function KindRows({ kinds }: { kinds: FactoryKinds }) {
+  const full = (count: number) => count.toLocaleString("en");
+  const fresh = kinds.input + kinds.cacheWrite;
+  const all = fresh + kinds.cacheRead;
+  return (
+    <>
+      <div>
+        <dt>In</dt>
+        <dd title={full(fresh)}>{compactCount(fresh)}</dd>
+      </div>
+      <div>
+        <dt>Out</dt>
+        <dd title={full(kinds.output)}>{compactCount(kinds.output)}</dd>
+      </div>
+      <div>
+        <dt>Cached</dt>
+        <dd
+          title={`${full(kinds.cacheRead)} of ${full(all)} input tokens from the cache`}
+        >
+          {cacheHitPercent(kinds)}%
+        </dd>
+      </div>
     </>
   );
 }
