@@ -126,6 +126,23 @@ export function mapProblem(id) {
   return `${mapFile(id)} calls work optional: "${line.trim()}". The builder reads the map, and everything in interface.md is required; drop the word, or drop the behaviour from the interface if the agreed examples don't ask for it`;
 }
 
+// The screen checks (screens.checks.files) change only in a factory item, and the guard refuses a
+// builder of any other kind the edit (guard.mjs). So a contract whose map or interface names one
+// for a change or bug item sets the builder up to be refused: contract-ok refuses it first (#294),
+// as a sentence for the contract; null when neither names one, the item is a factory item, or the
+// project has no screen checks.
+export function checksFilesProblem(id, item, checks) {
+  if (!checks?.files || item?.kind === "factory") return null;
+  const re = checks.files;
+  const global = new RegExp(re.source, re.flags.replace("g", "") + "g");
+  const named = [];
+  for (const text of [mapText(id), interfaceText(id)])
+    for (const m of (text ?? "").matchAll(global))
+      if (m[0] && !named.includes(m[0])) named.push(m[0]);
+  if (!named.length) return null;
+  return `the map or interface names ${named.join(", ")}, the screen checks (${checks.note ?? "the screen checks"}), which change only in a factory item, and this item is a ${item?.kind ?? "change"} item. The coordinator can change the item's kind with factory kind ${id} factory; or avoid those files and send contract-ok again`;
+}
+
 // The files an earlier adoption committed (its commit's message is the factory's), so a second run
 // or adoption may replace them.
 function adoptedAt(id, sha, cwd) {
