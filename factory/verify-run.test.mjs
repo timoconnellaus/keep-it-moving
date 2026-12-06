@@ -33,7 +33,7 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const data = JSON.parse(fs.readFileSync(process.env.FAKE_GH_FILE, "utf8"));
 if (args[0] === "pr" && args[1] === "view")
-  process.stdout.write(JSON.stringify({ number: 81, state: "OPEN", body: "The build.\\n\\nFactory-Item: i80\\n", headRefOid: data.head, statusCheckRollup: [], mergeCommit: null, mergeable: "MERGEABLE" }) + "\\n");
+  process.stdout.write(JSON.stringify({ number: 81, state: "OPEN", body: "The build.\\n\\nCloses #80\\n\\nFactory-Item: i80\\n", headRefOid: data.head, statusCheckRollup: [], mergeCommit: null, mergeable: "MERGEABLE" }) + "\\n");
 else process.stdout.write("[]\\n");
 `;
 const FAKE_ORCA = `

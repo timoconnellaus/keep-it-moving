@@ -36,6 +36,7 @@ const TODAY = [
   "ci",
   "ci-fix",
   "merge",
+  "retro",
 ];
 const FAST = ["contract", "build", "verify", "ci", "ci-fix", "merge"];
 const TERMINAL = ["deployable", "done", "dropped"];

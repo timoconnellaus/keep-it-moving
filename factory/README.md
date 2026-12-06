@@ -98,12 +98,15 @@ stopped. Every launch of a station's session reads the label first too (a move s
 `reconcile` records `on-feed`: the hold ends (a hold the item had before comes back) and the
 station's session is launched again in the same workspace; at `ci` it just waits for CI. A queued
 item without the label stays queued: `feed` passes over it with a line and starts the next, and
-`start` refuses it. Drop a held item as any other (`factory event <id> drop`). A gh call that
+`start` refuses it. An item at `retro` is past its merge, its issue closed then: its labels
+aren't read and `off-feed` refuses it, so only its own "retro not recorded" hold can stop it. Drop
+a held item as any other (`factory event <id> drop`). A gh call that
 fails is "can't tell": nothing is recorded and no session starts on that pass; a launch it stopped
 is made by the next `reconcile`. Neither `off-feed` nor `on-feed` is a trouble (no retro) or a
 return.
 
-When an item merges or is dropped, the factory removes its Orca workspace and branch, and its
+An item that merges with trouble waits at Retro first ("Retros"), and its workspace stays until
+the retro is recorded. When an item is done (or deployable) or dropped, the factory removes its Orca workspace and branch, and its
 hidden scenarios (merged, they are regression tests in the repo). Its brief, walkthroughs and
 session transcripts stay for the retro. In a project with a deploy (its config's `deploy`), a
 merged item then waits at Deployable for the owner's Deploy ("Deploys").
@@ -112,7 +115,11 @@ merged item then waits at Deployable for the owner's Deploy ("Deploys").
 reconcile closes that issue with the comment `Built by #<pr> (factory item <id>).` (`gh issue
 close --comment`), unless it is already closed (a `Closes #n` in the PR, say), when it adds no
 comment. A PR whose body has a line `Part of #n` built only part of its issue: the issue stays
-open and the item's history says `issue #n left open: part of it`. A close that fails (no
+open and the item's history says `issue #n left open: part of it`. `built` and `fixed` on an issue
+item are refused, nothing saved, while its PR's body has neither a line `Closes #<issue>` nor
+`Part of #<issue>` (`closesProblem` in `pr-check.mjs`, #282): the refusal says to edit the body
+with `gh pr edit <pr> --body-file <file>` and send the event again. Stage steps and briefs aren't
+checked. A close that fails (no
 network) never undoes the merge: it stays pending on the item (`issueClose`) and every later
 reconcile retries it, done and deployable items too, until it is made. Stage steps and briefs
 have no issue to close.
@@ -555,7 +562,8 @@ an item from an issue.
 | walkthrough | the owner watches the recorded walkthrough                                                                                                                                                                               | `walkthrough-approve`, or `walkthrough-comment` (counts as rework)                                       |
 | ci          | the merge queue: GitHub Actions on the front only, brought up to main; `factory reconcile` reads it ("The merge queue")                                                                                                  | `ci-passed` on the verified commit, or `ci-failed` (`failed against main at <sha>`)                      |
 | ci-fix      | `roles/ci-fixer.md`                                                                                                                                                                                                      | `fixed --sha S`, which goes back to verify, `scenarios-wrong`, or `main-red` (waits, no hold)            |
-| merge       | `factory merge`                                                                                                                                                                                                          | merged through the merge queue                                                                           |
+| merge       | `factory merge`                                                                                                                                                                                                          | merged through the merge queue: to retro with trouble, else done (or deployable)                         |
+| retro       | the retro (`roles/retro.md`), only for an item merged with trouble ("Retros")                                                                                                                                            | `factory retro <id> --cause <class> ...` (`retro-recorded`): done, or deployable                         |
 | deployable  | the owner's Deploy, with a `deploy` in the config only (else a merge is done)                                                                                                                                            | `deployed`, when a deploy with it in succeeds                                                            |
 
 **Limits:** ten returns from the verifier and ten from the design check (each its own count), and
@@ -1267,19 +1275,34 @@ Replay the fix against the commit that failed, to show it would have caught it. 
 
 **Retros** happen at two levels (`roles/retro.md`):
 
-- **After each item** that had trouble (a bounce, a CI fix, changes the owner asked for, a design
-  check failure, a blocked session, contract drift), the factory launches a quick retro by
-  itself, in a standing `factory-retro` workspace on main. It finds the root cause, opens the fix
-  as an issue labelled `factory` and `factory-fix` (which the line takes before the next step),
-  and records `factory retro <id> --cause <class> --issue <n> --fix "<the fix in words>"
---action '<json>'`. A clean item gets none, and so does one dropped before it started (its
-  issue closed while it was queued) with no other trouble.
+- **Retro is a station after Merge** (#282). An item that merges with trouble (`troubles` in
+  `machine.mjs`: a bounce, a CI fix, changes the owner asked for, a design check failure, a
+  blocked session, contract drift) goes Merge → Retro, not to Done; a clean item goes straight to
+  Done (or Deployable). Its issue still closes at the merge. The move launches one retro session
+  on it (`launchRetroStation` in `launch.mjs`), in the standing `factory-retro` workspace on main,
+  its session record the item's (role and station `retro`, from the launch's `item`:
+  `session.mjs`), so kim lists it among the item's sessions. The retro finds the root cause, opens
+  the fix as an issue labelled `factory` and `factory-fix`, and records
+  `factory retro <id> --cause <class> --issue <n> --fix "<the fix in words>" --action issue`
+  (`--action issue` is `{"kind":"issue","number":<--issue>}`). The item isn't done until then:
+  - with an issue action, the issue is added to the line as `factory add issue <n>` does (already
+    an item, it isn't added twice), and the item moves to Done (`retro-recorded`). An add that is
+    refused holds the item at Retro for the coordinator (`spec`), `fix #<n> wasn't added to the
+line: <the refusal>`, the retro kept: mend the issue and record the retro again.
+  - with no action, the item moves to Done and nothing is added.
+    The heartbeat never relaunches a retro: a beat that finds no live retro session notes it, and
+    the next holds the item at Retro (`spec`, `retro not recorded`). `reconcile` doesn't merge an
+    item at Retro again, and an item never leaves Retro by itself.
+- **Other quick retros:** an item dropped with trouble, or held over its budget, gets the old
+  quick retro in the background (`launchRetro`), recorded with `factory retro` the same way; its
+  item doesn't wait on it.
 - **A fix the owner can apply:** `--action` is a structured fix, JSON: `{"kind":"slots",
 "pool":"browser","to":3}` when more slots would have helped, or `{"kind":"issue","number":140}`
   naming the factory-fix issue it filed. Anything else is refused and the retro isn't recorded;
   without `--action` the retro has none (nothing infers one from `--issue`). kim shows each
-  item's retro (`items[].retro`: cause, issue, fix, action, applied); an issue fix links to its
-  issue, and a slots fix has a button that queues `fix.requested`. The heartbeat applies it as
+  item's retro (`items[].retro`: troubles, cause, issue, fix, action, applied, the issue's `url`,
+  and `followed`: the issue's own item on the line at its station, merged, or off the line and
+  why) on the item page's Retro tab; an issue fix links to its issue, and a slots fix has a button that queues `fix.requested`. The heartbeat applies it as
   `factory slots <pool> <to>` (which logs the change) and records the retro's
   `applied: { at, change }`, once: a second press, an issue action or no action changes nothing.
 - **At the end of a stage**, a fuller retro across its items, looking for patterns one item can't
@@ -1289,7 +1312,7 @@ Replay the fix against the commit that failed, to show it would have caught it. 
 
 Merging doesn't deploy. In a project whose config has `deploy: { run }`, a merged item waits at
 the Deployable station. It is off the line: it takes no place in `parallel`, and its workspace is
-cleaned up and its quick retro runs at merge, as for a done item. kim's floor shows a banner while
+cleaned up as for a done item (after its Retro, when it had trouble). kim's floor shows a banner while
 items wait: how many, which, and one **Deploy** button (`deploy.requested`; `factory deploy` does
 the same from the command line). Then the heartbeat (`deploy` in `deploy.mjs`):
 

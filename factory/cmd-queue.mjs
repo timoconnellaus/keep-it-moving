@@ -78,6 +78,165 @@ function heldOverlap(items, x) {
   return found && { issue: found.issue, reason: `${id} ${found.text}` };
 }
 
+// `factory add`'s work on the state `s` (changed in place, not saved): the new item, or an Error
+// whose message is the refusal, in the owner's words. The retro's issue action adds its fix issue
+// through this too (cmd-records.mjs, retro).
+export function addItem(s, f) {
+  const [what, n] = f._;
+  // `--factory <id>` puts the item there whatever the rules say. It is an on/off switch
+  // elsewhere (`blocked --factory`, args.mjs), so its name arrives as the positional after the
+  // item's (`add issue 302 --factory design`).
+  const named =
+    f.factory === undefined
+      ? null
+      : typeof f.factory === "string"
+        ? f.factory
+        : f._[what === "issue" || what === "brief" ? 2 : 1];
+  if (f.factory !== undefined) {
+    const ids = factoriesOf(P).map((x) => x.id);
+    if (!named || named === true)
+      throw new Error(
+        `--factory needs a factory's id: this project's are ${ids.join(", ")}`,
+      );
+    if (!ids.includes(String(named)))
+      throw new Error(
+        `no factory ${named}: this project's are ${ids.join(", ")}`,
+      );
+  }
+  let labels = [];
+  let item;
+  if (what === "brief") {
+    // A private item: its brief stays in the factory's home (a security fix, say).
+    if (!/^[a-z0-9-]{2,24}$/.test(n ?? ""))
+      throw new Error("add brief <id> needs a short id");
+    if (!f.title || !f.file)
+      throw new Error("add brief <id> needs --title and --file");
+    mkdirSync(dirname(paths.brief(n)), { recursive: true });
+    copyFileSync(f.file, paths.brief(n));
+    item = newItem({
+      id: n,
+      kind: f.kind ?? "change",
+      title: f.title,
+      source: { brief: true },
+      screens: !!f.screens,
+      mockupAgreed: !!f["mockup-agreed"],
+      builderModel: f.builder ?? P.models.roles.builder,
+      builderPinned: typeof f.builder === "string",
+    });
+  } else if (what === "issue") {
+    const issue = Number(n);
+    const {
+      title,
+      labels: issueLabels,
+      body,
+    } = JSON.parse(
+      gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
+    );
+    // Its agreed examples (issue #47): 5 to 15, each a given, a when and a then.
+    const examples = examplesProblem(issue, body);
+    if (examples) throw new Error(examples);
+    // What it needs built first (its `Needs:` line): a step no spec has is refused here.
+    const needs = parseNeeds(body);
+    const { unknown, unreadable, unchecked } = unmetNeeds(needs, needsStages());
+    if (unreadable.length)
+      throw new Error(
+        `issue ${issue} has a Needs: line the factory can't read (${unreadable.map((x) => `"${x}"`).join(", ")}): write it as "Needs: stage 89 step 5" (or "stage 89" for a whole stage)`,
+      );
+    // Its needs can't be checked while the stages can't be read: not added, and not blamed.
+    if (unchecked.length)
+      throw new Error(
+        `issue ${issue} can't be added yet: it needs ${unchecked.join(", ")}, and the stages weren't read from origin/${P.mainBranch} (${stagesFromMain().error}). Try again once they can be read`,
+      );
+    if (unknown.length)
+      throw new Error(
+        `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
+      );
+    labels = issueLabels.map((l) => l.name);
+    const has = (name) => issueLabels.some((l) => l.name === name);
+    // A screens issue says where each piece of data its page shows is (issue #136).
+    if (has("screens")) {
+      const problem = screensDataProblem(issue, body);
+      if (problem) throw new Error(problem);
+    }
+    // What it is blocked by on GitHub (blockers.mjs, issue #70): an issue with an open blocker
+    // isn't added (feed adds it once they close), nor one whose links can't be read, unless
+    // --force (it is added, and still waits queued).
+    const links = readBlockers(P.repo, issue);
+    if (links.error && !f.force)
+      throw new Error(
+        `issue ${issue} can't be added yet: its blocked-by links couldn't be read on GitHub (${links.error}). Try again, or --force adds it unchecked`,
+      );
+    if (links.entry) {
+      const open_ = openBlockers(links.entry, s.items, P.repo);
+      if (open_.length && !f.force)
+        throw new Error(
+          `issue ${issue} waits on ${open_.map((b) => `#${b.number}`).join(", ")} (blocked by on GitHub): feed adds it once they close; --force adds it now, to wait queued`,
+        );
+      keepBlockers(s, P.repo, issue, links.entry);
+    }
+    item = newItem({
+      id: `i${issue}`,
+      kind:
+        f.kind ??
+        (has("bug") ? "bug" : has("factory-fix") ? "factory" : "change"),
+      title,
+      source: { issue },
+      screens: !!f.screens || has("screens"),
+      mockupAgreed: !!f["mockup-agreed"] || has("mockup-agreed"),
+      builderModel: f.builder ?? P.models.roles.builder,
+      builderPinned: typeof f.builder === "string",
+    });
+    item.needs = needs;
+    if (item.kind === "factory") refuseOverlap(s, item, body);
+  } else {
+    const [stage, step] = (what ?? "").split(".").map(Number);
+    if (!P.stages)
+      throw new Error(`${P.name} has no stages: add issue <n> or brief <id>`);
+    const { error } = stagesFromMain();
+    if (error)
+      throw new Error(
+        `stage ${stage} step ${step} can't be added: the stages weren't read from origin/${P.mainBranch} (${error})`,
+      );
+    const ready = readySteps().find(
+      (x) => x.stage === stage && x.step === step,
+    );
+    if (!ready)
+      throw new Error(
+        `stage ${stage} step ${step} is not ready${P.stages.next ? ` (${P.stages.next})` : ""}`,
+      );
+    item = newItem({
+      id: stepId(stage, step),
+      kind: f.kind ?? "step",
+      title: ready.title,
+      source: { stage, step },
+      screens: !!f.screens,
+      mockupAgreed: !!f["mockup-agreed"],
+      builderModel: f.builder ?? P.models.roles.builder,
+      builderPinned: typeof f.builder === "string",
+    });
+    // The step's spec as it is now, so feed can tell when a dropped step's spec has changed
+    // (issue #43).
+    item.spec = stepSpec(readStages(), stage, step);
+  }
+  const old = s.items[item.id];
+  // A dropped stage step that is ready again is added afresh, its old record kept under
+  // `previous` (issue #43), and so is a dropped issue added again by hand (issue #70: feed
+  // never takes a dropped issue back by itself); any other item already there is refused.
+  if (
+    old &&
+    !(
+      old.station === "dropped" &&
+      (item.source?.stage !== undefined || item.source?.issue !== undefined)
+    )
+  )
+    throw new Error(`${item.id} is already an item`);
+  if (old) item.previous = old;
+  item = routeItem(P, item, labels, named ? String(named) : null);
+  item.urgent = !!f.urgent;
+  s.items[item.id] = item;
+  return item;
+}
+
 // A queued item feed refused at intake: counted on the item, a beat at a time (issue #300), so the
 // doctor holds one refused on beat after beat for the coordinator, with the refusal.
 function noteRefusal(id, text) {
@@ -210,161 +369,7 @@ export const queueCommands = {
 
   add(f) {
     const s = load();
-    const [what, n] = f._;
-    // `--factory <id>` puts the item there whatever the rules say. It is an on/off switch
-    // elsewhere (`blocked --factory`, args.mjs), so its name arrives as the positional after the
-    // item's (`add issue 302 --factory design`).
-    const named =
-      f.factory === undefined
-        ? null
-        : typeof f.factory === "string"
-          ? f.factory
-          : f._[what === "issue" || what === "brief" ? 2 : 1];
-    if (f.factory !== undefined) {
-      const ids = factoriesOf(P).map((x) => x.id);
-      if (!named || named === true)
-        throw new Error(
-          `--factory needs a factory's id: this project's are ${ids.join(", ")}`,
-        );
-      if (!ids.includes(String(named)))
-        throw new Error(
-          `no factory ${named}: this project's are ${ids.join(", ")}`,
-        );
-    }
-    let labels = [];
-    let item;
-    if (what === "brief") {
-      // A private item: its brief stays in the factory's home (a security fix, say).
-      if (!/^[a-z0-9-]{2,24}$/.test(n ?? ""))
-        throw new Error("add brief <id> needs a short id");
-      if (!f.title || !f.file)
-        throw new Error("add brief <id> needs --title and --file");
-      mkdirSync(dirname(paths.brief(n)), { recursive: true });
-      copyFileSync(f.file, paths.brief(n));
-      item = newItem({
-        id: n,
-        kind: f.kind ?? "change",
-        title: f.title,
-        source: { brief: true },
-        screens: !!f.screens,
-        mockupAgreed: !!f["mockup-agreed"],
-        builderModel: f.builder ?? P.models.roles.builder,
-        builderPinned: typeof f.builder === "string",
-      });
-    } else if (what === "issue") {
-      const issue = Number(n);
-      const {
-        title,
-        labels: issueLabels,
-        body,
-      } = JSON.parse(
-        gh(["issue", "view", String(issue), "--json", "title,labels,body"]),
-      );
-      // Its agreed examples (issue #47): 5 to 15, each a given, a when and a then.
-      const examples = examplesProblem(issue, body);
-      if (examples) throw new Error(examples);
-      // What it needs built first (its `Needs:` line): a step no spec has is refused here.
-      const needs = parseNeeds(body);
-      const { unknown, unreadable, unchecked } = unmetNeeds(
-        needs,
-        needsStages(),
-      );
-      if (unreadable.length)
-        throw new Error(
-          `issue ${issue} has a Needs: line the factory can't read (${unreadable.map((x) => `"${x}"`).join(", ")}): write it as "Needs: stage 89 step 5" (or "stage 89" for a whole stage)`,
-        );
-      // Its needs can't be checked while the stages can't be read: not added, and not blamed.
-      if (unchecked.length)
-        throw new Error(
-          `issue ${issue} can't be added yet: it needs ${unchecked.join(", ")}, and the stages weren't read from origin/${P.mainBranch} (${stagesFromMain().error}). Try again once they can be read`,
-        );
-      if (unknown.length)
-        throw new Error(
-          `issue ${issue} needs ${unknown.join(", ")}, which no spec has: fix its Needs: line`,
-        );
-      labels = issueLabels.map((l) => l.name);
-      const has = (name) => issueLabels.some((l) => l.name === name);
-      // A screens issue says where each piece of data its page shows is (issue #136).
-      if (has("screens")) {
-        const problem = screensDataProblem(issue, body);
-        if (problem) throw new Error(problem);
-      }
-      // What it is blocked by on GitHub (blockers.mjs, issue #70): an issue with an open blocker
-      // isn't added (feed adds it once they close), nor one whose links can't be read, unless
-      // --force (it is added, and still waits queued).
-      const links = readBlockers(P.repo, issue);
-      if (links.error && !f.force)
-        throw new Error(
-          `issue ${issue} can't be added yet: its blocked-by links couldn't be read on GitHub (${links.error}). Try again, or --force adds it unchecked`,
-        );
-      if (links.entry) {
-        const open_ = openBlockers(links.entry, s.items, P.repo);
-        if (open_.length && !f.force)
-          throw new Error(
-            `issue ${issue} waits on ${open_.map((b) => `#${b.number}`).join(", ")} (blocked by on GitHub): feed adds it once they close; --force adds it now, to wait queued`,
-          );
-        keepBlockers(s, P.repo, issue, links.entry);
-      }
-      item = newItem({
-        id: `i${issue}`,
-        kind:
-          f.kind ??
-          (has("bug") ? "bug" : has("factory-fix") ? "factory" : "change"),
-        title,
-        source: { issue },
-        screens: !!f.screens || has("screens"),
-        mockupAgreed: !!f["mockup-agreed"] || has("mockup-agreed"),
-        builderModel: f.builder ?? P.models.roles.builder,
-        builderPinned: typeof f.builder === "string",
-      });
-      item.needs = needs;
-      if (item.kind === "factory") refuseOverlap(s, item, body);
-    } else {
-      const [stage, step] = (what ?? "").split(".").map(Number);
-      if (!P.stages)
-        throw new Error(`${P.name} has no stages: add issue <n> or brief <id>`);
-      const { error } = stagesFromMain();
-      if (error)
-        throw new Error(
-          `stage ${stage} step ${step} can't be added: the stages weren't read from origin/${P.mainBranch} (${error})`,
-        );
-      const ready = readySteps().find(
-        (x) => x.stage === stage && x.step === step,
-      );
-      if (!ready)
-        throw new Error(
-          `stage ${stage} step ${step} is not ready${P.stages.next ? ` (${P.stages.next})` : ""}`,
-        );
-      item = newItem({
-        id: stepId(stage, step),
-        kind: f.kind ?? "step",
-        title: ready.title,
-        source: { stage, step },
-        screens: !!f.screens,
-        mockupAgreed: !!f["mockup-agreed"],
-        builderModel: f.builder ?? P.models.roles.builder,
-        builderPinned: typeof f.builder === "string",
-      });
-      // The step's spec as it is now, so feed can tell when a dropped step's spec has changed
-      // (issue #43).
-      item.spec = stepSpec(readStages(), stage, step);
-    }
-    const old = s.items[item.id];
-    // A dropped stage step that is ready again is added afresh, its old record kept under
-    // `previous` (issue #43), and so is a dropped issue added again by hand (issue #70: feed
-    // never takes a dropped issue back by itself); any other item already there is refused.
-    if (
-      old &&
-      !(
-        old.station === "dropped" &&
-        (item.source?.stage !== undefined || item.source?.issue !== undefined)
-      )
-    )
-      throw new Error(`${item.id} is already an item`);
-    if (old) item.previous = old;
-    item = routeItem(P, item, labels, named ? String(named) : null);
-    item.urgent = !!f.urgent;
-    s.items[item.id] = item;
+    const item = addItem(s, f);
     save(s);
     // The kind it chose, so a wrong one is seen when it is added (`factory kind` corrects it).
     console.log(`added ${item.id} as ${item.kind}`);

@@ -159,6 +159,7 @@ const ROLE_COMMANDS = {
   verifier: ["event", "run", "browser", "scenarios", "status", "where"],
   design: ["event", "run", "browser", "scenarios", "status", "where"],
   "ci-fixer": ["event", "run", "browser", "status", "where"],
+  retro: ["retro", "rework", "status", "measures", "where"],
   idle: ["status", "where"],
 };
 // The commands that only look: no cleanup, retro or push after them.
@@ -236,12 +237,17 @@ try {
     }
     save(after);
   }
-  // An item that finished with trouble gets its quick retro, once; so does one held over budget.
+  // An item dropped with trouble gets its quick retro, once; so does one held over budget while
+  // it waits. An item merged with trouble has its retro at the Retro station (launch.mjs), so a
+  // done (or deployable) item gets none here.
   const needRetro = Object.values(after.items).filter(
     (i) =>
       !i.retro &&
-      ((FINISHED.includes(i.station) && troubles(i).length) ||
-        (i.waiting && i.budgetHolds)),
+      ((i.station === "dropped" && troubles(i).length) ||
+        (!FINISHED.includes(i.station) &&
+          i.station !== "retro" &&
+          i.waiting &&
+          i.budgetHolds)),
   );
   if (
     needRetro.length &&

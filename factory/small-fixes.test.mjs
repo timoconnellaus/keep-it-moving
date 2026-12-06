@@ -129,7 +129,10 @@ function setup({ station = "build", extra = {}, format = true } = {}) {
   const prFile = join(base, "pr.json");
   const head = () => git(worktree, "rev-parse", "HEAD");
   // The PR as GitHub has it: its body and head (the workspace's HEAD unless given).
-  const pr = ({ body = `What changed.\n\nFactory-Item: ${ID}\n`, sha } = {}) =>
+  const pr = ({
+    body = `What changed.\n\nCloses #1\n\nFactory-Item: ${ID}\n`,
+    sha,
+  } = {}) =>
     writeFileSync(prFile, JSON.stringify({ body, headRefOid: sha ?? head() }));
   pr();
 

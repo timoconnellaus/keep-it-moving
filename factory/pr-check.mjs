@@ -1,7 +1,7 @@
 // What `built` and `fixed` check on the item's PR before they are accepted (issues #101, #110):
 // its body ends with the item's own trailer (i68 posted another project's body, left in a shared
 // temp folder), and its head is the commit the event is for (s39-4 sent `built` after a push that
-// failed). One `gh pr view` serves both. And whether a `fixed` merged main since a conflict
+// failed). One `gh pr view` serves both, and an issue item's body says `Closes #<issue>` (#282). And whether a `fixed` merged main since a conflict
 // (issue #112).
 
 import { gh, sh } from "./context.mjs";
@@ -19,6 +19,22 @@ export function trailerProblem({ id, type, pr, body }) {
   return null;
 }
 
+// Why an issue item's PR can't take the event, or null when its body has a line `Closes #<issue>`
+// (so the merge closes the issue on GitHub too), or `Part of #<issue>` (it builds only part of it,
+// and the issue stays open: machine.mjs, partOf). Items with no issue (stage steps, briefs) pass.
+export function closesProblem({ issue, type, pr, body }) {
+  const n = Number(issue);
+  if (!(n > 0)) return null;
+  const said = String(body ?? "")
+    .split(/\r?\n/)
+    .some((line) => {
+      const m = /^\s*(?:closes|part of) #(\d+)\b/i.exec(line);
+      return !!m && Number(m[1]) === n;
+    });
+  if (said) return null;
+  return `PR #${pr}'s body has no line \`Closes #${n}\`, so its merge wouldn't close issue #${n}. Nothing was saved: write the PR's text to a new file of your own with a line \`Closes #${n}\` (or \`Part of #${n}\` when it builds only part of the issue), still ending with its \`Factory-Item:\` trailer, run \`gh pr edit ${pr} --body-file <file>\`, read it back with \`gh pr view ${pr}\`, then send ${type} again`;
+}
+
 // Why the PR's head can't take the event, or null when it is the event's commit.
 export function headProblem({ type, pr, head, sha }) {
   if (sha && head && !head.startsWith(sha) && !sha.startsWith(head))
@@ -32,7 +48,7 @@ const pause = (ms) =>
 // Reads the PR and returns the refusal, or null. A head behind the commit is read again for a few
 // seconds, so GitHub can catch up after a push. When gh can't read the PR, the event isn't
 // refused (as the open-PR check): the error goes to stderr.
-export function checkPr({ id, type, pr, sha }) {
+export function checkPr({ id, type, pr, sha, issue = null }) {
   const tries = 4;
   const gap = Number(process.env.FACTORY_PR_RETRY_MS ?? 2000);
   for (let n = 1; ; n++) {
@@ -53,6 +69,8 @@ export function checkPr({ id, type, pr, sha }) {
     }
     const wrongBody = trailerProblem({ id, type, pr, body: got.body });
     if (wrongBody) return wrongBody;
+    const noCloses = closesProblem({ issue, type, pr, body: got.body });
+    if (noCloses) return noCloses;
     const behind = headProblem({ type, pr, head: got.headRefOid, sha });
     if (!behind || n >= tries) return behind;
     pause(gap);
