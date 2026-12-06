@@ -35,9 +35,9 @@ import {
 } from "./sessions.mjs";
 import { mergeMain } from "./pr-check.mjs";
 import { feedLabel } from "./queue.mjs";
-import { appendHistory, shared, update } from "./store.mjs";
+import { appendHistory, peek, shared, update } from "./store.mjs";
 import { startVerifyRun } from "./verify.mjs";
-import { guardWorkspace, retroWorkspace } from "./workspace.mjs";
+import { checkpoint, guardWorkspace, retroWorkspace } from "./workspace.mjs";
 
 export function launchRetro(s, item) {
   const worktree = retroWorkspace(s);
@@ -128,9 +128,57 @@ const advisorOf = (item, r) =>
 const effortArgs = (r) =>
   P.models.effort?.[r] ? ["--effort", P.models.effort[r]] : [];
 
+// The roles whose sessions write the item's code: what one leaves uncommitted when it is stopped
+// is committed as a checkpoint (issue #267). A reviewer's or verifier's stray edits are not.
+const WRITERS = new Set(["builder", "ci-fixer"]);
+
+// Waits (at most `ms`) for a stopped session's processes to exit, so its last writes are on disk.
+function waitGone(rec, ms = 5000) {
+  const until = Date.now() + ms;
+  const gone = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (err) {
+      return err.code !== "EPERM";
+    }
+  };
+  const pids = [rec.pid, rec.child].filter(Boolean);
+  while (Date.now() < until && !pids.every(gone))
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+}
+
+// A stopped writer's uncommitted work, committed to the item's branch, with a history line; a
+// commit that fails is said in the history too, so the next station's refusal has its cause.
+export function checkpointStopped(id, rec, why) {
+  if (!WRITERS.has(rec.role)) return null;
+  const worktree = peek().items?.[id]?.worktree;
+  if (!worktree) return null;
+  waitGone(rec);
+  const done = checkpoint(worktree, {
+    role: rec.role,
+    station: rec.station,
+    why,
+  });
+  if (!done) return null;
+  const summary = done.error
+    ? `couldn't commit the stopped ${rec.role}'s work: ${done.error}`
+    : `checkpoint ${done.sha.slice(0, 7)}: the stopped ${rec.role}'s uncommitted work, committed`;
+  appendHistory(id, {
+    at: new Date().toISOString(),
+    event: "checkpoint",
+    station: rec.station,
+    summary,
+    ...(done.sha ? { sha: done.sha } : {}),
+  });
+  console.log(`${id}: ${summary}`);
+  return done;
+}
+
 // One session per item and station (issue #93): every live session of the item (any role) is
-// stopped before the next starts. One that is this process's own ancestor (it sent the event that
-// launches the next) is stopped a little later, so its command can finish.
+// stopped before the next starts, and a writer's uncommitted work is committed first (#267). One
+// that is this process's own ancestor (it sent the event that launches the next) is stopped a
+// little later, so its command can finish.
 export function stopItemSessions(id, { why = "a new session starts" } = {}) {
   const live = readRecords(shared(), id).filter((r) => isLive(r));
   const mine = live.length ? ancestors() : new Set();
@@ -141,6 +189,7 @@ export function stopItemSessions(id, { why = "a new session starts" } = {}) {
     console.log(
       `stopped ${id}'s ${rec.role} session (pid ${rec.pid})${how === "later" ? " in 90s, once its command finishes" : ""}: ${why}`,
     );
+    if (how === "now") checkpointStopped(id, rec, why);
   }
   return stopped;
 }
@@ -340,9 +389,15 @@ export function sweepSessions(s) {
     for (const rec of live) {
       if (rec === keep) continue;
       stopSession(rec);
+      const why = !item
+        ? "no such item"
+        : rec.role === current
+          ? "a newer one runs"
+          : `the item is at ${item.station}`;
       console.log(
-        `stopped ${id}'s ${rec.role} session (pid ${rec.pid}): ${!item ? "no such item" : rec.role === current ? "a newer one runs" : `the item is at ${item.station}`}`,
+        `stopped ${id}'s ${rec.role} session (pid ${rec.pid}): ${why}`,
       );
+      if (item && rec.role !== current) checkpointStopped(id, rec, why);
     }
   }
 }
