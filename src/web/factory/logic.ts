@@ -4,6 +4,7 @@ import type {
   FactoryDecision,
   FactoryGate,
   FactoryItem,
+  FactoryKinds,
   FactorySnapshot,
   FactoryStage,
   FactorySummary,
@@ -431,14 +432,42 @@ export function itemDuration(
   return compactDuration(end - Date.parse(item.startedAt));
 }
 
-/** A card's meta line: "3h 10m · 850k tokens"; null when there is neither. */
+/**
+ * The share of input tokens read from the cache, rounded down so 99.6% is
+ * 99: cache reads over all input (fresh, cache writes and cache reads).
+ */
+export function cacheHitPercent(kinds: FactoryKinds): number {
+  const all = kinds.input + kinds.cacheWrite + kinds.cacheRead;
+  return all ? Math.floor((kinds.cacheRead * 100) / all) : 0;
+}
+
+/**
+ * "600k in · 69k out · 93% cached": in is what wasn't read from the cache
+ * (fresh input and cache writes).
+ */
+export const kindsText = (kinds: FactoryKinds): string =>
+  `${compactCount(kinds.input + kinds.cacheWrite)} in · ${compactCount(
+    kinds.output,
+  )} out · ${cacheHitPercent(kinds)}% cached`;
+
+/**
+ * A card's meta line: "3h 10m · 600k in · 69k out · 93% cached", or
+ * "3h 10m · 850k tokens" from an engine before kinds; null when there is
+ * nothing to show.
+ */
 export function itemUsage(
-  item: Pick<FactoryItem, "startedAt" | "finishedAt" | "tokens">,
+  item: Pick<FactoryItem, "startedAt" | "finishedAt" | "tokens"> & {
+    kinds?: FactoryKinds | null;
+  },
   now: number,
 ): string | null {
   const parts = [
     itemDuration(item, now),
-    item.tokens === null ? null : tokensText(item.tokens),
+    item.kinds
+      ? kindsText(item.kinds)
+      : item.tokens === null || item.tokens === undefined
+        ? null
+        : tokensText(item.tokens),
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }

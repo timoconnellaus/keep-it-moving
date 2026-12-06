@@ -1252,6 +1252,7 @@ describe("an item's time and tokens", () => {
     delete item.startedAt;
     delete item.finishedAt;
     delete item.tokens;
+    delete item.kinds;
     Object.assign(item, fields);
     return FactorySnapshotSchema.safeParse(state);
   };
@@ -1281,6 +1282,21 @@ describe("an item's time and tokens", () => {
     expect(withItem({ tokens: -1 }).success).toBe(false);
     expect(withItem({ tokens: 1.5 }).success).toBe(false);
     expect(withItem({ startedAt: "yesterday" }).success).toBe(false);
+  });
+
+  it("take the tokens by kind, null from an engine before kinds", () => {
+    expect(withItem({}).data!.items[0]!.kinds).toBeNull();
+    const kinds = {
+      input: 388,
+      cacheWrite: 600_000,
+      cacheRead: 8_500_000,
+      output: 69_000,
+    };
+    const parsed = withItem({ tokens: 9_169_388, kinds });
+    expect(parsed.data!.items[0]).toMatchObject({ tokens: 9_169_388, kinds });
+    expect(withItem({ kinds: null }).success).toBe(true);
+    expect(withItem({ kinds: { ...kinds, output: -1 } }).success).toBe(false);
+    expect(withItem({ kinds: { ...kinds, input: 0.5 } }).success).toBe(false);
   });
 
   it("stay plain in a sealed snapshot", () => {

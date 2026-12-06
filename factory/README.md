@@ -1288,7 +1288,8 @@ truth:
 - **Each item's time and tokens** go with it: when it started (its first event), when it reached
   done or dropped, and the tokens its sessions used (`tokens.mjs`: the transcripts of every
   session run in its workspace, each message once across them; input, cache writes, cache reads
-  and output).
+  and output), as the total `tokens` and by kind, `kinds` (`workspaceKinds`, summed over models,
+  advisor turns included), so kim shows in, out and the cache hit %.
 - **Gates** are the factory's own: a walkthrough gate (the recording in parts, at each width,
   with its scenes and their checks) and a mockup gate (the designer's options in rounds, with
   the critic's scores and pick), and a decision gate for any other item held for the owner (why
