@@ -7,7 +7,8 @@
   checks (`checks.built`) in your workspace and refuses the event if one fails, naming the check,
   its fix and its output. That check is the authority: tests failing in your own sandbox are
   expected, but a refusal from it is a real failure to fix: run the fix, commit, send `built` again. Only the coordinator may skip
-  them. The checks, and the scenario runs, use CI's Node (the project's `.nvmrc`): run your tests
+  them. A failing check runs on main too: tests under `also failing on main` are main's, not
+  yours; when every failure is main's, `built` holds the item for one shared fix: then stop. The checks, and the scenario runs, use CI's Node (the project's `.nvmrc`): run your tests
   on it too, as your prompt says.
 - Run the test files you're working on in the foreground, with a timeout. Never start a run in
   the background and poll it (sleeps, loops, re-reading its output): each poll re-reads your whole
