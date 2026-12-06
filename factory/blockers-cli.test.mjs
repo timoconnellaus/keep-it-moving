@@ -361,9 +361,10 @@ test("needs-issue from the contract links the issue on GitHub and sends the item
   assert.equal(item.history.at(-1).event, "needs-issue");
   assert.equal(item.history.at(-1).detail, "waits on #40: the API it calls");
   assert.equal(item.waiting ?? null, null);
-  // The next command outside the workspace cleans it up, as a drop's is, with no retro (no
-  // FACTORY_NO_RETRO here: a retro would be launched if one were due).
-  r = w.run(w.dir, "status");
+  // The next command outside the workspace that is not a look (status changes nothing) cleans it
+  // up, as a drop's is, with no retro (no FACTORY_NO_RETRO here: a retro would be launched if one
+  // were due).
+  r = w.run(w.dir, "feed", "--dry-run");
   assert.equal(r.status, 0, r.stderr);
   item = w.state();
   assert.equal(item.worktree, null);

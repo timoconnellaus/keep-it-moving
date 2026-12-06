@@ -109,6 +109,12 @@ const EVENTS = {
   kind: ["Kind changed", "owner"],
   "off-feed": ["Taken off the feed", "owner"],
   "on-feed": ["Put back on the feed", "owner"],
+  "feed-refused": [
+    "Feed refuses it: waits on the coordinator",
+    "engine",
+    "fail",
+  ],
+  doctor: ["Repaired by the doctor", "engine"],
 };
 
 const MAX_HISTORY = 200;
