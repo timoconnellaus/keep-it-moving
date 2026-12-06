@@ -221,6 +221,46 @@ export function formatStoredScenarios(item) {
   }
 }
 
+// A verdict's workspace as the dirty check sees it (#302): its HEAD, its changes to tracked files
+// (staged or not, against HEAD), and its untracked paths, a new folder named once (`dir/`).
+// Untracked files never refuse a verdict: the factory writes some itself (the designer's brief, a
+// download folder), and adoption stages only the files it names, so none can reach the PR.
+export function verdictWorkspace(worktree) {
+  const git = (...a) => sh("git", a, { cwd: worktree }).trim();
+  const lines = (out) => out.split("\n").filter(Boolean);
+  return {
+    head: git("rev-parse", "HEAD"),
+    tracked: lines(git("diff", "--name-only", "HEAD")),
+    untracked: lines(
+      git("ls-files", "--others", "--exclude-standard", "--directory"),
+    ),
+  };
+}
+
+const sameCommit = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
+
+// Why `type` at `sha` can't be recorded from this workspace, or null: HEAD is another commit, or
+// a tracked file is changed and not committed. Untracked files are not a reason (#302).
+export function verdictRefusal(type, sha, ws) {
+  if (sha && !sameCommit(ws.head, sha))
+    return `${type} names ${sha}, but the workspace is at ${ws.head}: send it with --sha ${ws.head} if that is the commit you checked, or check out ${sha} first`;
+  if (ws.tracked.length) {
+    const n = ws.tracked.length;
+    const shown = ws.tracked.slice(0, 20).join(", ");
+    const more = n > 20 ? ` and ${n - 20} more` : "";
+    return `${shown}${more} ${n === 1 ? "is" : "are"} changed in the workspace and not committed: commit or restore ${n === 1 ? "it" : "each of them"}, then send ${type} again (untracked files don't count)`;
+  }
+  return null;
+}
+
+// The untracked paths a verdict's history entry lists: at most 20, and how many more.
+export function untrackedNote(untracked) {
+  if (!untracked.length) return null;
+  const more =
+    untracked.length > 20 ? [`and ${untracked.length - 20} more`] : [];
+  return [...untracked.slice(0, 20), ...more];
+}
+
 // After the verdict, the verified scenarios join the PR as regression tests. That commit adds only
 // the scenario files, exactly as run, so the verdict moves to it; anything else means verifying again.
 // A second adoption (the contract fixed the scenarios after they joined the PR, on scenarios-wrong)
@@ -230,17 +270,15 @@ export function formatStoredScenarios(item) {
 export function adoptScenarios(item) {
   const m = readManifest(item.id);
   const git = (...a) => sh("git", a, { cwd: item.worktree }).trim();
-  if (
-    git("rev-parse", "HEAD") !== item.verdict.sha &&
-    !git("rev-parse", "HEAD").startsWith(item.verdict.sha)
-  )
-    throw new Error(
-      `${item.worktree} is not at the verified commit ${item.verdict.sha}`,
-    );
+  // The event checked this before (verdictRefusal, #302); here again for any other caller.
   // Tracked changes only: adoption stages the files it names, so an untracked file (the brief
   // the mockup station leaves, #244) can't reach the PR and doesn't refuse the pass.
-  if (git("status", "--porcelain", "--untracked-files=no"))
-    throw new Error(`${item.worktree} has uncommitted changes`);
+  const refused = verdictRefusal(
+    "verify-pass",
+    item.verdict.sha,
+    verdictWorkspace(item.worktree),
+  );
+  if (refused) throw new TransitionError(refused);
   // A scenario never overwrites a file of the builder's (s39-8): refused before anything changes.
   const head = git("rev-parse", "HEAD");
   const over = overwrites({

@@ -313,14 +313,15 @@ test("a builder launched to resume continues its last session under Orca's new i
   assert.ok(r.lean.includes("--fork-session"));
   assert.equal(r.record.resumed, "old-session");
   assert.equal(sessionIdOf(r.lean), "11111111-1111-1111-1111-111111111111");
-  // Not when the launch is old, for another station or role, or Orca resumes the chat itself.
+  // Not when the launch is old, or Orca resumes the chat itself.
   const none = (x) =>
     assert.ok(!x.lean.some((a) => a.startsWith("--resume=old")));
   none(run(launched({ at: new Date(Date.now() - 3_600_000).toISOString() })));
-  none(run(launched({ station: "verify" })));
   none(run(launched({ resume: null })));
   none(run(launched(), [...CHAT]));
-  none(run(launched(), ORCA, at("verify")));
+  // A fresh launch for another station than the item's doesn't start at all (#302).
+  assert.match(run(launched({ station: "verify" })).refused, /is at build/);
+  assert.match(run(launched(), ORCA, at("verify")).refused, /is at verify/);
 });
 
 test("the standing retro workspace's chats run lean too, recorded under retro, not relayed", () => {
@@ -368,7 +369,7 @@ test("the builder's advisor goes in as --advisor, only from the factory's launch
   };
   assert.equal(advisorOf(run(l).lean), "claude-opus-5-5");
   assert.equal(advisorOf(run({ ...l, role: "contract" }).lean), null);
-  assert.equal(advisorOf(run(l, at("verify")).lean), null);
+  assert.match(run(l, at("verify")).refused, /is at verify/);
 });
 
 test("a role's tool set from the config goes in as --tools, none of it disallowed, only from the factory's launch for that role", () => {
@@ -411,8 +412,8 @@ test("a role's tool set from the config goes in as --tools, none of it disallowe
   const after = r.args.slice(r.args.indexOf("--") + 1);
   assert.equal(toolsOf(after), "Bash,Read,Grep,Glob");
   for (const t of l.tools) assert.ok(!disallowed(r.lean).includes(t));
-  // Another role's launch, or none, gives no --tools and today's argv.
-  assert.equal(toolsOf(run(l, at("build")).lean), null);
+  // Another station's fresh launch doesn't start (#302); none gives no --tools and today's argv.
+  assert.match(run(l, at("build")).refused, /is at build/);
   assert.deepEqual(
     run({ ...l, role: "builder", station: "build", tools: null }, at("build"))
       .lean,
