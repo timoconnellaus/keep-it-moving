@@ -195,7 +195,9 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
 // each logged on its item's history. A stalled retro is relaunched once (not while retros are
 // off, FACTORY_NO_RETRO); one stalled again files a factory-fix issue, once. A queued item feed
 // refused on beat after beat is held for the coordinator with the refusal. Every other finding
-// is the coordinator's (`factory doctor`). `github` and `fix` (filing an issue) are injectable.
+// is the coordinator's (`factory doctor`). `read` (GitHub), `fileIssue` and `relaunch` are
+// injectable. While the project's line is stopped (by the owner, or by the engine's check), the
+// findings are printed and no repair is made: nothing launches and no item changes.
 export function doctorBeat({
   read = (s) => readGithub(s, gh),
   fileIssue = factoryIssue,
@@ -209,6 +211,11 @@ export function doctorBeat({
     );
   const findings = checkState(s, { github });
   for (const f of findings) console.log(`doctor: ${f.detail}`);
+  if (s.line !== "running") {
+    if (findings.some((x) => SAFE.includes(x.invariant)))
+      console.log(`doctor: no repairs while the line is stopped (${s.line})`);
+    return findings;
+  }
   for (const f of findings.filter((x) => SAFE.includes(x.invariant))) {
     const item = s.items[f.item];
     try {

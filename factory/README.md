@@ -795,6 +795,9 @@ finding (`doctor: …`) and makes only the safe repairs, each in the item's hist
 - a queued item feed keeps refusing is held for the coordinator (event `feed-refused`, a `spec`
   hold: "feed refuses it: <refusal>"). Feed passes over a held queued item; `resolve` puts it back.
 
+While the project's line is stopped (by the owner, or by the engine's check), the doctor still
+prints its findings but makes no repair: nothing is relaunched, filed or held.
+
 Every other finding is the coordinator's. Two causes are closed at the source: a `blocked --class
 factory` files its new fix issue only after the machine accepts the block (a block on a finished
 item is refused, with nothing filed), and history entries appended under the state's lock

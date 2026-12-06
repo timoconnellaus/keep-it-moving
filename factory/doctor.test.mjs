@@ -323,6 +323,72 @@ test("the heartbeat's doctor relaunches a stalled retro once, logged, then files
   }
 });
 
+test("while the line is stopped, the heartbeat's doctor prints its findings and repairs nothing", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "doctor-stopped-")));
+  const was = {
+    shared: process.env.FACTORY_SHARED,
+    retro: process.env.FACTORY_NO_RETRO,
+  };
+  process.env.FACTORY_SHARED = dir;
+  delete process.env.FACTORY_NO_RETRO;
+  const file = join(dir, "state.json");
+  const logged = [];
+  const log = console.log;
+  try {
+    const old = iso(Date.now() - 2 * HOUR);
+    const stalled = (id, retro) =>
+      item(id, {
+        station: "done",
+        history: [entry(old, "merged")],
+        retro: { launchedAt: old, troubles: ["1 CI fix"], ...retro },
+      });
+    for (const line of [
+      "stopped: the owner's word",
+      "stopped by the engine check (abc1234): the installed engine stays",
+    ]) {
+      const before = JSON.stringify(
+        {
+          ...state(
+            stalled("i1"),
+            stalled("i3", { relaunches: 1 }),
+            item("i2", {
+              feedRefused: { text: "no examples", beats: 3, at: old },
+            }),
+          ),
+          line,
+        },
+        null,
+        2,
+      );
+      writeFileSync(file, before);
+      const touched = [];
+      console.log = (...a) => logged.push(a.join(" "));
+      const findings = doctorBeat({
+        read: () => ({ github: null, error: "offline" }),
+        relaunch: (_s, i) => (touched.push(`relaunch ${i.id}`), i),
+        fileIssue: (i) => (touched.push(`issue ${i.id}`), 77),
+      });
+      console.log = log;
+      assert.deepEqual(findings.map((f) => `${f.invariant} ${f.item}`).sort(), [
+        "feed-refused i2",
+        "retro-stalled i1",
+        "retro-stalled i3",
+      ]);
+      assert.deepEqual(touched, [], "nothing launched or filed");
+      assert.equal(readFileSync(file, "utf8"), before, "no item changed");
+      assert.ok(logged.some((l) => /^doctor: feed refused i2/.test(l)));
+      assert.ok(
+        logged.some((l) => /no repairs while the line is stopped/.test(l)),
+      );
+    }
+  } finally {
+    console.log = log;
+    if (was.shared === undefined) delete process.env.FACTORY_SHARED;
+    else process.env.FACTORY_SHARED = was.shared;
+    if (was.retro !== undefined) process.env.FACTORY_NO_RETRO = was.retro;
+  }
+});
+
 // A project with its state, a stand-in gh that logs each call (and files issue #501), and a way
 // to run `factory` in it.
 function project(items) {
