@@ -10,7 +10,14 @@ import {
   linkWaits,
   readBlockers,
 } from "./blockers.mjs";
-import { checkRefusal, runChecks } from "./checks.mjs";
+import {
+  checkOnMain,
+  checkRefusal,
+  compareWithMain,
+  fetchMain,
+  mainHoldWords,
+  runChecks,
+} from "./checks.mjs";
 import { gh, P, sh } from "./context.mjs";
 import { EngineBehind, sessionBar } from "./engine-fresh.mjs";
 import {
@@ -57,7 +64,16 @@ import {
   targetProblem,
   walkthroughProblem,
 } from "./scenarios.mjs";
-import { home, itemAt, load, paths, save, shared, update } from "./store.mjs";
+import {
+  home,
+  itemAt,
+  load,
+  paths,
+  peek,
+  save,
+  shared,
+  update,
+} from "./store.mjs";
 import { takePoolSlot } from "./slots.mjs";
 import { recordAtStation } from "./times.mjs";
 import {
@@ -510,44 +526,56 @@ export const itemCommands = {
       throw new TransitionError(
         `--skip-checks may be sent only from outside an item's workspace (by the coordinator); run the project's checks and fix what they report`,
       );
+    // A check failing on main too holds the item for main's shared fix (#237), set here.
+    let mainHold = null;
     if (checked && !skipChecks && P.checks.built.length) {
+      // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
+      // who waits, and the wait is the item's time at its station (times.mjs).
+      const take = (where) => (pool, check) => {
+        const show = () => {
+          try {
+            pushKim(load());
+          } catch {
+            // pushKim logs its own failures.
+          }
+        };
+        const slot = takePoolSlot(pool, {
+          label: `${P.name} ${item.id} ${type} check${where}: ${check.run}`,
+          state: load(),
+          waiting: show,
+        });
+        if (slot.waited) {
+          show();
+          recordAtStation(shared(), item.id, "slot", slot.waitedFrom, slot.at, {
+            pool,
+            run: check.run,
+          });
+        }
+        return slot;
+      };
       const failed = runChecks(P.checks.built, {
         cwd: item.worktree,
         home: home(),
         main: P.mainBranch,
-        // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
-        // who waits, and the wait is the item's time at its station (times.mjs).
-        take: (pool, check) => {
-          const show = () => {
-            try {
-              pushKim(load());
-            } catch {
-              // pushKim logs its own failures.
-            }
-          };
-          const slot = takePoolSlot(pool, {
-            label: `${P.name} ${item.id} ${type} check: ${check.run}`,
-            state: load(),
-            waiting: show,
-          });
-          if (slot.waited) {
-            show();
-            recordAtStation(
-              shared(),
-              item.id,
-              "slot",
-              slot.waitedFrom,
-              slot.at,
-              {
-                pool,
-                run: check.run,
-              },
-            );
-          }
-          return slot;
-        },
+        take: take(""),
       });
-      if (failed) throw new TransitionError(checkRefusal(type, failed));
+      if (failed) {
+        // The same check on a clean checkout of main (#237): a failure main has too isn't the
+        // item's. A check that couldn't start (no Node, no sandbox) isn't run there.
+        const main =
+          failed.status == null || !item.worktree
+            ? null
+            : onMain(failed.check, item, take(" on main"));
+        if (!main || main.error || !compareWithMain(failed, main).onMain)
+          throw new TransitionError(checkRefusal(type, failed, main));
+        const issue = sharedIssue(
+          failed.check.run,
+          item,
+          mainHoldWords(failed, main).summary,
+        );
+        mainHold = mainHoldWords(failed, main, issue);
+        mainHold.issue = issue;
+      }
     }
     // The event on an item as it is (`base`). The slow steps' results (the scenarios adopted, the
     // open PRs read, the gates opened) are kept, so running it again under the lock, on the item
@@ -581,6 +609,26 @@ export const itemCommands = {
         factory: type === "blocked" && cls === "factory" ? true : null,
         issue: issues[0] ?? null,
       });
+      // The check fails on main too: held at its station as a factory problem, waiting on the
+      // shared fix, its reason naming the check, the tests and main's commit (#237).
+      if (mainHold) {
+        const held = apply(base, {
+          type: "blocked",
+          class: "factory",
+          summary: mainHold.summary,
+          detail: mainHold.detail,
+          prevent: mainHold.prevent,
+          issues: mainHold.issue ? [mainHold.issue] : [],
+        });
+        next = noteLast(
+          { ...held, waiting: { ...held.waiting, reason: mainHold.reason } },
+          {
+            summary: mainHold.summary,
+            factory: true,
+            issue: mainHold.issue,
+          },
+        );
+      }
       // A format that fails on the adopted scenarios holds the item at verify, as a factory
       // problem, with nothing committed (issue #123); an adopted scenario file the branch
       // changed holds it as the spec's (i186).
@@ -706,6 +754,72 @@ export const itemCommands = {
       watchCi(next);
   },
 };
+
+// The result of `check` on origin/<main> as it is now: fetched in the item's workspace, then
+// read from the factory's state when that commit and check ran before (any item), or run on a
+// clean checkout and recorded (#237). `{ error }` when main couldn't be checked; not recorded.
+const MAIN_CHECKS_KEPT = 50;
+function onMain(check, item, take) {
+  const f = fetchMain(item.worktree, { main: P.mainBranch });
+  if (f.error) return f;
+  const key = `${f.sha} ${check.run}`;
+  const kept = peek().mainChecks?.[key];
+  if (kept) return { sha: f.sha, ...kept };
+  console.log(
+    `${check.run} failed; running it on main at ${f.sha.slice(0, 7)}`,
+  );
+  const r = checkOnMain(check, {
+    cwd: item.worktree,
+    sha: f.sha,
+    home: home(),
+    setup: P.scenarios?.setup ?? null,
+    take,
+  });
+  if (r.error) return r;
+  update((d) => {
+    const all = {
+      ...d.mainChecks,
+      [key]: {
+        failed: r.failed,
+        status: r.status,
+        names: r.names,
+        at: new Date().toISOString(),
+      },
+    };
+    d.mainChecks = Object.fromEntries(
+      Object.entries(all)
+        .sort(([, a], [, b]) => String(a.at).localeCompare(String(b.at)))
+        .slice(-MAIN_CHECKS_KEPT),
+    );
+  });
+  return r;
+}
+
+// The one factory-fix issue for a check failing on main (#237), by its `run`: the one recorded
+// while it is open (or GitHub can't say), else a new one, filed and recorded. Null when it
+// couldn't be filed.
+function sharedIssue(run, item, summary) {
+  const kept = peek().mainCheckIssues?.[run];
+  if (kept) {
+    let state = null;
+    try {
+      state = JSON.parse(
+        gh(["issue", "view", String(kept), "--json", "state"]),
+      ).state;
+    } catch (err) {
+      console.error(
+        `(couldn't read the shared fix #${kept}: ${String(err.message).split("\n")[0]})`,
+      );
+    }
+    if (state !== "CLOSED") return kept;
+  }
+  const filed = factoryIssue(item, summary);
+  if (filed)
+    update((d) => {
+      d.mainCheckIssues = { ...d.mainCheckIssues, [run]: filed };
+    });
+  return filed;
+}
 
 // `--detail-file <path>`: the detail is the file's text, exactly as written, so Markdown with
 // backticks (which the guard refuses in a command line, #189) can be sent. Read before anything
