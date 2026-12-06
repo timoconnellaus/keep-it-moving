@@ -22,7 +22,7 @@ Every engine test shares one fake `gh` and `orca` (issue #238): `fakeTools(dir, 
 `{ bin, calls }`. With `bin` first on the `PATH`, every call the engine makes (feed, start, launch,
 event, reconcile, merge) gets a valid empty or default answer: no blocked-by links, each issue open,
 labelled `factory` and with five examples, a new git workspace for `orca worktree create`, a PR
-whose head and trailer are the workspace's. A call they don't know exits 1 with
+whose head and trailer are the workspace's (`FAKES_WORKSPACE`, which `itemAt` sets, or the folder it is asked from). A call they don't know exits 1 with
 `fake gh: no answer for <args>` (or `fake orca`), so a new engine call is answered once, there.
 `answers` overrides calls by their first words (`{ gh: { "issue view": {…} } }`, `--repo`
 ignored, the longest key wins), and `calls()` is the log, `{ tool, args }`, oldest first.

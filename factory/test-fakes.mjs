@@ -78,9 +78,11 @@ const flag = (name) => {
 const field = (prefix) => args.find((a) => a.startsWith(prefix))?.slice(prefix.length);
 const git = (cwd, ...a) =>
   execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+// The PR's workspace: FAKES_WORKSPACE when the test names one (itemAt does), else the folder
+// the call is made from.
 const tryGit = (...a) => {
   try {
-    return git(process.cwd(), ...a);
+    return git(process.env.FAKES_WORKSPACE || process.cwd(), ...a);
   } catch {
     return null;
   }
@@ -140,7 +142,7 @@ function byDefault() {
   }
   if (a === "pr") {
     if (b === "view" && /^\\d+$/.test(c ?? "")) {
-      // The PR of the workspace it is asked from: its head, and the item's trailer from the branch.
+      // The PR of the workspace: its head, and the item's trailer from its branch.
       const head = tryGit("rev-parse", "HEAD") ?? "0".repeat(40);
       const id = /^factory\\/(.+)$/.exec(tryGit("branch", "--show-current") ?? "")?.[1];
       return {

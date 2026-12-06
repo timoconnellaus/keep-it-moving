@@ -204,6 +204,8 @@ export function itemAt(station, opts = {}) {
     FACTORY_PROJECT: root,
     FACTORY_ENGINE_HOME: join(dir, "engine"),
     FACTORY_NO_RETRO: "1",
+    // The fake gh's PR is this workspace's (test-fakes.mjs).
+    FAKES_WORKSPACE: work,
   });
   const run = (cwd, ...args) => {
     const r = spawnSync(process.execPath, [FACTORY, ...args], {
