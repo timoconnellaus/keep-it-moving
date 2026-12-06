@@ -34,6 +34,7 @@ import {
   NEEDS_SUMMARY,
   noteLast,
   role,
+  STATION_OF,
   TransitionError,
 } from "./machine.mjs";
 import { builderFor, workProblem } from "./models.mjs";
@@ -82,6 +83,9 @@ import {
   ChangedScenarioError,
   FormatError,
   formatStoredScenarios,
+  untrackedNote,
+  verdictRefusal,
+  verdictWorkspace,
 } from "./verify.mjs";
 import { cleanUp, findPath, guardWorkspace, repoRoot } from "./workspace.mjs";
 
@@ -268,10 +272,20 @@ export const itemCommands = {
     const caller = itemAt(s, process.cwd());
     if (caller) {
       const r = role(caller);
-      if (caller.id !== id || !ROLE_EVENTS[r]?.includes(type))
+      if (caller.id !== id || !ROLE_EVENTS[r]?.includes(type)) {
+        // Another station's verdict (a design-pass while the item is at verify, #302) says where
+        // the item is and what that station expects.
+        const sentAt = Object.entries(ROLE_EVENTS)
+          .filter(([, evs]) => evs.includes(type) && type !== "blocked")
+          .map(([k]) => STATION_OF[k]);
+        const elsewhere =
+          caller.id === id && sentAt.length
+            ? ` (${id} is at ${caller.station}; ${type} is sent at ${sentAt.join(" or ")})`
+            : "";
         throw new TransitionError(
-          `the ${r} of ${caller.id} may send only: ${(ROLE_EVENTS[r] ?? []).join(", ") || "nothing"}`,
+          `the ${r} of ${caller.id} may send only: ${(ROLE_EVENTS[r] ?? []).join(", ") || "nothing"}${elsewhere}`,
         );
+      }
     }
     // A commit defaults to the caller's HEAD, so no session needs `$(git rev-parse HEAD)`, which
     // would keep the call in the sandbox. A block records it too, if it can (the loop guard asks
@@ -399,6 +413,15 @@ export const itemCommands = {
         throw new TransitionError(
           `not yet: the format step failed on the scenario files (${P.commands.format}), so nothing was stored: fix what it reports in the scenarios and send contract-ok again.\n${failed}`,
         );
+    }
+    // The verdict's workspace (#302): at the commit it names, with no change to a tracked file.
+    // Untracked files don't refuse it (the factory writes some itself); its history lists them.
+    let untracked = null;
+    if (type === "verify-pass" && item.worktree && existsSync(item.worktree)) {
+      const ws = verdictWorkspace(item.worktree);
+      const refused = verdictRefusal(type, f.sha, ws);
+      if (refused) throw new TransitionError(refused);
+      untracked = untrackedNote(ws.untracked);
     }
     if (type === "verify-pass") {
       const ran = item.scenarioRun;
@@ -542,6 +565,8 @@ export const itemCommands = {
       );
     // A check failing on main too holds the item for main's shared fix (#237), set here.
     let mainHold = null;
+    // The checks' flaky tests and those failing on main too (#298), kept on the history entry.
+    const checkNotes = { flaky: [], alsoOnMain: [] };
     if (checked && !skipChecks && P.checks.built.length) {
       // A check with a slot waits for one in its pool, as `factory run` does: the floor shows
       // who waits, and the wait is the item's time at its station (times.mjs).
@@ -567,28 +592,57 @@ export const itemCommands = {
         }
         return slot;
       };
-      const failed = runChecks(P.checks.built, {
-        cwd: item.worktree,
-        home: home(),
-        main: P.mainBranch,
-        take: take(""),
-      });
-      if (failed) {
+      // A failing test file is run again alone before it counts (#298): one that passes alone
+      // is flaky, kept on the event's history entry, and fails nothing.
+      let rest = P.checks.built;
+      while (rest.length) {
+        const failed = runChecks(rest, {
+          cwd: item.worktree,
+          home: home(),
+          main: P.mainBranch,
+          take: take(""),
+          flaky: checkNotes.flaky,
+          label: `${item.id}-${type}`,
+        });
+        if (!failed) break;
         // The same check on a clean checkout of main (#237): a failure main has too isn't the
-        // item's. A check that couldn't start (no Node, no sandbox) isn't run there.
+        // item's. A check that couldn't start (no Node, no sandbox) or didn't finish isn't run
+        // there.
         const main =
           failed.status == null || !item.worktree
             ? null
             : onMain(failed.check, item, take(" on main"));
-        if (!main || main.error || !compareWithMain(failed, main).onMain)
+        const compared =
+          main && !main.error ? compareWithMain(failed, main) : null;
+        if (!compared?.onMain)
           throw new TransitionError(checkRefusal(type, failed, main));
-        const issue = sharedIssue(
-          failed.check.run,
-          item,
-          mainHoldWords(failed, main).summary,
+        if (!compared.names.length) {
+          // A check naming no test that fails on main too: held for main's shared fix (#237).
+          const issue = sharedIssue(
+            failed.check.run,
+            item,
+            mainHoldWords(failed, main).summary,
+          );
+          mainHold = mainHoldWords(failed, main, issue);
+          mainHold.issue = issue;
+          break;
+        }
+        // Every failing test fails on main too (#298): not this item's, so the event is accepted,
+        // naming them and main's commit; main's shared fix issue is filed (or found) for them.
+        checkNotes.alsoOnMain.push({
+          check: failed.check.run,
+          sha: main.sha,
+          tests: compared.shared,
+          issue: sharedIssue(
+            failed.check.run,
+            item,
+            mainHoldWords(failed, main).summary,
+          ),
+        });
+        console.log(
+          `${failed.check.run}: ${compared.shared.join("; ")} also failing on main at ${String(main.sha).slice(0, 7)}: not this item's`,
         );
-        mainHold = mainHoldWords(failed, main, issue);
-        mainHold.issue = issue;
+        rest = rest.slice(rest.indexOf(failed.check) + 1);
       }
     }
     // The event on an item as it is (`base`). The slow steps' results (the scenarios adopted, the
@@ -608,6 +662,14 @@ export const itemCommands = {
       }
       next = noteLast(next, {
         skipChecks: skipChecks || null,
+        flaky: checkNotes.flaky.length
+          ? checkNotes.flaky.map(({ check, file, name }) => ({
+              check,
+              file,
+              name,
+            }))
+          : null,
+        alsoOnMain: checkNotes.alsoOnMain.length ? checkNotes.alsoOnMain : null,
         summary: summary?.slice(0, 500),
         // Who found the scenarios wrong, for the contract's prompt.
         // The engine's own scenario run at verify sends it with `by: "engine"` (i52).
@@ -622,6 +684,7 @@ export const itemCommands = {
         // A session blocked by the factory itself (its tools, sandbox or manifest), not by the item.
         factory: type === "blocked" && cls === "factory" ? true : null,
         issue: issues[0] ?? null,
+        untracked,
       });
       // The check fails on main too: held at its station as a factory problem, waiting on the
       // shared fix, its reason naming the check, the tests and main's commit (#237).

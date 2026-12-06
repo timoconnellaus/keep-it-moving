@@ -64,7 +64,7 @@ const optional = (value: unknown) =>
  * Object or the blob bucket (docs/billing.md).
  */
 export const FACTORY_LIMITS = {
-  factories: 20,
+  factories: 50,
   /** A snapshot is one row; a Durable Object row holds at most 2 MB. */
   snapshotBytes: ARTIFACT_MAX_BYTES,
   /** Events waiting for the engine; past this the oldest GitHub ones go. */

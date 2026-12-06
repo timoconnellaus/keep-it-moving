@@ -10,6 +10,9 @@ import { deploy } from "./deploy.mjs";
 import {
   checkEngine,
   EngineBehind,
+  engineCheck,
+  engineLine,
+  retestEngine,
   sessionBar,
   takeHeld,
 } from "./engine-fresh.mjs";
@@ -35,7 +38,7 @@ import {
 import { CONFIG } from "./project.mjs";
 import { load, peek, save, shared, update } from "./store.mjs";
 import { isLive, readRecords } from "./sessions.mjs";
-import { verifyRunning } from "./verify.mjs";
+import { NO_SESSION_BY_DESIGN } from "./no-session-reasons.mjs";
 import { factoryIssue } from "./bot.mjs";
 
 // An open item at a station whose role has a session, not held, with no live session of that
@@ -45,15 +48,14 @@ import { factoryIssue } from "./bot.mjs";
 // session is lost again is tried again after 10, then 20, then 40 minutes; after the third, or
 // when a launch throws, the item is held as a factory problem, "no session at <station>", filing
 // the fix issue (best effort). A live session in between clears the note and its count, as does
-// a move or a hold. At verify, the engine's own scenario run is the station's work while it runs.
-// An item waiting on a red main (`mainRed`) has no session by design. `skip` names items this
-// beat moved or launched. While the installed engine is behind main's (`sessionBar`), no session
-// starts by design: a refused launch is recorded (engine-held.json) and launched again by the
-// reconcile that installs the engine, so nothing is noted or held then, and earlier notes clear.
+// a move or a hold. An item for which a by-design reason holds (NO_SESSION_BY_DESIGN in
+// no-session-reasons.mjs: the engine behind main's, verify's scenario run alive, a red main) is
+// neither noted nor held, and an earlier note clears. `skip` names items this beat moved or
+// launched.
 // The state is changed under the lock, on the item as it is in the file.
 export const RELAUNCH_WAITS = [10, 20, 40];
 export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
-  const barred = !!sessionBar(peek());
+  const state = peek();
   // Where `ps` can't run (a sandbox), a session whose process is there counts as live, rather
   // than every item being held for a session it can't see.
   let ps;
@@ -71,11 +73,9 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
   const now = new Date().toISOString();
   const lost = (item) => {
     const r = role(item);
-    if (barred || !r || r === "idle" || item.waiting || skip.has(item.id))
-      return false;
-    if (item.station === "verify" && verifyRunning(item.id)) return false;
-    // A CI fixer that found main red has stopped by design (`main-red`, i204).
-    if (item.mainRed) return false;
+    if (!r || r === "idle" || item.waiting || skip.has(item.id)) return false;
+    // Its by-design reasons for no session are the table's, and only the table's (issue #251).
+    if (NO_SESSION_BY_DESIGN.some((e) => e.applies(item, state))) return false;
     return !readRecords(shared(), item.id).some(
       (rec) => rec.role === r && running(rec),
     );
@@ -187,12 +187,25 @@ export function holdSessionless(skip = new Set(), { relaunch = launch } = {}) {
 const WAIT_MS = 30 * 60_000;
 
 export const heartbeatCommands = {
+  // `factory engine`: the engine line; --check runs the check of main's engine (the beat starts
+  // it in the background); --retest checks main's engine again now, even at a commit whose check
+  // failed, and logs that in the change log.
+  engine(f) {
+    if (f.check || f.retest) {
+      const r = f.retest ? retestEngine() : engineCheck();
+      if (f.retest) console.log(engineLine(peek()));
+      process.exit(r.failed ? 1 : 0);
+    }
+    console.log(engineLine(peek()));
+  },
   reconcile() {
     const s = load();
-    // The engine first (issue #98): main's factory/ against the installed one, reinstalled when
-    // its tests pass there; failing, the line stops and no session starts.
-    checkEngine(s);
+    // The engine first (issue #98): main's factory/ against the installed one. A different one is
+    // checked in the background (issue #299), started once this is saved: installed when it
+    // passes, the line stopped when it fails.
+    const engine = checkEngine(s);
     save(s);
+    engine.start?.();
     try {
       sweepSessions(s);
     } catch (err) {

@@ -299,7 +299,7 @@ test("a project whose main has no factory/ reconciles and feeds as before", () =
   assert.match(p.orcaCalls(), /worktree create/);
 });
 
-test("while main's engine fails, launch and event start no session, and the reconcile that installs a fixed main launches them", () => {
+test("while main's engine fails, launch and event start no session, and the beat after a fixed main is installed launches them", () => {
   const p = setup();
   ok(p.factory("reconcile"));
   p.commit({ "factory/check.mjs": p.check(1, 1) }, "breaks");
@@ -328,11 +328,14 @@ test("while main's engine fails, launch and event start no session, and the reco
   assert.match(out(moved), /installed engine.*behind/);
   assert.doesNotMatch(p.orcaCalls(), /agent launch/);
 
-  // A fixed main: the reconcile that installs it starts both held sessions.
+  // A fixed main: its check installs it in the background (issue #299), so its own beat still
+  // starts no session; the next beat finds the engine up to date and starts both held sessions.
   p.commit({ "factory/check.mjs": p.check(0, 2) }, "fixes");
   const again = p.factory("reconcile");
   ok(again);
   assert.match(again.stdout, /reinstalled the engine/);
+  assert.doesNotMatch(p.orcaCalls(), /agent launch/);
+  ok(p.factory("reconcile"));
   const launches = p
     .orcaCalls()
     .split("\n")

@@ -209,6 +209,21 @@ time at each station${Object.entries(m.time.byStation)
         );
         if (h.summary) console.log(`  ${h.summary}`);
         if (h.detail) console.log(String(h.detail).replace(/^/gm, "    "));
+        // The checks' flaky tests and those failing on main too (#298).
+        if (h.flaky?.length)
+          console.log(
+            [
+              "  flaky:",
+              ...h.flaky.map((t) => `    ${t.file}: ${t.name}`),
+            ].join("\n"),
+          );
+        for (const m of h.alsoOnMain ?? [])
+          console.log(
+            [
+              `  also failing on main at ${String(m.sha).slice(0, 7)} (${m.check}${m.issue ? `, #${m.issue}` : ""}):`,
+              ...m.tests.map((t) => `    ${t}`),
+            ].join("\n"),
+          );
       }
       return;
     }

@@ -46,7 +46,10 @@ export const VideoWidthSchema = z.enum(["desktop", "phone"]);
 
 /**
  * Keys whose string values stay plain in a sealed snapshot or input;
- * every other string is text, and sealed. The schemas below agree.
+ * every other string is text, and sealed. The schemas below agree, and
+ * tests/factory-sealed-fields.test.ts checks they do: it fills every field
+ * of a snapshot and a gate, seals them as a push does and parses them with
+ * the sealed schemas. A new field fails it until its fixture fills it.
  */
 export const PLAIN_KEYS = new Set([
   "id",
@@ -61,6 +64,7 @@ export const PLAIN_KEYS = new Set([
   "openedAt",
   "closedAt",
   "finishedAt",
+  "parallelSince",
   "item",
   "stage",
   "gate",
@@ -77,6 +81,10 @@ export const PLAIN_KEYS = new Set([
   // The deploy: the ids of the items waiting for it, and the commit it shipped.
   "waiting",
   "sha",
+  // A hold's class, an item's factory and a factory's stations: words and ids.
+  "class",
+  "factory",
+  "stations",
 ]);
 
 /** Text in a snapshot: plain, or sealed under the factory's key. */
@@ -90,6 +98,7 @@ export const CHANGE_KINDS = [
   "sessions",
   "slots",
   "models",
+  "kind",
 ] as const;
 
 function schemas(text: Text) {

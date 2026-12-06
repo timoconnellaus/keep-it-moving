@@ -19,6 +19,8 @@ export const SWITCHES = [
   "--no-agent",
   "--skip-checks",
   "--force",
+  "--check",
+  "--retest",
 ];
 
 // A flag on this list may be given more than once (`--issue 714 --issue 715`): given twice or

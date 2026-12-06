@@ -24,6 +24,18 @@ item is there (its project, workspace, branch, PR, origin, verdict and hidden sc
 from `itemAt(station)` in [`test-helpers.mjs`](test-helpers.mjs) and drives it through the real
 `factory` command.
 
+The tests run under CI's git settings on every machine (issues #236, #276): `npm run test:factory`
+loads [`test-env.mjs`](test-env.mjs) (`node --import ./factory/test-env.mjs`), which points
+`GIT_CONFIG_GLOBAL` at [`test.gitconfig`](test.gitconfig) beside it (`init.defaultBranch = master`,
+`user.useConfigOnly = true`, and no user), sets `GIT_CONFIG_NOSYSTEM=1`, and removes
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and `EMAIL`. So,
+whatever this machine's `~/.gitconfig` or shell say, a test commit that names no user fails with
+"Author identity unknown", as on CI's runner, and `git init` makes `master`. A test that commits
+names its own user (`git -c user.name=… -c user.email=…`, or `git config user.*` in its
+repository, as `test-helpers.mjs` does), and one that needs `main` says `-b main`. kim's scenario
+runs give its engine items the same settings (`scenarios.env`, below). The engine itself never
+loads `test-env.mjs` nor sets git's config: outside the tests, git runs with its caller's.
+
 Every engine test shares one fake `gh` and `orca` (issue #238): `fakeTools(dir, answers)` in
 [`test-fakes.mjs`](test-fakes.mjs) writes both programs into a new folder under `dir` and returns
 `{ bin, calls }`. With `bin` first on the `PATH`, every call the engine makes (feed, start, launch,
@@ -114,26 +126,48 @@ same commit.
 `factory install` records what it installed in `engine.json` in the engine's home: the commit
 of the checkout it ran from (`commit`) and that commit's `factory/` tree (`tree`, `git rev-parse
 <commit>:factory`). Each `reconcile`, before it moves anything, fetches `origin/<mainBranch>`
-into the engine's own checkout of main (`main/` in the state folder) and, for a project whose
-main has a `factory/` folder (`engine-fresh.mjs`, issue #98):
+and, for a project whose main has a `factory/` folder (`engine-fresh.mjs`, issues #98, #299):
 
-- main's `factory/` tree is the installed one (main moved, but not its engine): nothing runs;
-- it differs: `npm run test:factory` runs once in that checkout of main. Passing, the engine is
-  installed from there (`factory/factory.mjs install --project <checkout> --no-agent`: a changed
-  launchd agent still needs the owner's `factory install`) and reconcile prints
-  `reinstalled the engine from origin/main (<sha>)`; a line the engine's failure had stopped runs
-  again. Failing, nothing is installed and the line stops (`stopped: the engine on main fails its
-tests (<sha>) …`, kim's line banner). The same commit isn't tested again; the next commit on
-  main is, so a fixed main is installed by the next reconcile.
+- main's `factory/` tree is the installed one (main moved, but not its engine), or the installed
+  commit has main's in its history (installed by hand at main's commit or past it): nothing runs,
+  and a line the engine's failure stopped runs again;
+- it differs: the beat starts **the engine check** in the background (`factory engine --check`, in
+  its own process group, recorded in `engine-check.json` in the state folder) and goes on with its
+  other steps. The check works in its own checkout of main (`engine-main/` in the state folder):
+  - **main's CI passed at that commit** (`gh run list --commit <sha> --event push`, the config's
+    `ci.workflow` when it names one; each workflow's latest attempt): the engine is installed from
+    there without running the tests here (`factory/factory.mjs install --project <checkout>
+--no-agent`: a changed launchd agent still needs the owner's `factory install`), printing
+    `reinstalled the engine from origin/main (<sha>)`; a line the engine's failure had stopped
+    runs again;
+  - **CI still running** (or, with `ci.workflow`, no run yet on a commit under 15 minutes old):
+    `waiting on CI for <sha>`; the installed engine stays, the line runs and sessions start on it.
+    The next beat asks again;
+  - **CI failed:** nothing is installed and the line stops (`stopped: the engine on main fails its
+tests (<sha>): its CI failed: <jobs> (<run url>) …`, kim's line banner);
+  - **CI can't say** (gh fails, no run, a cancelled run): the project's `commands.install`, then
+    `npm run test:factory` with `CI=1`, there. A failing test file is run again alone, once, as a
+    check before built is ("Checks before built"): passing alone, it is flaky and fails nothing.
+    Passing, the engine is installed as above; failing, the line stops naming the tests.
 
-While the installed engine's tree isn't the one the last reconcile saw on main (its tests
-failed), no command starts a session: `feed` (even with the line run again), `start`, `launch`,
-`event`'s launch of the next station and reconcile's own launches each print `starts no session:
-the installed engine (<sha>) is behind origin/main (<sha>)`, and the item stays where it is (a
-queued item stays queued, with no workspace). An event still moves its item; its session, and any
-other refused launch, starts at the reconcile that finds the engine up to date. `factory status`
-shows `engine: installed from <sha>, up to date with origin/main` (or `behind origin/main
-(<sha>)`). A project whose main has no `factory/` folder is none of this.
+  While a check runs, each beat says so and starts no other; sessions still start, but no item
+  counts as having lost its session until the check ends (the no-session table's
+  `engine-behind`). One running over 30 minutes is
+  stopped, with its tests, and tried again at the next beat, once; a second that runs over stops
+  the line. The same commit isn't checked again after it failed; the next commit on main is, and
+  `factory engine --retest` checks this one again now (after a flaky failure, or CI run again),
+  logged in the change log.
+
+While main's engine has failed its check and the installed engine's tree isn't main's, no command
+starts a session: `feed` (even with the line run again), `start`, `launch`, `event`'s launch of the
+next station and reconcile's own launches each print `starts no session: the installed engine
+(<sha>) is behind origin/main (<sha>): <why>`, and the item stays where it is (a queued item stays
+queued, with no workspace), and no item is held for having no session. A later commit on main
+keeps the sessions barred until its own check passes. An event still moves its item; its session,
+and any other refused launch, starts at the beat that finds the engine up to date. `factory status`
+(and `factory engine`) shows `engine: installed from <sha>, up to date with origin/main` (or
+`behind origin/main (<sha>)`, with why, or `past origin/main` when installed by hand). A project
+whose main has no `factory/` folder is none of this.
 
 ## Projects
 
@@ -190,7 +224,7 @@ export default {
     lint: "npm run lint",
     format: "npx prettier --write",
   },
-  scenarios: { setup: "npm ci", listTests: null },
+  scenarios: { setup: "npm ci", listTests: null, env: null },
   run: {
     e2e: { run: ["npx", "playwright", "test"], slot: "browser" },
     test: { run: ["npm", "run", "test:integration"], slot: "heavy" },
@@ -237,6 +271,7 @@ export default {
 | `commands`                                     | the project's commands by name, shown in every session's prompt. The engine runs two: `install` (to set up a scenario run's checkout, unless `scenarios.setup`) and `format` (with files after it, on the stored scenarios at `contract-ok` and on the scenarios' commit, where failing holds the item; it must leave them passing the project's `lint`, so a fixer such as `biome check --write`, not a formatter alone that leaves imports unsorted).                                                                                    | none                                                                                           |
 | `scenarios.setup`                              | sets up the clean checkout a scenario run uses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `commands.install`                                                                             |
 | `scenarios.listTests`                          | `{ script, pattern }`: scenario files matching `pattern` are added to the `node --test` list in package.json's `script`, for a project whose script tests run only when listed                                                                                                                                                                                                                                                                                                                                                             | none                                                                                           |
+| `scenarios.env`                                | `{ NAME: value }`: the environment of every command of a scenario run (setup, the manifest's commands, the typecheck, the walkthrough), over the engine's own. A string sets the variable, `null` removes it, and `{ path }` sets it to that relative path in the run's checkout, made absolute. kim sets `GIT_CONFIG_GLOBAL: { path: "factory/test.gitconfig" }`, `GIT_CONFIG_NOSYSTEM: "1"` and the five identity variables to `null`, so a hidden engine scenario runs under the settings `npm run test:factory` gives                  | none                                                                                           |
 | `run`                                          | what `factory run <name>` may run: `{ run: [command, ...args], slot }`. A command with a `slot` waits for one in that pool ("Slots and sessions"), in a session and in a scenario run, and the guard refuses running it directly in an item's workspace. `browser` is the old name: there `{ run, chromium }`, where `chromium` (true unless false) means `slot: "browser"`.                                                                                                                                                               | none                                                                                           |
 | `ports`                                        | the variable the project's e2e reads its port from, and where the browser slots' ports (`browser` + slot) and scenario runs' ports (`scenarios` + 0 to 599) start                                                                                                                                                                                                                                                                                                                                                                          | none                                                                                           |
 | `stages`                                       | the project's stages ("Stages"); none, and items are issues and briefs only                                                                                                                                                                                                                                                                                                                                                                                                                                                                | none                                                                                           |
@@ -332,6 +367,13 @@ An item is one PR. It is either:
 - a private brief (`factory add brief <id>`), for work that shouldn't be described on GitHub
   before it ships, such as a security fix. The brief stays in the project's hidden home and goes
   into each session's prompt.
+
+The item's kind (`bug`, `change` or `factory`) comes from those labels, and `add issue` says
+which it chose (`added i280 as change`). A wrong one is corrected by the coordinator with
+`factory kind <id> bug|change|factory [--detail <why>]` (refused from an item's workspace): the
+item keeps its station, workspace and holds, the change goes in its history (`kind change →
+factory (coordinator)`) and in the change log, and its next session's prompt names the new kind.
+A held item carries on as usual on `event <id> resolve`.
 
 Nothing becomes an item until the owner has agreed its examples. Every item gets its own Orca
 workspace, and each role runs as a session tab in it, taking turns.
@@ -645,7 +687,7 @@ nope: this project's are main, fast, design`). **`factory move <id> <factory>`**
   item (history `move`, `from fast to main`); an item past queued is refused (`i300 is at build;
 only a queued item moves`), as is an unknown factory.
 - **The contract sends an item back to be routed** (`factory event <id> reroute --detail
-"<why>"`, from its workspace: `ROLE_EVENTS.contract` in `launch.mjs`): only at the contract with
+"<why>"`, from its workspace: `ROLE_EVENTS.contract` in `machine.mjs`): only at the contract with
   no PR, the item goes back to `queued` in the project's default factory, with no hold, its
   history saying `back from fast: <why>`; its workspace is cleaned up as after `needs-issue`, and
   the feed starts it again at its new factory's first station. Without `--detail`, or from
@@ -790,9 +832,22 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
 - **In the item's workspace, in order, stopping at the first failure.** Each `run` is a shell
   command, run under the same macOS sandbox as `factory browser`, so the factory's home stays
   hidden from the builder's code.
+- **With CI's time limits, and one of its own** (issue #298): each check runs with `CI=1` (a
+  test's timeout is CI's, not the shorter local one) and is stopped, with every process it
+  started, after 30 minutes (`FACTORY_CHECK_TIMEOUT_MS`); the refusal then says which check didn't
+  finish, after how long, and which test files were still running.
+- **A failing test file is run again alone, once,** before the check counts (issue #298). The
+  failing tests are read from the runner's output (node:test's spec or TAP reporter, vitest), and
+  each file is run with the check's own runner (`npm run <script>` read from `package.json`:
+  node:test's files swapped for that one, vitest given it as a filter). A test that passes alone
+  is **flaky**: it fails nothing, and the event's history entry lists it under `flaky:` with its
+  file and name (`factory status <id>`). A check whose failures can't be run by file (no test
+  named, more than five files, a command the engine can't narrow) isn't run again.
 - **A failure refuses the event:** it exits non-zero, the item stays at its station, and nothing is
-  saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it) and
-  the end of its output. Fix it, commit, and send the event again.
+  saved or launched. The refusal names the failing `run`, its `fix` (what to run to mend it), each
+  test that failed again alone as `<file>: <name>` (or `exit <code>, no failing test named`), the
+  flaky ones, the file holding the full output (`full output: <path>`) and the end of the output.
+  Fix it, commit, and send the event again.
 - **A failing check runs on main too** (issue #237). The engine fetches `origin/<mainBranch>` in
   the item's workspace and runs that same check on a clean checkout of it: a detached worktree in
   a fresh folder under the system's temporary folder (the checks' sandbox hides the factory's
@@ -802,11 +857,14 @@ engine runs them itself before it accepts `built` or `fixed` (`checks.mjs`):
   number and duration taken off); a check whose output names no test (typecheck, lint) by main's
   exit alone. Its result is kept in the factory's state (`mainChecks`, by main's commit and the
   check's `run`), so while main stays at that commit no item runs it there again.
-  - **Every failure also on main:** the event isn't refused; the item is held at its station as a
-    factory problem, its reason naming the check, the failing tests and main's commit. It waits on
-    **one shared factory-fix issue per check** (`mainCheckIssues`, by `run`): the one filed before
-    while it is open, else a new one. When it closes, the item retries itself, and its next
-    `built` or `fixed` is compared with main as it is then. A session given this hold stops.
+  - **Every failing test also fails on main:** the event is accepted (issue #298): not this
+    item's failure. Its history entry lists them under `also failing on main at <sha7>`, with the
+    check and **one shared factory-fix issue per check** (`mainCheckIssues`, by `run`: the one
+    filed before while it is open, else a new one), and the checks after it run as usual.
+  - **A failure naming no test, also on main** (typecheck, lint): the event isn't refused; the
+    item is held at its station as a factory problem, its reason naming the check and main's
+    commit, waiting on that check's shared issue. When it closes, the item retries itself, and its
+    next `built` or `fixed` is compared with main as it is then. A session given this hold stops.
   - **Some failures only the branch's:** refused as above, `failing:` naming only the branch's own,
     then `also failing on main at <sha7>:` with those main has too (leave those alone).
   - **Main couldn't be checked** (the fetch, the checkout, the setup or the check's start failed):
@@ -909,7 +967,7 @@ changing anything, a `to` the build already has at its commit that isn't one of 
 scenario files (adopted before). `built` and `fixed` refuse such a file first, at the sent commit,
 so the builder renames it in its own session: nothing is saved or launched, the refusal names only
 the build's files, and `--skip-checks` doesn't skip it. The runner checks out the commit in a fresh worktree under the home,
-sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands, then, once they have all passed, the project's
+sets it up (`scenarios.setup`, on the Node its `.nvmrc` names: "CI's Node"), copies the scenarios in and runs the commands (each with the project's `scenarios.env` applied), then, once they have all passed, the project's
 typecheck (`commands.typecheck`, when the config names one) over the checkout with the scenarios in
 place, once per run. A typecheck that fails on an error in a scenario file (a path that is a `to`,
 or the end of one, as a workspace's typecheck prints it relative to its package) is the contract's
@@ -961,7 +1019,19 @@ PR's head, records the run on the item (`scenarioRun`, `by: "engine"`), and then
 The session's prompt says which of these it is, and that the verifier doesn't run `factory
 scenarios` itself unless it has a reason to run them again. `factory launch <id> --dry-run` shows
 the review's prompt; `--mode judge|reverify` the others. The run's own output goes to
-`runs/<item>.verify-run.log` in the home.
+`runs/<item>.verify-run.log` in the home. A verifier launched for an item that has left verify
+(the run ended after it moved on) is refused, naming the item's station; so is any session whose
+chat starts, within 10 minutes of its launch, after its item left the station it was launched
+for: the stand-in exits with that line before Claude starts (issue #302).
+
+**The verdict's workspace** (issue #302). `verify-pass` is refused, before anything else runs,
+while the workspace's HEAD is another commit than `--sha` (naming both), or while a tracked file
+is changed and not committed (naming it: "commit or restore it"). Untracked files never refuse it:
+the factory writes some itself (the designer's brief, a download folder such as `.pnpm-store/`),
+and the adoption stages only the scenario files. The `verify-pass` history entry lists them
+(`untracked`, a new folder once, at most 20). A verdict sent from another station's session (a
+`design-pass` while the item is at verify) is refused naming the item's station, the events it
+expects and the station the verdict belongs to.
 
 A failing run's report (`failureReport`) is the step that failed (the setup, a command or the
 walkthrough) and its output, less Node's own stack frames, so the verifier sees every failing
@@ -1054,14 +1124,17 @@ can see what changed before a measure moved (`changes.mjs`; the machine's one lo
 - a project's config `models` table that differs from the one last seen for that project, seen
   at every read of the config (install, the heartbeat's commands, any other). The first sighting
   is only recorded;
-- the owner's apply of a retro's slots fix from kim (below), as `factory slots`.
+- the owner's apply of a retro's slots fix from kim (below), as `factory slots`;
+- `factory kind <id> <kind>` that changes an item's kind (`kind i280 change → factory`, with
+  `by: "coordinator"` and the project's name);
+- each `factory engine --retest`, naming main's commit and, when it had failed, why.
 
 The same value, a refused one, or a command that only shows (`factory slots`, `factory
-sessions`) logs nothing. `parallel` and `models` changes carry the project's name; the rest are
-the machine's. `factory changes [--json]` lists the machine's and this project's, oldest first;
-the coordinator writes each change's one-line verdict with `factory change verdict <n> "<text>"`
-(again to replace it). A change has no verdict until then: nothing invents one. Every push
-carries the log to kim (the snapshot's `changes`).
+sessions`) logs nothing. `parallel`, `models` and `kind` changes carry the project's name; the
+rest are the machine's. `factory changes [--json]` lists the machine's and this project's, oldest
+first; the coordinator writes each change's one-line verdict with `factory change verdict <n>
+"<text>"` (again to replace it). A change has no verdict until then: nothing invents one. Every
+push carries the log to kim (the snapshot's `changes`).
 
 ## Design
 
@@ -1241,6 +1314,7 @@ factory kim --init       # make the factory in kim and its GitHub webhook (once)
 factory kim push --dry-run     # the snapshot a push would send, sending nothing
 factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
+factory engine --retest  # check main's engine again now (a flaky failure, CI run again)
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
 factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markdown with backticks, from a file
@@ -1296,6 +1370,13 @@ half of it the owner's own setup):
   (`mainRed`, after `main-red`) has no session by design. While the installed engine is
   behind main's and starts no session (i98), nothing is noted or held and earlier notes clear: a
   refused launch is in `engine-held.json`, and the reconcile that installs the engine launches it.
+  These by-design reasons are one table, `NO_SESSION_BY_DESIGN` in `no-session-reasons.mjs`
+  (`engine-behind`, `verify-run`, `main-red`; issue #251), and the check takes its exemptions
+  only from it: an item an entry applies to is neither noted nor held. A new by-design reason is
+  added to that table, with its fixture (the reason on, and off) in `no-session-reasons.test.mjs`,
+  which fails an entry that has none. Each path in `launch.mjs` that starts no session on purpose
+  names its entry (`noSessionByDesign("<name>")` on its line or the three before), and the same
+  test fails a path that doesn't.
   Items the beat itself moved or launched wait for the next beat. Where `ps` can't run (a sandbox), a recorded session whose
   process is there counts as live.
 - **A bounced builder resumes when it can.** When a builder is launched again for the same item

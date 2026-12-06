@@ -1,6 +1,7 @@
 // Issue #237, through the `factory` command: a check that fails on the branch runs on a clean
-// checkout of origin/main too. Failures main has as well hold the item for one shared factory-fix
-// issue; the branch's own are refused, apart from main's. The checks run under sandbox-exec,
+// checkout of origin/main too. Failures main has as well file one shared factory-fix issue and,
+// since #298, the item goes on (its history notes them); the branch's own are refused, apart
+// from main's. The checks run under sandbox-exec,
 // which can't start inside another macOS sandbox (a session's): these skip there, and off macOS.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -171,24 +172,24 @@ function setup({ mainFails = [], station = "build", items = ["m1"] } = {}) {
 const onMainRuns = (p) =>
   p.lines("runs.log").filter((l) => l.includes("factory-main-"));
 
+// The history entry noting the tests main fails too (issue #298).
+const alsoOnMain = (i) => i.history.findLast((h) => h.alsoOnMain)?.alsoOnMain;
+
 test(
-  "built with every failure also on main is held for one shared factory fix",
+  "built with every failure also on main goes on, noting one shared factory fix",
   { skip },
   () => {
     const p = setup({ mainFails: ["clock drifts"], items: ["m1", "m2"] });
-    const sha7 = p.mainSha().slice(0, 7);
     const r = p.factory("m1", "built", "--pr", "5");
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /main/);
     const i = p.read().items.m1;
-    assert.equal(i.station, "build");
-    assert.equal(i.waiting.class, "factory");
-    assert.deepEqual(i.waiting.issues, [300]);
-    for (const words of [i.waiting.reason, i.history.at(-1).detail]) {
-      assert.match(words, /fails\/\*/);
-      assert.match(words, /clock drifts/);
-      assert.ok(words.includes(sha7), words);
-    }
+    assert.equal(i.station, "verify");
+    assert.equal(i.waiting, null);
+    const [m] = alsoOnMain(i);
+    assert.equal(m.sha, p.mainSha());
+    assert.equal(m.issue, 300);
+    assert.ok(JSON.stringify(m.tests).includes("clock drifts"), m.tests);
     assert.equal(onMainRuns(p).length, 1);
     assert.equal(p.lines("setup.log").length, 1);
     assert.equal(
@@ -199,7 +200,7 @@ test(
     // Another item at the same main commit: the record is used, and the open issue shared.
     const r2 = p.factory("m2", "built", "--pr", "6");
     assert.equal(r2.status, 0, r2.stderr);
-    assert.deepEqual(p.read().items.m2.waiting.issues, [300]);
+    assert.equal(alsoOnMain(p.read().items.m2)[0].issue, 300);
     assert.equal(onMainRuns(p).length, 1);
     assert.equal(
       p.ghLog().filter((l) => l.startsWith("issue create")).length,
@@ -211,7 +212,7 @@ test(
   },
 );
 
-test("a closed shared issue is filed again on the next hold", { skip }, () => {
+test("a closed shared issue is filed again next time", { skip }, () => {
   const p = setup({ mainFails: ["clock drifts"], items: ["m1", "m2"] });
   assert.equal(p.factory("m1", "built", "--pr", "5").status, 0);
   writeFileSync(
@@ -220,7 +221,7 @@ test("a closed shared issue is filed again on the next hold", { skip }, () => {
   );
   const r = p.factory("m2", "built", "--pr", "6");
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(p.read().items.m2.waiting.issues, [301]);
+  assert.equal(alsoOnMain(p.read().items.m2)[0].issue, 301);
   assert.equal(p.read().mainCheckIssues[CHECK(p.base)], 301);
 });
 
@@ -288,20 +289,22 @@ test(
 );
 
 test(
-  "fixed is held the same way at ci-fix; once main is mended the failure is the branch's own",
+  "fixed goes on the same way at ci-fix; once main is mended the failure is the branch's own",
   { skip },
   () => {
     const p = setup({ mainFails: ["clock drifts"], station: "ci-fix" });
     const r = p.factory("m1", "fixed");
     assert.equal(r.status, 0, r.stderr);
-    const i = p.read().items.m1;
-    assert.equal(i.station, "ci-fix");
-    assert.deepEqual(i.waiting.issues, [300]);
-    // Main is mended: the next fixed is compared with main's new commit.
+    assert.equal(alsoOnMain(p.read().items.m1)[0].issue, 300);
+    // Main is mended: a later fixed (the item sent back to ci-fix) is compared with main's new
+    // commit.
     p.fail(p.root, "clock drifts", false);
     p.git(p.root, "push", "-q", "origin", "main");
-    const resolved = p.factory("m1", "resolve", "--detail", "main mended");
-    assert.equal(resolved.status, 0, resolved.stdout + resolved.stderr);
+    const back = JSON.parse(
+      readFileSync(join(p.base, "state", "state.json"), "utf8"),
+    );
+    back.items.m1.station = "ci-fix";
+    writeFileSync(join(p.base, "state", "state.json"), JSON.stringify(back));
     const again = p.factory("m1", "fixed");
     assert.notEqual(again.status, 0);
     assert.match(again.stderr, /failing:\nnot ok 1 - clock drifts/);

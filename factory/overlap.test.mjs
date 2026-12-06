@@ -129,7 +129,7 @@ test("it is added when the body names the issue, the item is finished, or it isn
     const p = setup(issue(body, labels), { i49: item(49, OLD, station) });
     const r = p.add(...args);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^i96 /);
+    assert.match(r.stdout, /^added i96 as (factory|change)\n^i96 /m);
     assert.ok(p.state().items.i96);
   }
 });
