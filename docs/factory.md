@@ -332,4 +332,4 @@ The webhook subscribes to `workflow_run`, `pull_request` and `push` only: one CI
 
 ## Limits
 
-20 factories a workspace; 100 sessions a factory, a session snapshot of at most 20 MB, a relay message of at most 900 KB, a reply of at most 20,000 characters; a snapshot of at most 1.9 MB; 5,000 unacknowledged events a factory (past that, the oldest GitHub events go); 200 comments a gate; files of at most 25 MB, 1,000 a factory and 2 GB a workspace. Files the snapshot no longer uses are deleted an hour after upload. See [billing.md](billing.md) for what they cost.
+50 factories a workspace; 100 sessions a factory, a session snapshot of at most 20 MB, a relay message of at most 900 KB, a reply of at most 20,000 characters; a snapshot of at most 1.9 MB; 5,000 unacknowledged events a factory (past that, the oldest GitHub events go); 200 comments a gate; files of at most 25 MB, 1,000 a factory and 2 GB a workspace. Files the snapshot no longer uses are deleted an hour after upload. See [billing.md](billing.md) for what they cost.
