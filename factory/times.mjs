@@ -206,7 +206,8 @@ export function stationTimes(
     let cls = h.class ?? "product";
     let to = end;
     for (const n of history.slice(i + 1)) {
-      if (n.event === "reclass") {
+      if (["repair", "repair-failed"].includes(n.event)) continue;
+      if (["reclass", "escalate"].includes(n.event)) {
         if (n.class) cls = n.class;
         continue;
       }

@@ -352,7 +352,8 @@ The project's role briefs are Markdown files in `docs.roles`, one per role, and 
 session's prompt after the engine's own lines (what the item is, where to read the rules, the
 project's commands, why it was called, and the role's digest of this README, "Sessions"):
 `contract.md`, `designer.md`, `builder.md`,
-`verifier.md`, `design.md`, `ci-fixer.md`, `retro.md`, and `coordinator.md` for the bot. Each
+`verifier.md`, `design.md`, `ci-fixer.md`, `retro.md`, `repair.md` (the repair of a factory
+hold, "Holds"), and `coordinator.md` for the bot. Each
 tells its role how to do its station in this project, and ends with the event the station sends
 (the table under "Stations"). A missing brief leaves only the engine's lines.
 
@@ -728,6 +729,38 @@ The owner should only ever be asked a product choice. So every hold is classed w
 - **`product`: a real choice for the owner.** Raised by `blocked --class product`, and the mockup
   and walkthrough gates. The owner decides in kim, through the decision gate (`decisionOptions`).
 
+**A repair session takes each factory hold the engine can't clear** (issue #270, `repairHolds`
+in `cmd-heartbeat.mjs`). At each `reconcile`, after the engine's own repair (the resolve of a hold
+whose fix issues all closed, whose history entry carries `by: "engine"`), every open item still
+held with class `factory` gets a repair session, unless one is open for it or two repairs of its
+hold failed. Product and spec holds never get one.
+
+- **Its launch** (`launchRepair` in `launch.mjs`) is a station session's: the item's live
+  sessions stop, the guard is written for the role `repair`, the launch is recorded (role `repair`,
+  the item's station), and `orca agent launch` starts it in the item's workspace on
+  `models.roles.repair` (default `sonnet`). Its prompt (`repairPrompt` in `prompts.mjs`) starts
+  "You are the repair for factory item <id>: <title>.", then the hold's report (reason, detail,
+  prevent, fix issues), the reports of the repairs that failed on the hold before, the digest
+  (`digests/repair.md`) and the project's `repair.md`. The item's history gets
+  `{ event: "repair", try: <n> }` (n counts the item's repairs) before the session starts, so the
+  stand-in starts it as the repair's.
+- **While it is open** (from its launch to its report; `repairState` in `machine.mjs`),
+  `role(item)` is `repair`, whatever the station: the guard closes the factory's home to it (even
+  at the contract station), it may run only `factory event`, `status` and `where`, and send only
+  `resolve`, `repair-failed` and `escalate` (`ROLE_EVENTS.repair`). No second repair launches, and
+  the sweep keeps its session.
+- **`resolve --detail "<what it did>"`** clears the hold, as any resolve, with `by: "repair"` on
+  its history entry, and the station's session runs again (unless `--no-launch`).
+- **`repair-failed --detail "<report>"`** leaves the hold; the next beat launches the second
+  repair. A repair whose session is no longer live, more than 10 minutes after its launch, and
+  that never reported, fails with "the repair session ended without a report"; one whose launch
+  throws fails with the error.
+- **`escalate --detail "<the question>"`** reclasses the hold `product`, with the question in its
+  history entry: the owner's decision gate opens and `factory status` shows it. No repair launches
+  for it again.
+- **After two failed repairs** of the same hold, the engine escalates it itself (`by: "engine"`),
+  its detail carrying every failed repair's report. A new hold starts its tries afresh.
+
 Around the classes:
 
 - **Only product holds reach the owner.** A factory or spec hold opens no decision gate (one
@@ -747,7 +780,8 @@ this>"`, kept on the hold (`waiting.prevent`) and its history entry.
   of the same fix issues, and unbuilt stage steps whose Needs name the held step (or its whole
   stage). `factory status` and kim's snapshot (`waiting.behind`) list them; the rest of the line
   keeps moving.
-- **Measures** count holds per station and class, and returns per station ("Measures").
+- **Measures** count holds per station and class, how they ended (`holds.repaired`), and returns
+  per station ("Measures").
 - **Open PRs on the item's files** (issue #36, `open-prs.mjs`). When `built` or `fixed` brings an
   item to verify, after the project's checks pass, the factory reads the item's changed files
   (`git diff --name-only origin/<main>...HEAD` in its workspace, no fetch), the other open PRs
@@ -1333,7 +1367,10 @@ no part of how long it took (its `finishedAt` in kim is its merge, too).
 - **Main health:** the share of recent CI runs on the main branch that are green (`ci.workflow`).
 - **Holds and returns:** every item's holds, per station and class, and its returns, per station
   (over every item in the state, since a held item isn't merged), so changes to the factory can be
-  judged by them.
+  judged by them. How holds ended (`holds.repaired` in `--json`, `{ engine, repair, owner }`, and
+  the line `repaired <n> by the engine · <n> by a repair · <n> by the owner`): a `resolve` by the
+  engine (a fix issue closed), a `resolve` by a repair session, and a product hold the owner
+  answered (its ending entry has `answerMs`).
 - **Scenarios wrong:** each built item's `scenarios-wrong` events, a hold past the limit included,
   and who raised each (`verifier`, `ci-fixer`, `engine` for the engine's own scenario run, or
   `unknown`), most first (`scenariosWrong` in `--json`), so a contract that writes scenarios wrong
@@ -1458,7 +1495,8 @@ half of it the owner's own setup):
 - **Compacted at about 150k tokens** (`--autocompact 185k`, less Claude Code's 33k buffer), not
   the model's 1M window. The builder keeps `notes.md` in its workspace (the plan, the files
   touched, what's left, how to run the checks), which git ignores in every workspace.
-- **Short stations cache for five minutes.** The verifier, the design check, the CI fixer and the
+- **Short stations cache for five minutes.** The verifier, the design check, the CI fixer, the
+  repair and the
   retro write the prompt cache with a 5-minute TTL (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`), not the
   subscription's hour, which costs more to write.
 - **Effort per role** (`models.effort`): the CI fixer, the retro and the re-verify run low.

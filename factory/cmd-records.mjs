@@ -227,6 +227,7 @@ holds ${m.holds.total} (${HOLD_CLASSES.map((c) => `${m.holds.byClass[c] ?? 0} ${
             .join(", ")}`,
       )
       .join("")}
+repaired ${m.holds.repaired.engine} by the engine · ${m.holds.repaired.repair} by a repair · ${m.holds.repaired.owner} by the owner
 returns ${m.returns.total}${Object.entries(m.returns.byStation)
       .map(([st, n]) => `\n  ${st.padEnd(12)} ${n}`)
       .join("")}

@@ -280,9 +280,11 @@ export const itemCommands = {
         // the item is and what that station expects.
         const sentAt = Object.entries(ROLE_EVENTS)
           .filter(([, evs]) => evs.includes(type) && type !== "blocked")
-          .map(([k]) => STATION_OF[k]);
+          .map(([k]) => STATION_OF[k])
+          .filter(Boolean);
+        // A repair's events aren't a station's: its refusal is its own list alone.
         const elsewhere =
-          caller.id === id && sentAt.length
+          caller.id === id && sentAt.length && r !== "repair"
             ? ` (${id} is at ${caller.station}; ${type} is sent at ${sentAt.join(" or ")})`
             : "";
         throw new TransitionError(
@@ -733,7 +735,9 @@ export const itemCommands = {
         by:
           type === "resolve"
             ? caller
-              ? null
+              ? role(caller) === "repair"
+                ? "repair"
+                : null
               : "coordinator"
             : type !== "scenarios-wrong"
               ? null

@@ -19,7 +19,12 @@ import {
 import { wakeForBeat } from "./chat-events.mjs";
 import { closeGate } from "./gates.mjs";
 import { applyEvents, kimSnapshot, pushKim, syncDecisions } from "./floor.mjs";
-import { launch, stopItemSessions, sweepSessions } from "./launch.mjs";
+import {
+  launch,
+  launchRepair,
+  stopItemSessions,
+  sweepSessions,
+} from "./launch.mjs";
 import {
   budgetHold,
   launchMoved,
@@ -28,7 +33,13 @@ import {
   print,
   waitForRoom,
 } from "./line.mjs";
-import { apply, closeComment, isOffFeed, role } from "./machine.mjs";
+import {
+  apply,
+  closeComment,
+  isOffFeed,
+  repairState,
+  role,
+} from "./machine.mjs";
 import { readMain, runQueue, wakeMainRed } from "./merge-queue.mjs";
 import {
   dropIfClosed,
@@ -49,6 +60,73 @@ import {
   showFinding,
 } from "./doctor.mjs";
 import { launchRetro } from "./launch.mjs";
+
+// The repairs of factory holds (README.md, "Holds"), at each reconcile after the engine's own
+// repairs (`skip`: the items those resolved). An open repair whose session is no longer live,
+// launched more than REPAIR_GRACE ago, and not reported, has failed ("the repair session ended
+// without a report"). Then each open item held as a factory problem, with no open repair: after
+// two failed repairs on its hold, the engine escalates it to the owner (class product) with every
+// report; otherwise a repair launches (launch.mjs, launchRepair), outside the lock. Holds of class
+// product or spec are never touched, nor an escalated one.
+export const REPAIR_GRACE = 10 * 60_000;
+export const REPAIR_TRIES = 2;
+export const NO_REPORT = "the repair session ended without a report";
+export function repairHolds(
+  skip = new Set(),
+  { relaunch = launchRepair } = {},
+) {
+  const factoryHeld = (i) =>
+    i.waiting?.class === "factory" && !skip.has(i.id) && !!i.worktree;
+  for (const item of open(peek()).filter(factoryHeld)) {
+    const { open: was } = repairState(item);
+    if (!was) continue;
+    if (Date.now() - Date.parse(was.at) <= REPAIR_GRACE) continue;
+    const live = readRecords(shared(), item.id).some(
+      (rec) => rec.role === "repair" && isLive(rec),
+    );
+    if (live) continue;
+    update((d) => {
+      const now = d.items?.[item.id];
+      if (now && repairState(now).open?.at === was.at)
+        d.items[item.id] = apply(now, {
+          type: "repair-failed",
+          detail: NO_REPORT,
+          by: "engine",
+        });
+    });
+    console.log(`${item.id}: its repair (try ${was.try}) ${NO_REPORT}`);
+  }
+  for (const item of open(peek()).filter(factoryHeld)) {
+    const r = repairState(item);
+    if (r.open || r.escalated) continue;
+    if (r.failed.length >= REPAIR_TRIES) {
+      const detail = [
+        `The factory couldn't repair this hold: ${r.failed.length} repairs failed. What should happen next?`,
+        ...r.failed.map((x, k) => `Repair ${k + 1}: ${x}`),
+      ].join("\n\n");
+      const next = update((d) => {
+        const now = d.items?.[item.id];
+        if (!now || now.waiting?.class !== "factory") return null;
+        d.items[item.id] = apply(now, {
+          type: "escalate",
+          detail,
+          by: "engine",
+        });
+        return d.items[item.id];
+      });
+      if (next) console.log(print(next));
+      continue;
+    }
+    if (sessionBar()) continue;
+    try {
+      relaunch(item);
+    } catch (err) {
+      console.error(
+        `(couldn't launch ${item.id}'s repair: ${String(err.message).split("\n")[0]})`,
+      );
+    }
+  }
+}
 
 // An open item at a station whose role has a session, not held, with no live session of that
 // role, has lost its session (i185: a session stopped, or was never started, and nothing said so):
@@ -532,6 +610,7 @@ export const heartbeatCommands = {
       s.items[item.id] = apply(item, {
         type: "resolve",
         fix: true,
+        by: "engine",
         detail: `The factory fix it waited on is in (${list} closed): the ${item.station} station runs again.`,
       });
       again.add(item.id);
@@ -565,6 +644,9 @@ export const heartbeatCommands = {
     // An item that moved to a station with a session (a CI fix, a build after the owner's
     // comments), or whose factory fix merged, gets its session, as `event` does.
     launchMoved(s, before, again);
+    // A factory hold the engine couldn't clear gets a repair session, two at most (README.md,
+    // "Holds").
+    repairHolds(again);
     // Those just moved or launched are left to the next beat; every other item at a station with
     // a session must have one.
     holdSessionless(
