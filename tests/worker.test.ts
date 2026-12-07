@@ -2272,9 +2272,8 @@ describe("embed links through the Worker", () => {
     const page = await call(`/e/${embedToken}`);
     expect(page.status).toBe(200);
     expect(await page.text()).toBe("asset /index.html");
-    expect(page.headers.get("content-security-policy")).toBe(
-      "frame-ancestors *",
-    );
+    // No frame-ancestors: "*" would refuse a sandboxed or app-scheme parent.
+    expect(page.headers.get("content-security-policy")).toBeNull();
     // The signed-in page keeps its headers.
     const own = await call(`/s/${session.token}`, { cookie: ann });
     expect(own.headers.get("content-security-policy")).toBeNull();
@@ -2301,7 +2300,7 @@ describe("embed links through the Worker", () => {
     });
     expect(mockup.status).toBe(200);
     expect(mockup.headers.get("content-security-policy")).toBe(
-      "sandbox allow-scripts; frame-ancestors *",
+      "sandbox allow-scripts",
     );
     // Owner-only routes under the embed are refused by the hub; the rest of
     // the site still needs a sign-in, and a forged header changes nothing.
@@ -2335,9 +2334,7 @@ describe("embed links through the Worker", () => {
     expect(kv.data.has(entry[0])).toBe(false);
     const page = await call(`/e/${embedToken}`);
     expect(page.status).toBe(404);
-    expect(page.headers.get("content-security-policy")).toBe(
-      "frame-ancestors *",
-    );
+    expect(page.headers.get("content-security-policy")).toBeNull();
     // Another isolate's cached entry still reaches the hub, which says no.
     kv.data.set(entry[0], entry[1]);
     const later = Date.now() + 31_000;
