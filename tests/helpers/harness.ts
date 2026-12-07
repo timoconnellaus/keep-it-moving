@@ -4,6 +4,7 @@ import {
   type AgentWatch,
   type BrowserSockets,
   type PushSender,
+  type WakeOptions,
 } from "../../src/server/hub.js";
 import { InterviewStore } from "../../src/server/store.js";
 import { nodeSql } from "./nodeSql.js";
@@ -21,6 +22,7 @@ export function hubHarness(
     path?: string;
     sockets?: BrowserSockets;
     push?: { publicKey: string; send: PushSender };
+    wake?: WakeOptions;
   } = {},
 ) {
   const sql = nodeSql(options.path);
@@ -34,6 +36,7 @@ export function hubHarness(
     sql,
     baseUrl: "https://interviewer.test",
     push: options.push,
+    wake: options.wake,
     agentSockets: agents,
     inboxSockets: inbox,
     // One hub stands in for the assignee's too: the ping reaches its own sockets.

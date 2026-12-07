@@ -22,6 +22,16 @@ import {
   opensAsPage,
   renderArtifact,
 } from "./artifactView.js";
+import {
+  EMBED_HEADER,
+  embedComment,
+  embedStore,
+  fireTarget,
+  httpUrl,
+  multicaApi,
+  type Activity,
+  type WakeTarget,
+} from "./embeds.js";
 import { agentKeys, VIA_KEY_HEADER } from "./keys.js";
 import {
   ASSIGN_ROUTE,
@@ -67,6 +77,8 @@ export interface BrowserSockets {
   sendAll(data: string): void;
   /** A deleted interview ends its pages' sockets, the assignee's too. */
   closeSession?(sessionId: string): void;
+  /** A revoked or replaced embed link ends the frames open on it. */
+  closeEmbeds?(sessionId: string): void;
 }
 
 /**
@@ -126,6 +138,20 @@ export interface HubOptions {
    * an interview sent to them changed; they come and take the changes.
    */
   pingInbox?: ((assignee: string, token: string) => void) | undefined;
+  /** Wake targets: what they send with, and the Multica connection's key. */
+  wake?: WakeOptions | undefined;
+}
+
+export interface WakeOptions {
+  /**
+   * The Worker secret the Multica token is sealed under; without it the
+   * Multica connection is unavailable.
+   */
+  secretKey?: string | undefined;
+  /** Outgoing requests: webhooks and Multica's API. */
+  fetch?: typeof fetch | undefined;
+  /** Keeps the object running until a wake has gone out. */
+  waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
 }
 
 /** Hibernating sockets for `kim inbox wait`; each hears which interview changed. */
@@ -152,6 +178,13 @@ const DELETED = { type: "deleted", message: "Session not found" };
 /** The interview API: agent routes under /api/sessions, browser routes under /api/browser/:token. */
 export function createHub(options: HubOptions) {
   const { store, baseUrl, sockets, agentSockets } = options;
+  const embeds = embedStore(options.sql);
+  const secretKey = options.wake?.secretKey || null;
+  const outgoing: typeof fetch = (input, init) =>
+    (options.wake?.fetch ?? fetch)(input, init);
+  /** The Multica connection, opened with the Worker secret. */
+  const multicaAccount = () =>
+    secretKey ? embeds.multica(secretKey) : Promise.resolve(null);
   // Older CLIs' long-polls, held in memory for as long as the request runs.
   const watchers = new Map<string, Watcher>();
   // `kim wait` runs once per batch, so an agent counts as watching for a
@@ -186,6 +219,36 @@ export function createHub(options: HubOptions) {
         return [];
       }
     });
+  };
+  /**
+   * The user did something and no agent is waiting on the interview: tell
+   * its wake targets, each at most every two minutes, so the agent comes
+   * back. Nothing goes out while an agent is connected.
+   */
+  const wakeTargets = (event: InterviewEvent) => {
+    const id = event.sessionId;
+    if (watching(id) || !store.hasSession(id)) return;
+    const session = store.getSession(id, baseUrl);
+    if (session.status !== "active") return;
+    const due = embeds.takeDue(id);
+    if (!due.length) return;
+    const activity: Activity = {
+      sessionId: id,
+      url: session.url,
+      kind: event.type === "chat.message" ? "message" : "answer",
+      answers: store
+        .undeliveredEvents(id)
+        .filter((item) => item.type.startsWith("answer.")).length,
+    };
+    const sending = Promise.all(
+      due.map((target) =>
+        fireTarget(target, activity, {
+          fetch: outgoing,
+          multica: multicaAccount,
+        }),
+      ),
+    );
+    options.wake?.waitUntil?.(sending);
   };
   /** A newer watcher takes over: whatever held the interview ends. */
   const replaceWatchers = (id: string) => {
@@ -445,6 +508,7 @@ export function createHub(options: HubOptions) {
       if (assigned) options.pingInbox(assigned.assignee, assigned.token);
     }
     later(() => {
+      if (USER_EVENTS.has(event.type)) wakeTargets(event);
       const watcher = watchers.get(event.sessionId);
       if (watcher?.write(event)) store.markDelivered(event.sessionId, event.id);
       deliverToSockets(event);
@@ -502,6 +566,19 @@ export function createHub(options: HubOptions) {
     const token = respondentToken(c.req.method, c.req.path);
     if (!token || !respondentMayUse(token, respondent))
       return c.json({ error: "Not shared with you" }, 403);
+    await next();
+  });
+
+  // An embed link reaches one interview's page routes, by the token the
+  // Worker found it under, and only while the link is still the one the
+  // interview has: revoking it locks the frame out at once.
+  app.use("*", async (c, next) => {
+    const embed = c.req.header(EMBED_HEADER);
+    if (embed === undefined) return next();
+    const token = embedRouteToken(c.req.method, c.req.path);
+    const id = token ? store.sessionIdForToken(token) : null;
+    if (!id || !(await embeds.opens(id, embed)))
+      return c.json({ error: "This embed link no longer works" }, 403);
     await next();
   });
 
@@ -655,16 +732,132 @@ export function createHub(options: HubOptions) {
       c.req.param("id"),
       baseUrl,
     );
+    const embedHash = embeds.hashOf(id);
     store.deleteSession(id);
+    embeds.forget(id);
     sockets.closeSession?.(id);
     for (const socket of agentSockets?.list(id) ?? [])
       endSocket(socket, DELETED, AGENT_CLOSE.deleted);
     // The Worker forgets the share when there was one.
-    return c.json({ ok: true, id, title, token, assignee });
+    return c.json({ ok: true, id, title, token, assignee, embedHash });
   });
   app.post("/api/sessions/:id/assign", async (c) =>
     c.json(assign(c, c.req.param("id"), await body(c))),
   );
+
+  // Embed links: a new one (any old one stops working), whether there is
+  // one and what it wakes, and revoking it. The Worker keeps its directory
+  // of embed tokens in step with these replies.
+  app.post("/api/sessions/:id/embed", async (c) => {
+    const id = c.req.param("id");
+    const session = store.getSession(id, baseUrl);
+    if (session.kid)
+      return c.json(
+        {
+          error:
+            "An end-to-end encrypted interview can't be embedded: the embed page has no key to open it",
+          code: "encrypted",
+        },
+        400,
+      );
+    if (session.status !== "active") throw new Error("Session is stopped");
+    const minted = await embeds.mint(id);
+    if (minted.replaced) sockets.closeEmbeds?.(id);
+    return c.json({
+      id,
+      token: session.token,
+      embedToken: minted.token,
+      embedUrl: `${baseUrl}/e/${minted.token}`,
+      replacedHash: minted.replaced,
+    });
+  });
+  app.get("/api/sessions/:id/embed", (c) => {
+    const id = c.req.param("id");
+    store.getSession(id, baseUrl);
+    return c.json({
+      id,
+      ...embeds.status(id),
+      targets: embeds.targets(id).map(targetView),
+    });
+  });
+  app.delete("/api/sessions/:id/embed", (c) => {
+    const id = c.req.param("id");
+    store.getSession(id, baseUrl);
+    const hash = embeds.revoke(id);
+    if (hash) sockets.closeEmbeds?.(id);
+    return c.json({ id, revoked: Boolean(hash), hash });
+  });
+  // Wake targets: a signed webhook, or a Multica issue, where a reply goes
+  // under the embed comment (posted here, as the user, unless named).
+  app.post("/api/sessions/:id/wake", async (c) => {
+    const id = c.req.param("id");
+    const session = store.getSession(id, baseUrl);
+    const input = await body(c);
+    if (input.kind === "webhook") {
+      const target = embeds.addWebhook(id, String(input.url ?? ""));
+      // The secret is shown once, to check the signature with.
+      return c.json({
+        target: targetView(target),
+        secret: (target.config as { secret: string }).secret,
+      });
+    }
+    if (input.kind !== "multica")
+      throw new Error('A wake target is "webhook" or "multica"');
+    if (!secretKey)
+      return c.json(
+        { error: "Multica isn't available on this deployment" },
+        503,
+      );
+    const account = await multicaAccount();
+    if (!account)
+      return c.json(
+        {
+          error: `Connect Multica first: open ${baseUrl}, then your account menu, then Multica`,
+          code: "multica_not_connected",
+        },
+        400,
+      );
+    const issue = String(input.issue ?? "").trim();
+    if (!issue) throw new Error("Name the Multica issue (COS-7, or its id)");
+    const workspaceId = String(
+      input.workspaceId || account.workspaceId || "",
+    ).trim();
+    if (!workspaceId)
+      throw new Error(
+        "Name the Multica workspace (--multica-workspace, or MULTICA_WORKSPACE_ID)",
+      );
+    const api = multicaApi(account, outgoing);
+    const issueId = String((await api.issue(workspaceId, issue)).id ?? "");
+    if (!issueId) throw new Error(`Multica has no issue ${issue}`);
+    let commentId =
+      typeof input.commentId === "string" ? input.commentId.trim() : "";
+    if (!commentId) {
+      const embedToken =
+        typeof input.embedToken === "string" ? input.embedToken : "";
+      const framed = embedToken && (await embeds.opens(id, embedToken));
+      commentId = await api.comment(
+        workspaceId,
+        issueId,
+        framed
+          ? embedComment(session.title, `${baseUrl}/e/${embedToken}`)
+          : `Interview: ${session.title}. Open it: ${session.url}`,
+      );
+    }
+    const target = embeds.addTarget(id, "multica", {
+      issue,
+      issueId,
+      workspaceId,
+      commentId,
+    });
+    return c.json({ target: targetView(target), issueId, commentId });
+  });
+  app.delete("/api/sessions/:id/wake/:targetId", (c) => {
+    const id = c.req.param("id");
+    store.getSession(id, baseUrl);
+    if (!embeds.removeTarget(id, c.req.param("targetId")))
+      throw new Error("Wake target not found");
+    return c.json({ ok: true });
+  });
 
   app.post("/api/sessions/:id/questions", async (c) => {
     const input = (await c.req.json()) as { questions?: unknown[] } | unknown[];
@@ -994,6 +1187,42 @@ export function createHub(options: HubOptions) {
     store.resetAccountKey();
     return c.json({ ok: true });
   });
+  // The Multica connection wake targets reply with: a server and a
+  // personal access token, kept sealed; the page never gets the token back.
+  const multicaSettings = () => ({
+    available: Boolean(secretKey),
+    account: embeds.multicaSummary(),
+  });
+  app.get("/api/browser/account/multica", (c) => c.json(multicaSettings()));
+  app.put("/api/browser/account/multica", async (c) => {
+    if (!secretKey)
+      return c.json(
+        { error: "Multica isn't available on this deployment" },
+        503,
+      );
+    const input = await body(c);
+    const serverUrl = httpUrl(input.serverUrl, "The server URL");
+    const token =
+      String(input.token ?? "").trim() || (await multicaAccount())?.token || "";
+    if (!token) throw new Error("Paste a Multica personal access token");
+    const workspaceId = String(input.workspaceId ?? "").trim() || null;
+    await embeds.setMultica(secretKey, { serverUrl, token, workspaceId });
+    return c.json(multicaSettings());
+  });
+  app.delete("/api/browser/account/multica", (c) => {
+    embeds.clearMultica();
+    return c.json(multicaSettings());
+  });
+  app.post("/api/browser/account/multica/test", async (c) => {
+    const account = await multicaAccount();
+    if (!account) throw new Error("Save the Multica connection first");
+    if (!account.workspaceId)
+      throw new Error("Add a workspace id to test the connection with");
+    const workspace = await multicaApi(account, outgoing).workspace(
+      account.workspaceId,
+    );
+    return c.json({ ok: true, workspace: String(workspace.name ?? "") });
+  });
   app.get("/api/browser/pubkeys", (c) => c.json(ownPublicKeys()));
   app.get("/api/browser/grants", (c) => c.json(grantsByKid(c)));
   // The rest are addressed by the session's secret token.
@@ -1303,6 +1532,11 @@ export function createHub(options: HubOptions) {
     stateMessage,
     tokenSession,
     respondentMayUse,
+    /** Whether an embed token opens the interview with this browser token. */
+    embedMayUse: async (token: string, embed: string) => {
+      const id = store.sessionIdForToken(token);
+      return Boolean(id) && (await embeds.opens(id!, embed));
+    },
     /** The alarm went off: settle agent sockets whose time has come. */
     wake,
     agentSocketClosed,
@@ -1402,6 +1636,39 @@ const RESPONDENT_ALLOWED: Array<[method: string, path: RegExp]> = [
   ["PUT", /^\/api\/inbox\/([^/]+)\/questions\/[^/]+\/draft$/],
   ["DELETE", /^\/api\/inbox\/([^/]+)\/questions\/[^/]+\/draft$/],
 ];
+
+/**
+ * The routes an embedded interview page uses: the owner's page, less what
+ * needs a sign-in (assigning, encryption, drafts, which are the assignee's).
+ */
+const EMBED_ALLOWED: Array<[method: string, path: RegExp]> = [
+  ["GET", /^\/api\/browser\/([^/]+)\/(session|artifacts\/[^/]+\/view)$/],
+  [
+    "POST",
+    /^\/api\/browser\/([^/]+)\/(questions\/[^/]+\/answer|chat|stage|stage\/visibility|frames\/[^/]+\/position)$/,
+  ],
+];
+
+function embedRouteToken(method: string, path: string): string | null {
+  for (const [allowed, pattern] of EMBED_ALLOWED) {
+    const match = method.toUpperCase() === allowed && pattern.exec(path);
+    if (match) return match[1]!;
+  }
+  return null;
+}
+
+/** A wake target as the CLI shows it: never a webhook's secret. */
+function targetView(target: WakeTarget) {
+  const config = { ...target.config } as Record<string, unknown>;
+  delete config.secret;
+  return {
+    id: target.id,
+    kind: target.kind,
+    config,
+    lastFiredAt: target.lastFiredAt,
+    createdAt: target.createdAt,
+  };
+}
 
 /** The token a respondent's request is for, or null when it may not make it. */
 function respondentToken(method: string, path: string): string | null {
