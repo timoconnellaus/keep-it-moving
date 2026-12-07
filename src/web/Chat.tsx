@@ -6,6 +6,7 @@ import { readLabel, useAgentConnected, useNow } from "./presence.js";
 import remarkGfm from "remark-gfm";
 import type {
   ChatMessageView,
+  PinState,
   PinView,
   SessionView,
 } from "../shared/schema.js";
@@ -199,6 +200,26 @@ export function Chat({
               message={message}
               about={message.questionId ? numbered(message.questionId) : null}
               pinned={message.pin ? titled(message.pin) : null}
+              onPinState={
+                active && message.pin
+                  ? async (state) => {
+                      const response = await fetch(
+                        `/api/browser/${token}/pins/${message.id}/state`,
+                        {
+                          method: "POST",
+                          headers: { "content-type": "application/json" },
+                          body: JSON.stringify({ state }),
+                        },
+                      );
+                      if (response.ok) await onSent();
+                      else
+                        setError(
+                          ((await response.json()) as { error?: string })
+                            .error ?? "Could not change the pin",
+                        );
+                    }
+                  : null
+              }
               quoted={
                 message.replyTo &&
                 message.replyTo !== previousUser(session.chat, message)?.id
@@ -312,17 +333,28 @@ export function Chat({
   );
 }
 
+/** What each pin state reads as, beside the pin. */
+const PIN_STATE_LABELS: Record<PinState, string> = {
+  open: "",
+  seen: "Agent is on it",
+  fixed: "Fixed, check it",
+  closed: "Done",
+};
+
 function Message({
   message,
   about,
   pinned,
   quoted,
+  onPinState,
 }: {
   message: ChatMessageView;
   about: { number: number; prompt: string } | null;
   /** The title of the artifact the message's pin is on. */
   pinned: string | null;
   quoted: ChatMessageView | undefined;
+  /** Closes or reopens the message's pin; null when it can't change. */
+  onPinState: ((state: PinState) => Promise<void>) | null;
 }) {
   const now = useNow();
   if (message.author === "user")
@@ -348,6 +380,12 @@ function Message({
           </span>
         )}
         <p>{message.text}</p>
+        {message.pin && (
+          <PinStateRow
+            state={message.pin.state ?? "open"}
+            onChange={onPinState}
+          />
+        )}
         {message.deliveredAt && (
           <span className="read-receipt" title={message.deliveredAt}>
             ✓ {readLabel(message.deliveredAt, now)}
@@ -373,6 +411,52 @@ function Message({
             : message.text}
         </Markdown>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Where a pin is in the review loop, and the user's part in it: close a
+ * pin once it's right, or reopen it if it isn't.
+ */
+function PinStateRow({
+  state,
+  onChange,
+}: {
+  state: PinState;
+  onChange: ((state: PinState) => Promise<void>) | null;
+}) {
+  const [busy, setBusy] = useState(false);
+  const change = (next: PinState) => {
+    if (!onChange || busy) return;
+    setBusy(true);
+    void onChange(next).finally(() => setBusy(false));
+  };
+  return (
+    <div className={`pin-state pin-state-${state}`}>
+      {PIN_STATE_LABELS[state] && (
+        <span className="pin-state-label">{PIN_STATE_LABELS[state]}</span>
+      )}
+      {onChange && state !== "closed" && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => change("closed")}
+          title="It's right now: close the pin"
+        >
+          ✓ Close
+        </button>
+      )}
+      {onChange && (state === "fixed" || state === "closed") && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => change("open")}
+          title="It still isn't right: send it back to the agent"
+        >
+          Reopen
+        </button>
+      )}
     </div>
   );
 }

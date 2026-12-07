@@ -7,6 +7,7 @@ import {
   render,
   screen,
   fireEvent,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { App } from "../src/web/App.js";
@@ -640,7 +641,7 @@ describe("questionnaire UI seam", () => {
         );
       }
     }
-    const latestObserver = () => FakeObserver.instances.at(-1)!;
+    const latestObserver = () => FakeObserver.instances.at(-1);
     beforeEach(() => {
       FakeObserver.instances.length = 0;
       vi.stubGlobal("IntersectionObserver", FakeObserver);
@@ -668,21 +669,22 @@ describe("questionnaire UI seam", () => {
       threeQuestions();
       render(<App />);
       await screen.findByText("Question q3");
-      expect(latestObserver().targets).toHaveLength(2);
+      // MoreBelow creates its watcher in an effect, which can run after the cards.
+      await waitFor(() => expect(latestObserver()?.targets).toHaveLength(2));
       expect(
         screen.queryByText(/more questions? below/),
       ).not.toBeInTheDocument();
 
-      act(() => latestObserver().report(true));
+      act(() => latestObserver()!.report(true));
       const pill = screen.getByRole("button", {
         name: "↓ 2 more questions below",
       });
       const scrollIntoView = vi.fn();
-      latestObserver().targets[0]!.scrollIntoView = scrollIntoView;
+      latestObserver()!.targets[0]!.scrollIntoView = scrollIntoView;
       fireEvent.click(pill);
       expect(scrollIntoView).toHaveBeenCalled();
 
-      act(() => latestObserver().report(false));
+      act(() => latestObserver()!.report(false));
       expect(
         screen.queryByText(/more questions? below/),
       ).not.toBeInTheDocument();

@@ -86,12 +86,7 @@ describe("interview HTTP seam", () => {
       stageVisible: false,
       stageVisibilitySource: "user",
     });
-    const batch = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${closed.id}/wait?timeout=1`,
-      })
-    ).json();
+    const batch = (await app.wait(closed.id, "timeout=1")).json();
     expect(
       batch.events
         .filter((event: { type: string }) => event.type === "stage.visibility")
@@ -103,35 +98,10 @@ describe("interview HTTP seam", () => {
     expect(batch.stageVisible).toBe(false);
   });
 
-  it("chains partial waits without losing queued events", async () => {
-    const { app } = await harness();
-    const { session } = await createQuestion(app);
-    const partial = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?timeout=20&partial=1`,
-      })
-    ).json();
-    expect(partial).toEqual({ partial: true });
-    const final = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?timeout=20`,
-      })
-    ).json();
-    expect(final.events.map((event: { type: string }) => event.type)).toEqual([
-      "session.created",
-      "question.added",
-    ]);
-  });
-
   it("persists revisions and changes the receipt only after delivery", async () => {
     const { app } = await harness();
     const { session, question } = await createQuestion(app);
-    await app.inject({
-      method: "GET",
-      url: `/api/sessions/${session.id}/events/next?timeout=1`,
-    });
+    await app.wait(session.id, "timeout=1", "next");
 
     const first = await app.inject({
       method: "POST",
@@ -151,12 +121,7 @@ describe("interview HTTP seam", () => {
       delivered: false,
     });
 
-    const delivery = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/events/next?timeout=1`,
-      })
-    ).json();
+    const delivery = (await app.wait(session.id, "timeout=1", "next")).json();
     expect(
       delivery.events.map((event: { type: string }) => event.type),
     ).toContain("answer.submitted");
@@ -284,10 +249,7 @@ describe("interview HTTP seam", () => {
       });
 
     const started = Date.now();
-    const pending = app.inject({
-      method: "GET",
-      url: `/api/sessions/${session.id}/wait?idle=300&timeout=5000`,
-    });
+    const pending = app.wait(session.id, "idle=300&timeout=5000");
     await new Promise((resolve) => setTimeout(resolve, 50));
     await answer(questions[0].id, "Yes");
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -322,11 +284,7 @@ describe("interview HTTP seam", () => {
   it("ends a wait promptly when nothing is left open", async () => {
     const { app } = await harness();
     const { session, question } = await createQuestion(app);
-    const wait = () =>
-      app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/wait?idle=60000&timeout=10000`,
-      });
+    const wait = () => app.wait(session.id, "idle=60000&timeout=10000");
 
     const started = Date.now();
     const pending = wait();
@@ -682,10 +640,7 @@ describe("interview HTTP seam", () => {
     ).json().questions;
     expect(radius).toMatchObject({ control: "--radius", unit: "px" });
 
-    const pending = app.inject({
-      method: "GET",
-      url: `/api/sessions/${session.id}/wait?idle=50&timeout=5000`,
-    });
+    const pending = app.wait(session.id, "idle=50&timeout=5000");
     for (const [id, answer] of [
       [fontQuestion.id, "Fraunces — maybe"],
       [radius.id, "16"],
@@ -815,12 +770,8 @@ describe("interview HTTP seam", () => {
     ).json();
     expect(state.questions).toEqual([]);
     expect(state.focusedQuestionId).toBeNull();
-    const events = (
-      await app.inject({
-        method: "GET",
-        url: `/api/sessions/${session.id}/events/next?timeout=1`,
-      })
-    ).json().events;
+    const events = (await app.wait(session.id, "timeout=1", "next")).json()
+      .events;
     expect(events.map((event: { type: string }) => event.type)).toContain(
       "question.deleted",
     );

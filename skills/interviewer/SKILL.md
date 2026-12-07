@@ -152,6 +152,12 @@ The repo's `.kim/` folder holds what earlier interviews kept: `designs/`, `mocku
 - **Mockups that use it link it** (`<link rel="stylesheet" href="../design-system/tokens.css">`) and use `var(--…)`. In the interview they are drawn with its current tokens, and `kim design pull` brings the tokens along with such a mockup. The tokens stay out of sight until you change them: then they appear on the Design canvas with the change highlighted, and every mockup using them redraws. When the user asks for a visual change ("make it blue"), decide whether it's the brand (change the token) or one screen (change that mockup), and say which in your reply, e.g. "changed `--accent` in the design system, which affects 3 mockups".
 - **Stopping writes them.** Run `kim session stop` inside the repo: it writes the kept items to `.kim/`, each design with an `.svg` preview drawn in a Chrome, Edge or Chromium on this machine (without one, the design is written and `previewsFailed` says why), (pulled items to their own path, new ones under `designs/`, `mockups/` or `plans/`), for the user to commit with the code. If a file changed since you pulled it, nothing is written and the interview stays running. Merge the saved `ours`, `theirs` and `base` versions, run `kim design rebase <session> <artifact> --file <merged>`, tell the user what you merged (the canvas now compares with the repo's current version), and stop again.
 
+## Reviewing what you built
+
+A mockup shows a design before it is built. Once the app runs, have the user review the running app itself with the live-review skill (`kim review start`): they click through it at each width and pin comments to it, and each one reaches you with its source line and a screenshot.
+
+Comments pinned to an interview's mockups have a loop of their own: when you pick up a pin, run `kim pin seen <session-id> <n>`; once the change is in, run `kim pin fixed <session-id> <n>` and reply in the chat saying what you changed. The user then closes it or reopens it. `kim pin list <session-id>` shows every pin and its state.
+
 ## Watch and adapt
 
 In Claude Code and Codex, kim's hooks connect your session to its interview. kim installs them and keeps them current, unless the user ran `kim hooks uninstall`. A session can run several interviews at once: each one you start or resume joins the ones already live, and answers from any of them reach you. Each batch names its interview (`answers to interview <id>`), so act on it in that interview.
@@ -165,6 +171,7 @@ Act on a batch the same way however it reached you. It has been delivered, and t
 - `answers`: the latest answer to each question touched, with `acceptedDefault`. A false value means the user departed from your suggestion, so treat it as a signal to probe.
 - `events`: everything queued, including your own edits.
 - `openQuestions`: how many questions remain open.
+- `pins`: pinned comments the user closed (`state: "closed"`, done) or reopened (`state: "open"`, needs more work) since the last batch.
 - `messages`: what the user wrote in the interview's chat since the last batch, each with its `messageId`, `text`, and `about` (the question's id, number and prompt) when they asked about a specific question. A comment pinned on the canvas carries `pin`: its number, `artifactId` and `artifact` title, the `element` (its `data-name`, else a short description such as `button "Pay $48.00"`, with a `selector`), and where it is (`x`, `y` in the page's pixels at `width`). Change that element, and reply saying what you changed.
 - On an assigned interview, `answeredBy` on an answer and `from` on a message name the assignee who wrote it.
 

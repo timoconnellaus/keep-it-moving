@@ -48,6 +48,15 @@ import {
   setComp,
 } from "./plans.js";
 import { checkout, portal, stripeWebhook } from "./stripe.js";
+import {
+  getSnapshot,
+  isSnapshotRead,
+  isSnapshotUpload,
+  putSnapshot,
+} from "./snapshots.js";
+import { HOOK_MAX_BYTES } from "../server/factoryRoutes.js";
+import { githubEvent } from "../server/github.js";
+import { getBlob, isBlobRead, isBlobUpload, putBlob } from "./factoryBlobs.js";
 import { DESIGN_VIEWER_PATH } from "../server/designPage.js";
 import {
   linkedEmails,
@@ -56,12 +65,16 @@ import {
   unlinkAccount,
 } from "./links.js";
 import {
+  factoryIdIn,
+  factoryOwnerOf,
+  forgetFactoryOwner,
   forgetShare,
   interviewToken,
   maskEmail,
   ownerOf,
   profileName,
   recordAssignment,
+  recordFactoryOwner,
   recordOwner,
   shareFor,
   sharedWith,
@@ -85,6 +98,13 @@ const keyOwner = (hash: string) => `agent-key:${hash}`;
  * verdict, asked on every request, decides whether it still works.
  */
 const keyOwners = ttlCache<string | null>(5 * 60_000);
+
+/** Which user a factory's GitHub webhook address belongs to. */
+const hookOwner = (hookId: string) => `factory-hook:${hookId}`;
+const hookOwners = ttlCache<string | null>(5 * 60_000);
+const FACTORY_WEBHOOK = /^\/api\/sessions\/factories\/[^/]+\/webhook$/;
+const FACTORY = /^\/api\/sessions\/factories\/[^/]+$/;
+const HOOK_PATH = /^\/hooks\/github\/([A-Za-z0-9_-]{24})$/;
 
 const AGENT_ASSIGN = /^\/api\/sessions\/[^/]+\/assign$/;
 const AGENT_DELETE = /^\/api\/sessions\/(?!kim(?:\/|$))[^/]+$/;
@@ -168,6 +188,10 @@ const agentApi: ExportedHandler<Env> = {
     // Anyone's public keys, from the directory, not a hub.
     const keys = await pubkeys(request, env, email);
     if (keys) return keys;
+    // A session's transcript goes to the bucket, not through the hub.
+    if (isSnapshotUpload(path)) return putSnapshot(request, env, email);
+    // So does a factory's file: the hub only checks and records it.
+    if (isBlobUpload(request.method, path)) return putBlob(request, env, email);
     // Interviews sent to this user live in their senders' hubs.
     if (isInbox(path))
       return inbox(forwardable(request), env, email, props.via);
@@ -182,6 +206,25 @@ const agentApi: ExportedHandler<Env> = {
         forwarded,
       );
     const response = await toHub(env, email, forwarded);
+    if (
+      response.ok &&
+      request.method !== "GET" &&
+      (FACTORY_WEBHOOK.test(path) || FACTORY.test(path))
+    )
+      await trackHook(env, email, request.method, response);
+    // Remember whose a factory is, for its page opened from a linked account.
+    if (
+      response.ok &&
+      request.method === "POST" &&
+      path === "/api/sessions/factories"
+    ) {
+      const { id } = (await response.clone().json()) as { id?: string };
+      if (id) await recordFactoryOwner(env, id, email);
+    }
+    if (response.ok && request.method === "DELETE" && FACTORY.test(path)) {
+      const { id } = (await response.clone().json()) as { id?: string };
+      if (id) await forgetFactoryOwner(env, id);
+    }
     if (request.method === "DELETE" && AGENT_DELETE.test(path) && response.ok) {
       const { token, assignee, embedHash } = (await response
         .clone()
@@ -231,6 +274,80 @@ const agentApi: ExportedHandler<Env> = {
   },
 };
 
+/**
+ * Keeps the webhook directory in step with a factory's hub: a new address
+ * is its owner's, and a replaced, removed or deleted one is no one's.
+ */
+async function trackHook(
+  env: Env,
+  email: string,
+  method: string,
+  response: Response,
+) {
+  const { hookId, previous } = (await response.clone().json()) as {
+    hookId?: string | null;
+    previous?: string | null;
+  };
+  if (method === "POST" && hookId) {
+    hookOwners.set(hookId, email);
+    await env.OAUTH_KV.put(hookOwner(hookId), email);
+  }
+  const gone = method === "DELETE" ? hookId : previous;
+  if (gone) {
+    hookOwners.set(gone, null);
+    await env.OAUTH_KV.delete(hookOwner(gone));
+  }
+}
+
+/**
+ * A GitHub delivery for a factory: public, since only GitHub holds the
+ * webhook's secret; the owner's hub checks the signature.
+ */
+async function githubHook(request: Request, env: Env, hookId: string) {
+  if (env.API_LIMITER) {
+    const { success } = await env.API_LIMITER.limit({ key: `hook:${hookId}` });
+    if (!success)
+      return Response.json({ error: "Too many deliveries" }, { status: 429 });
+  }
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > HOOK_MAX_BYTES)
+    return Response.json({ error: "Too large" }, { status: 413 });
+  const owner = await hookOwners.get(hookId, () =>
+    env.OAUTH_KV.get(hookOwner(hookId)),
+  );
+  if (!owner) return Response.json({ error: "Not found" }, { status: 404 });
+  const body = await request.arrayBuffer();
+  // Only what the engine acts on goes on to the hub (githubEvent is the
+  // allowlist): a check run starting, a PR opened or a push to another
+  // branch ends here. A body that isn't JSON goes on, for the hub to refuse.
+  const name = request.headers.get("x-github-event") ?? "";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed !== undefined && !githubEvent(name, parsed))
+    return Response.json({ ok: true, ignored: name });
+  const headers = new Headers();
+  for (const name of [
+    "content-type",
+    "x-github-event",
+    "x-github-delivery",
+    "x-hub-signature-256",
+  ]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return hubFor(env, owner).fetch(
+    new Request(`https://hub/internal/factories/hooks/${hookId}`, {
+      method: "POST",
+      headers,
+      body,
+    }),
+  );
+}
+
 /** A design viewer file, open to sandboxed frames. */
 async function designViewerFile(request: Request, env: Env): Promise<Response> {
   const response = await env.ASSETS.fetch(request);
@@ -265,6 +382,10 @@ const site: ExportedHandler<Env> = {
     // Only Stripe can sign it, so it needs no sign-in.
     if (url.pathname === "/stripe/webhook" && request.method === "POST")
       return stripeWebhook(request, env);
+    // A factory's GitHub webhook: only GitHub holds its secret.
+    const hook = HOOK_PATH.exec(url.pathname);
+    if (hook && request.method === "POST")
+      return githubHook(request, env, hook[1]!);
     const user = await currentUser(request, env);
     // Public, and says what to do next to whoever is signed in.
     if (url.pathname === "/pricing")
@@ -338,6 +459,17 @@ const site: ExportedHandler<Env> = {
       if (where instanceof Response) return where;
       if (where) workspace = where;
     }
+    // A factory, likewise: the owner's workspace when it's a linked account's.
+    const factory = factoryIdIn(url.pathname);
+    if (factory) {
+      const where = await factoryNotHere(request, env, user, factory);
+      if (where instanceof Response) return where;
+      if (where) workspace = where;
+    }
+    if (isSnapshotRead(url.pathname))
+      return getSnapshot(request, env, workspace);
+    if (isBlobRead(request.method, url.pathname))
+      return getBlob(request, env, workspace);
     if (request.method === "POST" && BROWSER_ASSIGN.test(url.pathname))
       return assign(
         env,
@@ -351,13 +483,20 @@ const site: ExportedHandler<Env> = {
     ) {
       const response = await toHub(env, workspace, forwardable(request));
       await trackAccountKey(request, env, user.email, response);
+      if (
+        url.pathname === "/api/browser/overview" &&
+        request.method === "GET" &&
+        response.ok
+      )
+        return withLinked(request, env, user.email, response);
       return response;
     }
-    // The interview list and each interview are the same app.
+    // The interview list, each interview and each factory are the same app.
     if (
       url.pathname === "/" ||
       url.pathname === "/cli-key" ||
-      url.pathname.startsWith("/s/")
+      url.pathname.startsWith("/s/") ||
+      url.pathname.startsWith("/f/")
     )
       return env.ASSETS.fetch(new Request(new URL("/index.html", url)));
     return env.ASSETS.fetch(request);
@@ -537,7 +676,106 @@ async function notHere(
 }
 
 /**
- * Why this account can't open an interview, in plain text: a page, with
+ * A factory opened by someone other than its owner, as `notHere` is for an
+ * interview: a linked account's is opened in its owner's workspace (the
+ * engine there hears what this account does on it), anyone else's says
+ * whose it is. Null when it is the user's own.
+ */
+async function factoryNotHere(
+  request: Request,
+  env: Env,
+  user: User,
+  id: string,
+): Promise<Response | string | null> {
+  const url = new URL(request.url);
+  const me = user.email.toLowerCase();
+  const owner = await factoryOwnerOf(env, id);
+  if (owner === me) return null;
+  if (owner && (await samePerson(env, me, owner))) return owner;
+  if (owner)
+    return elsewhereResponse(
+      url,
+      403,
+      "other-account",
+      `This factory is in another account (${maskEmail(owner)}). You're signed in as ${user.email}.`,
+    );
+  // Not indexed: from before the index, or deleted. The page, and the
+  // factory's first load, look in the user's own workspace, then any
+  // linked account's, and remember where they found it; other calls go to
+  // the user's own, which answers for itself.
+  const isPage = url.pathname.startsWith("/f/");
+  if (
+    !isPage &&
+    !(
+      request.method === "GET" &&
+      url.pathname === `/api/browser/factories/${id}`
+    )
+  )
+    return null;
+  for (const email of await linkedEmails(env, me)) {
+    const found = await hubFor(env, email).fetch(
+      new Request(new URL(`/api/browser/factories/${id}/grant`, url)),
+    );
+    if (!found.ok) continue;
+    await recordFactoryOwner(env, id, email);
+    return email === me ? null : email;
+  }
+  if (!isPage) return null;
+  return elsewhereResponse(
+    url,
+    404,
+    "not-here",
+    `There is no factory at this address in ${user.email}. It may be in another Google account you use, or it was deleted.`,
+  );
+}
+
+/**
+ * The home page's overview, with the factories in the workspaces of the
+ * accounts linked to this one: one person's factories, wherever the engine
+ * made them. Each names the account it is in. Their active interviews come
+ * as `linkedSessions`, which the home page leaves alone: the service worker
+ * reads them, so a push from a linked account says what waits there and
+ * counts it with the rest.
+ */
+async function withLinked(
+  request: Request,
+  env: Env,
+  email: string,
+  response: Response,
+): Promise<Response> {
+  const linked = (await linkedEmails(env, email)).slice(1);
+  if (!linked.length) return response;
+  const overview = (await response.json()) as { factories?: unknown[] };
+  const theirs = await Promise.all(
+    linked.map(async (account) => {
+      const listed = await hubFor(env, account)
+        .fetch(new Request(new URL("/api/browser/overview", request.url)))
+        .catch(() => null);
+      if (!listed?.ok) return { factories: [], sessions: [] };
+      const { factories = [], sessions = [] } = (await listed.json()) as {
+        factories?: Array<Record<string, unknown>>;
+        sessions?: Array<Record<string, unknown>>;
+      };
+      return {
+        factories: factories.map((factory) => ({ ...factory, account })),
+        sessions: sessions
+          .filter((session) => session.status === "active")
+          .map((session) => ({ ...session, account })),
+      };
+    }),
+  );
+  return Response.json({
+    ...overview,
+    factories: [
+      ...(overview.factories ?? []),
+      ...theirs.flatMap((one) => one.factories),
+    ],
+    linkedSessions: theirs.flatMap((one) => one.sessions),
+  });
+}
+
+/**
+ * Why this account can't open an interview or a factory, in plain text: a page, with
  * Switch account and any other way in (HTML), or for the app's API calls
  * JSON with a code.
  */
@@ -548,7 +786,7 @@ function elsewhereResponse(
   message: string,
   action = "",
 ) {
-  if (!url.pathname.startsWith("/s/"))
+  if (!/^\/[sf]\//.test(url.pathname))
     return Response.json({ error: message, code }, { status });
   return page(
     status,

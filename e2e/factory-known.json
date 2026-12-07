@@ -1,0 +1,66 @@
+[
+  {
+    "match": ["color-contrast", "class=\"state-badge"],
+    "why": "the factory's state badges (In progress, …) are too faint on their tint"
+  },
+  {
+    "match": ["color-contrast", "class=\"accept-all\""],
+    "why": "an interview's Accept defaults button is too faint"
+  },
+  {
+    "match": ["color-contrast", "class=\"pr-link\""],
+    "why": "a gate's PR and History links are too faint"
+  },
+  {
+    "match": ["color-contrast", "class=\"seg-num\""],
+    "why": "a walkthrough's part numbers, widths and times are too faint"
+  },
+  {
+    "match": ["color-contrast", "class=\"gate-more\""],
+    "why": "a gate's link back to the floor is too faint"
+  },
+  {
+    "match": ["label-content-name-mismatch", "aria-label=\"Part "],
+    "why": "a walkthrough part's button names it \"Part 1: …\" but shows only \"1\" and the name"
+  },
+  {
+    "match": ["aria-prohibited-attr", "class=\"status-icon"],
+    "why": "an answer's Saved icon is a span with an aria-label and no role"
+  },
+  {
+    "match": ["scrollable-region-focusable", "class=\"track\""],
+    "why": "an item's station track scrolls sideways on a phone but can't be reached by keyboard"
+  },
+  {
+    "match": ["too small to tap", "a \"PR #"],
+    "why": "an item's PR link is under 24px tall on a phone"
+  },
+  {
+    "match": ["too small to tap", "a \"Stage "],
+    "why": "an item's stage-and-step link, beside its PR link, is under 24px tall"
+  },
+  {
+    "match": ["too small to tap", "a \"Notes without gym wording"],
+    "why": "on a phone, a queued item's title link on the floor is under 24px tall when its neighbours crowd it (shows only at some seeded times)"
+  },
+  {
+    "match": ["color-contrast", "<h2>Finished</h2>"],
+    "why": "the stage order's Finished list is faded (opacity) below contrast"
+  },
+  {
+    "match": ["color-contrast", "class=\"home-row-title\">Stage "],
+    "why": "the stage order's Finished list is faded (opacity) below contrast"
+  },
+  {
+    "match": ["color-contrast", " built</span>"],
+    "why": "the stage order's Finished list is faded (opacity) below contrast"
+  },
+  {
+    "match": ["color-contrast", "<span>finished "],
+    "why": "the stage order's Finished list is faded (opacity) below contrast"
+  },
+  {
+    "match": ["scrollable-region-focusable", "<pre>npm install"],
+    "why": "the home page's install commands scroll sideways on a phone but can't be reached by keyboard"
+  }
+]

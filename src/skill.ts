@@ -15,11 +15,15 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 
 /**
- * The interviewer skill, installed once and linked into each agent that
- * should see it: one canonical copy in ~/.agents/skills/interviewer, and a
+ * kim's skills, installed once and linked into each agent that should see
+ * them: one canonical copy of each in ~/.agents/skills/<name>, and a
  * symlink to it from each chosen agent's skills folder, so refreshing the
  * copy updates them all. It only ever replaces or removes what it made.
  */
+
+/** The skills kim ships with. The interviewer is the one the rest follow. */
+export const SKILLS = ["interviewer", "live-review"] as const;
+export type SkillName = (typeof SKILLS)[number];
 
 /**
  * The agents a skill can be linked into: `home` is the folder in ~ that shows
@@ -66,19 +70,25 @@ export const SKILL_MARKER = ".installed-by-kim";
 export interface SkillPaths {
   /** The user's home folder. */
   home: string;
-  /** The skill this CLI ships with. */
+  /** The interviewer skill this CLI ships with; its other skills sit beside it. */
   source: string;
   /** Where the agents chosen at install are remembered. */
   choiceFile: string;
 }
 
-export const canonicalSkill = (home: string) =>
-  join(home, ".agents", "skills", "interviewer");
+export const canonicalSkill = (home: string, name: SkillName = "interviewer") =>
+  join(home, ".agents", "skills", name);
+/** A skill as this CLI ships it. */
+const bundledSkill = (paths: SkillPaths, name: SkillName) =>
+  name === "interviewer" ? paths.source : join(dirname(paths.source), name);
 /** The agent's skills folder, relative to ~. */
 export const skillsFolder = (agent: SkillAgent) =>
   agent.skills ?? join(agent.home, "skills");
-const agentSkill = (home: string, agent: SkillAgent) =>
-  join(home, skillsFolder(agent), "interviewer");
+const agentSkill = (
+  home: string,
+  agent: SkillAgent,
+  name: SkillName = "interviewer",
+) => join(home, skillsFolder(agent), name);
 
 /** The agents whose folder exists, so they're probably installed. */
 export function installedAgents(home: string): AgentId[] {
@@ -180,10 +190,10 @@ const refusal = (kind: Kind) =>
   `${kind === "other-link" ? "a symlink" : "a folder"} kim didn't make; pass --force to replace it`;
 
 /**
- * Copies the skill to the canonical folder and links it into each of
+ * Copies each skill to its canonical folder and links it into each of
  * `agents`, removing our links from the others. Replaces a link or folder
- * it didn't make only with `force`; without the canonical copy, it links
- * nothing.
+ * it didn't make only with `force`; without the interviewer's canonical
+ * copy, it links nothing.
  */
 export function installSkill(
   paths: SkillPaths,
@@ -193,9 +203,8 @@ export function installSkill(
   const { home, source } = paths;
   if (!existsSync(join(source, "SKILL.md")))
     throw new Error(`The bundled skill is missing: ${source}`);
-  const canonical = canonicalSkill(home);
   const result: InstallResult = {
-    canonical,
+    canonical: canonicalSkill(home),
     agents,
     linked: [],
     unlinked: [],
@@ -205,80 +214,119 @@ export function installSkill(
   // (say, a link to a checkout), so every run still keeps the hooks current.
   mkdirSync(dirname(paths.choiceFile), { recursive: true });
   writeFileSync(paths.choiceFile, `${JSON.stringify({ agents })}\n`);
-  const kind = kindOf(canonical, canonical);
-  if ((kind === "other" || kind === "other-link") && !force) {
-    result.skipped.push({ path: canonical, reason: refusal(kind) });
-    return result;
-  }
-  remove(canonical, kind);
-  mkdirSync(dirname(canonical), { recursive: true });
-  copySkill(source, canonical);
+  for (const name of SKILLS) {
+    const bundled = bundledSkill(paths, name);
+    if (!existsSync(join(bundled, "SKILL.md"))) continue;
+    const canonical = canonicalSkill(home, name);
+    const kind = kindOf(canonical, canonical);
+    if ((kind === "other" || kind === "other-link") && !force) {
+      result.skipped.push({ path: canonical, reason: refusal(kind) });
+      if (name === "interviewer") return result;
+      continue;
+    }
+    remove(canonical, kind);
+    mkdirSync(dirname(canonical), { recursive: true });
+    copySkill(bundled, canonical);
 
-  for (const agent of SKILL_AGENTS) {
-    const link = agentSkill(home, agent);
-    const kind = kindOf(link, canonical);
-    if (!agents.includes(agent.id)) {
-      if (kind === "our-link") {
-        unlinkSync(link);
-        result.unlinked.push(link);
+    for (const agent of SKILL_AGENTS) {
+      const link = agentSkill(home, agent, name);
+      const kind = kindOf(link, canonical);
+      if (!agents.includes(agent.id)) {
+        if (kind === "our-link") {
+          unlinkSync(link);
+          result.unlinked.push(link);
+        }
+        continue;
       }
-      continue;
-    }
-    if (kind === "our-link") {
+      if (kind === "our-link") {
+        result.linked.push(link);
+        continue;
+      }
+      if (kind !== "missing" && !force) {
+        result.skipped.push({ path: link, reason: refusal(kind) });
+        continue;
+      }
+      remove(link, kind);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(canonical, link, "dir");
       result.linked.push(link);
-      continue;
     }
-    if (kind !== "missing" && !force) {
-      result.skipped.push({ path: link, reason: refusal(kind) });
-      continue;
-    }
-    remove(link, kind);
-    mkdirSync(dirname(link), { recursive: true });
-    symlinkSync(canonical, link, "dir");
-    result.linked.push(link);
   }
   return result;
 }
 
-/** Removes our links and our canonical copy, and forgets the chosen agents. */
+/** Removes our links and our canonical copies, and forgets the chosen agents. */
 export function uninstallSkill(paths: SkillPaths): { removed: string[] } {
-  const canonical = canonicalSkill(paths.home);
   const removed: string[] = [];
-  for (const agent of SKILL_AGENTS) {
-    const link = agentSkill(paths.home, agent);
-    if (kindOf(link, canonical) !== "our-link") continue;
-    unlinkSync(link);
-    removed.push(link);
-  }
-  if (kindOf(canonical, canonical) === "ours") {
-    rmSync(canonical, { recursive: true, force: true });
-    removed.push(canonical);
+  for (const name of SKILLS) {
+    const canonical = canonicalSkill(paths.home, name);
+    for (const agent of SKILL_AGENTS) {
+      const link = agentSkill(paths.home, agent, name);
+      if (kindOf(link, canonical) !== "our-link") continue;
+      unlinkSync(link);
+      removed.push(link);
+    }
+    if (kindOf(canonical, canonical) === "ours") {
+      rmSync(canonical, { recursive: true, force: true });
+      removed.push(canonical);
+    }
   }
   rmSync(paths.choiceFile, { force: true });
   return { removed };
 }
 
-/**
- * Brings our canonical copy up to date with the bundled skill when they
- * differ; the agents' links then see it. Cheap enough for every run: one
- * small marker file read, and a hash of the bundled skill.
- */
-export function refreshSkill(paths: SkillPaths): boolean {
-  const canonical = canonicalSkill(paths.home);
-  if (kindOf(canonical, canonical) !== "ours") return false;
-  if (!existsSync(join(paths.source, "SKILL.md"))) return false;
-  let installed: string | undefined;
+/** The hash a canonical copy's marker holds, of what was copied into it. */
+function installedHash(canonical: string): string | undefined {
   try {
-    installed = (
+    return (
       JSON.parse(readFileSync(join(canonical, SKILL_MARKER), "utf8")) as {
         hash?: string;
       }
     ).hash;
   } catch {
     // An unreadable marker is still ours: rewrite it.
+    return undefined;
   }
-  if (installed === skillHash(paths.source)) return false;
-  rmSync(canonical, { recursive: true, force: true });
-  copySkill(paths.source, canonical);
-  return true;
+}
+
+/**
+ * Brings our canonical copies up to date with the bundled skills when they
+ * differ; the agents' links then see them. A skill this CLI gained since
+ * the install goes to the agents the interviewer is linked into. Cheap
+ * enough for every run: a small marker file read and a hash per skill.
+ */
+export function refreshSkill(paths: SkillPaths): boolean {
+  const { home } = paths;
+  const main = canonicalSkill(home);
+  if (kindOf(main, main) !== "ours") return false;
+  if (!existsSync(join(paths.source, "SKILL.md"))) return false;
+  let changed = false;
+  for (const name of SKILLS) {
+    const bundled = bundledSkill(paths, name);
+    if (!existsSync(join(bundled, "SKILL.md"))) continue;
+    const canonical = canonicalSkill(home, name);
+    const kind = kindOf(canonical, canonical);
+    if (kind === "missing") {
+      mkdirSync(dirname(canonical), { recursive: true });
+      copySkill(bundled, canonical);
+      for (const agent of SKILL_AGENTS) {
+        const link = agentSkill(home, agent, name);
+        if (
+          kindOf(agentSkill(home, agent), main) !== "our-link" ||
+          kindOf(link, canonical) !== "missing"
+        )
+          continue;
+        mkdirSync(dirname(link), { recursive: true });
+        symlinkSync(canonical, link, "dir");
+      }
+      changed = true;
+      continue;
+    }
+    if (kind !== "ours" || installedHash(canonical) === skillHash(bundled))
+      continue;
+    rmSync(canonical, { recursive: true, force: true });
+    copySkill(bundled, canonical);
+    changed = true;
+  }
+  return changed;
 }

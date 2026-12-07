@@ -32,6 +32,8 @@ Do it all in test mode first, then repeat in live mode.
 
 ## Worth knowing
 
+- Factories aren't plan-gated, only capped: 50 a workspace, a 1.9 MB snapshot, 5,000 queued events, 1,000 files a factory, 25 MB a file and 2 GB of files a workspace. Their files are in R2 at $0.015 a GB-month (2 GB is $0.03 a month at the cap) plus $4.50 a million uploads; downloads are free of egress and cost $0.36 a million reads. A push is one Durable Object request, so the API limit holds for factories as for interviews.
+
 - A plan change reaches the isolate that handled the webhook at once and the others within 30 seconds.
 - KV is eventually consistent, so the "applied once" check is best-effort across data centres. Applying an event twice sets the same state, and the ordering check stops an older event undoing a newer one.
 - Stripe statuses `active`, `trialing` and `past_due` count as Pro (past_due while Stripe retries the card). `unpaid`, `incomplete`, `canceled` and the rest are Free.

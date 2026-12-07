@@ -200,7 +200,7 @@ describe("home page", () => {
     expect(rows[2]).toHaveTextContent("2 of 2 answered");
     expect(rows[2]).toHaveTextContent("Stopped");
     expect(
-      screen.getByText(/1 waiting on you · 2 active · 1 stopped/),
+      screen.getByText(/1 waiting on you · 2 interviews active/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Signed in as tim@example.com" }),

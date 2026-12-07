@@ -1,0 +1,1622 @@
+{
+  "stations": [
+    {
+      "id": "queued",
+      "label": "Queued",
+      "terminal": false
+    },
+    {
+      "id": "contract",
+      "label": "Contract",
+      "terminal": false
+    },
+    {
+      "id": "mockup",
+      "label": "Mockup",
+      "terminal": false
+    },
+    {
+      "id": "build",
+      "label": "Build",
+      "terminal": false
+    },
+    {
+      "id": "verify",
+      "label": "Verify",
+      "terminal": false
+    },
+    {
+      "id": "design",
+      "label": "Design check",
+      "terminal": false
+    },
+    {
+      "id": "walkthrough",
+      "label": "Walkthrough",
+      "terminal": false
+    },
+    {
+      "id": "ci",
+      "label": "CI",
+      "terminal": false
+    },
+    {
+      "id": "ci-fix",
+      "label": "CI fix",
+      "terminal": false
+    },
+    {
+      "id": "merge",
+      "label": "Merge",
+      "terminal": false
+    },
+    {
+      "id": "done",
+      "label": "Done",
+      "terminal": true
+    },
+    {
+      "id": "dropped",
+      "label": "Dropped",
+      "terminal": true
+    }
+  ],
+  "line": {
+    "state": "running",
+    "reason": null,
+    "since": "2026-11-24T05:00:00Z",
+    "parallel": 3,
+    "working": 3
+  },
+  "machine": {
+    "pools": [
+      { "name": "browser", "size": 2, "running": 1, "waiting": 0 },
+      { "name": "heavy", "size": 3, "running": 3, "waiting": 1 }
+    ],
+    "sessions": { "busy": 18, "max": 20 }
+  },
+  "measures": {
+    "window": "last 30 days",
+    "list": [
+      {
+        "id": "escape",
+        "label": "Escape rate",
+        "value": "4%",
+        "detail": "1 of 26 merged needed a fix after"
+      },
+      {
+        "id": "first-pass",
+        "label": "First-pass yield",
+        "value": "62%",
+        "detail": "16 of 26 merged with no bounce"
+      },
+      {
+        "id": "repeat",
+        "label": "Repeat causes",
+        "value": "2",
+        "detail": "Stale docs pictures ×4 · hand-written button ×3"
+      },
+      {
+        "id": "main",
+        "label": "Main",
+        "value": "Green",
+        "detail": "for 9 days · last red 24 Nov"
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "F-112",
+      "title": "Quote templates: list and editor",
+      "kind": "feature",
+      "station": "walkthrough",
+      "updatedAt": "2026-12-03T03:20:00Z",
+      "startedAt": "2026-12-02T23:10:00Z",
+      "tokens": 9169388,
+      "kinds": {
+        "input": 388,
+        "cacheWrite": 600000,
+        "cacheRead": 8500000,
+        "output": 69000
+      },
+      "waiting": {
+        "reason": "Watch the walkthrough",
+        "since": "2026-12-03T03:20:00Z",
+        "gate": "f112-walkthrough-1"
+      },
+      "source": "Stage 91, step 5",
+      "stage": "91",
+      "pr": {
+        "number": 702,
+        "url": "https://github.com/example/app/pull/702",
+        "state": "open"
+      },
+      "counts": {
+        "bounces": 1,
+        "ciFixes": 0,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [
+        {
+          "at": "2026-12-03T03:20:00Z",
+          "type": "walkthrough-ready",
+          "title": "Walkthrough recorded",
+          "station": "walkthrough",
+          "detail": "3 parts, desktop and phone.",
+          "actor": "agent",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "walkthrough-f112-1",
+              "agent": "Claude Code",
+              "duration": "12 min",
+              "url": null
+            }
+          ],
+          "links": []
+        }
+      ],
+      "links": [],
+      "summary": [],
+      "activity": "Walkthrough recorded in 3 parts"
+    },
+    {
+      "id": "F-115",
+      "title": "Job card: record page",
+      "kind": "feature",
+      "station": "mockup",
+      "updatedAt": "2026-12-03T02:58:00Z",
+      "startedAt": "2026-12-03T01:40:00Z",
+      "tokens": 412000,
+      "kinds": {
+        "input": 1200,
+        "cacheWrite": 58800,
+        "cacheRead": 340000,
+        "output": 12000
+      },
+      "waiting": {
+        "reason": "Choose a mockup",
+        "since": "2026-12-03T02:58:00Z",
+        "gate": "f115-mockup"
+      },
+      "source": "Stage 89, step 3",
+      "stage": "89",
+      "pr": null,
+      "counts": {
+        "bounces": 0,
+        "ciFixes": 0,
+        "changesAsked": 1
+      },
+      "tags": ["Pulled forward for Stage 91"],
+      "history": [
+        {
+          "at": "2026-12-03T02:58:00Z",
+          "type": "mockup-ready",
+          "title": "Drawn and scored",
+          "station": "mockup",
+          "detail": "Round 2: three options scored.",
+          "actor": "agent",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "mockup-f115-2",
+              "agent": "Claude Code",
+              "duration": "34 min",
+              "url": null
+            }
+          ],
+          "links": []
+        }
+      ],
+      "links": [],
+      "summary": [],
+      "activity": "Round 2: three options scored"
+    },
+    {
+      "id": "F-109",
+      "title": "Setup skips an entry whose pack the client lacks",
+      "kind": "bug",
+      "station": "ci-fix",
+      "updatedAt": "2026-12-03T03:30:00Z",
+      "startedAt": "2026-12-02T22:05:00Z",
+      "tokens": 1870000,
+      "kinds": {
+        "input": 900,
+        "cacheWrite": 149100,
+        "cacheRead": 1680000,
+        "output": 40000
+      },
+      "waiting": null,
+      "source": null,
+      "stage": null,
+      "pr": {
+        "number": 698,
+        "url": "https://github.com/example/app/pull/698",
+        "state": "open"
+      },
+      "counts": {
+        "bounces": 0,
+        "ciFixes": 2,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [],
+      "links": [],
+      "summary": [],
+      "activity": "CI failed again: docs pictures are stale"
+    },
+    {
+      "id": "F-114",
+      "title": "Quote line items editor",
+      "kind": "feature",
+      "station": "verify",
+      "updatedAt": "2026-12-03T03:28:00Z",
+      "startedAt": "2026-12-01T01:00:00Z",
+      "tokens": 3900000,
+      "kinds": {
+        "input": 2100,
+        "cacheWrite": 317900,
+        "cacheRead": 3500000,
+        "output": 80000
+      },
+      "waiting": {
+        "reason": "Stuck after 3 bounces at verify",
+        "since": "2026-12-03T03:28:00Z",
+        "gate": "f114-decision"
+      },
+      "source": "Stage 91, step 4",
+      "stage": "91",
+      "pr": {
+        "number": 705,
+        "url": "https://github.com/example/app/pull/705",
+        "state": "open"
+      },
+      "counts": {
+        "bounces": 3,
+        "ciFixes": 0,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [
+        {
+          "at": "2026-12-03T01:40:00Z",
+          "type": "verify-fail",
+          "title": "Verify failed",
+          "station": "verify",
+          "detail": "Acceptance criterion 4: a line's discount is applied after tax; the spec says before.",
+          "actor": "agent",
+          "outcome": "fail",
+          "tag": "Bounce 1",
+          "sessions": [
+            {
+              "title": "verify-f114-1",
+              "agent": "Claude Code",
+              "duration": "9 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-12-03T02:35:00Z",
+          "type": "verify-fail",
+          "title": "Verify failed",
+          "station": "verify",
+          "detail": "Acceptance criterion 4 again: the build moved the discount before tax, and the quote total no longer matches the price list import's.",
+          "actor": "agent",
+          "outcome": "fail",
+          "tag": "Bounce 2",
+          "sessions": [
+            {
+              "title": "verify-f114-2",
+              "agent": "Claude Code",
+              "duration": "11 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-12-03T03:28:00Z",
+          "type": "stuck",
+          "title": "Stuck: needs your decision",
+          "station": "verify",
+          "detail": "Verify failed a third time on criterion 4. The factory stops an item after 3 bounces.",
+          "actor": "engine",
+          "outcome": "fail",
+          "tag": "Bounce 3",
+          "sessions": [],
+          "links": [
+            {
+              "label": "See the options",
+              "url": null,
+              "gate": "f114-decision"
+            }
+          ]
+        }
+      ],
+      "links": [],
+      "summary": [],
+      "activity": "Stopped after 3 bounces: the build and the verifier disagree on criterion 4"
+    },
+    {
+      "id": "F-113",
+      "title": "Trades product: menu and words",
+      "kind": "change",
+      "station": "build",
+      "updatedAt": "2026-12-03T03:23:00Z",
+      "startedAt": "2026-12-03T02:41:00Z",
+      "tokens": 96000,
+      "waiting": null,
+      "source": "Stage 89, step 2",
+      "stage": "89",
+      "pr": {
+        "number": 704,
+        "url": "https://github.com/example/app/pull/704",
+        "state": "open"
+      },
+      "counts": {
+        "bounces": 1,
+        "ciFixes": 0,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [],
+      "links": [],
+      "summary": [],
+      "activity": "Bounced from Verify: 2 criteria not met"
+    },
+    {
+      "id": "F-117",
+      "title": "Invoice from a finished job",
+      "kind": "feature",
+      "station": "queued",
+      "updatedAt": "2026-12-03T02:32:00Z",
+      "waiting": null,
+      "source": "Stage 91, step 6",
+      "stage": "91",
+      "pr": null,
+      "counts": {
+        "bounces": 0,
+        "ciFixes": 0,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [],
+      "links": [],
+      "summary": [],
+      "activity": "Queued from Stage 91, step 6"
+    },
+    {
+      "id": "F-118",
+      "title": "Notes without gym wording",
+      "kind": "change",
+      "station": "queued",
+      "updatedAt": "2026-12-03T02:32:00Z",
+      "waiting": null,
+      "source": "Stage 78, step 6",
+      "stage": "78",
+      "pr": null,
+      "counts": {
+        "bounces": 0,
+        "ciFixes": 0,
+        "changesAsked": 0
+      },
+      "tags": ["Pulled forward for Stage 91"],
+      "history": [],
+      "links": [],
+      "summary": [],
+      "activity": "Pulled forward: Stage 91 step 7 needs it"
+    },
+    {
+      "id": "F-119",
+      "title": "Screen checks also run at tablet width",
+      "kind": "factory",
+      "station": "queued",
+      "updatedAt": "2026-12-03T00:32:00Z",
+      "waiting": null,
+      "source": null,
+      "stage": null,
+      "pr": null,
+      "counts": {
+        "bounces": 0,
+        "ciFixes": 0,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [],
+      "links": [],
+      "summary": [],
+      "activity": "Added by the owner"
+    },
+    {
+      "id": "F-108",
+      "title": "Price list import",
+      "kind": "feature",
+      "station": "done",
+      "updatedAt": "2026-12-03T01:32:00Z",
+      "startedAt": "2026-12-02T18:39:00Z",
+      "finishedAt": "2026-12-03T01:32:00Z",
+      "tokens": 3410000,
+      "kinds": {
+        "input": 1500,
+        "cacheWrite": 248500,
+        "cacheRead": 3100000,
+        "output": 60000
+      },
+      "waiting": null,
+      "source": "Stage 91, step 2",
+      "stage": "91",
+      "pr": {
+        "number": 696,
+        "url": "https://github.com/example/app/pull/696",
+        "state": "merged"
+      },
+      "counts": {
+        "bounces": 0,
+        "ciFixes": 0,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [],
+      "links": [],
+      "summary": [],
+      "activity": "Merged, main green"
+    },
+    {
+      "id": "F-107",
+      "title": "Service areas: set-up page",
+      "kind": "feature",
+      "station": "done",
+      "updatedAt": "2026-11-30T05:05:00Z",
+      "waiting": null,
+      "source": "Stage 91, step 3",
+      "stage": "91",
+      "pr": {
+        "number": 693,
+        "url": "https://github.com/example/app/pull/693",
+        "state": "merged"
+      },
+      "counts": {
+        "bounces": 1,
+        "ciFixes": 1,
+        "changesAsked": 1
+      },
+      "tags": [],
+      "history": [
+        {
+          "at": "2026-11-29T22:12:00Z",
+          "type": "queued",
+          "title": "Queued",
+          "station": "queued",
+          "detail": "From Stage 91, step 3. Nothing ahead of it.",
+          "actor": "engine",
+          "outcome": null,
+          "tag": null,
+          "sessions": [],
+          "links": []
+        },
+        {
+          "at": "2026-11-29T22:20:00Z",
+          "type": "contract-ok",
+          "title": "Contract written",
+          "station": "contract",
+          "detail": "8 acceptance criteria, 2 screens (a set-up page and its sheet).",
+          "actor": "agent",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "contract-f107-1",
+              "agent": "Claude Code",
+              "duration": "6 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-29T23:05:00Z",
+          "type": "mockup-approve",
+          "title": "You chose option A",
+          "station": "mockup",
+          "detail": "Round 1, three options. Your comment: A, with the map under the list on a phone.",
+          "actor": "owner",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "mockup-f107-1",
+              "agent": "Claude Code",
+              "duration": "22 min",
+              "url": null
+            }
+          ],
+          "links": [
+            {
+              "label": "See the options",
+              "url": null,
+              "gate": "f107-mockup"
+            }
+          ]
+        },
+        {
+          "at": "2026-11-30T00:48:00Z",
+          "type": "built",
+          "title": "Built",
+          "station": "build",
+          "detail": "14 files changed. PR #693 opened.",
+          "actor": "agent",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "build-f107-1",
+              "agent": "Claude Code",
+              "duration": "1 h 31 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T01:02:00Z",
+          "type": "verify-fail",
+          "title": "Verify failed",
+          "station": "verify",
+          "detail": "2 of 8 acceptance criteria not met. Sent back to Build.\n\n**Criterion 5.** A postcode outside every service area shows \"We don't cover this area yet\". Got: an empty list, no message.\n\n**Criterion 7.** At 390 wide the Add area button is reachable without scrolling sideways. Got: the page scrolls 46px sideways.",
+          "actor": "agent",
+          "outcome": "fail",
+          "tag": "Bounce 1",
+          "sessions": [
+            {
+              "title": "verify-f107-1",
+              "agent": "Claude Code",
+              "duration": "9 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T01:41:00Z",
+          "type": "fixed",
+          "title": "Fixed",
+          "station": "build",
+          "detail": "Both criteria fixed: an empty state for a postcode with no area, and the button moved into the page head.",
+          "actor": "agent",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "build-f107-2",
+              "agent": "Claude Code",
+              "duration": "34 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T01:55:00Z",
+          "type": "verify-pass",
+          "title": "Verify passed",
+          "station": "verify",
+          "detail": "8 of 8 acceptance criteria met.",
+          "actor": "agent",
+          "outcome": "ok",
+          "tag": null,
+          "sessions": [
+            {
+              "title": "verify-f107-2",
+              "agent": "Claude Code",
+              "duration": "8 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T02:03:00Z",
+          "type": "design-pass",
+          "title": "Design check passed",
+          "station": "design",
+          "detail": "Set-up page standard met; shared parts only; no sideways scroll at 1280, 834 or 390.",
+          "actor": "agent",
+          "outcome": "ok",
+          "tag": null,
+          "sessions": [
+            {
+              "title": "design-f107-1",
+              "agent": "Claude Code",
+              "duration": "5 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T02:20:00Z",
+          "type": "walkthrough-ready",
+          "title": "Walkthrough recorded",
+          "station": "walkthrough",
+          "detail": "2 parts, desktop and phone, 2 min 40 s in all.",
+          "actor": "agent",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "walkthrough-f107-1",
+              "agent": "Claude Code",
+              "duration": "11 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T03:10:00Z",
+          "type": "walkthrough-comment",
+          "title": "You asked for changes",
+          "station": "walkthrough",
+          "detail": "2 comments on the recording. Sent back to Build.",
+          "actor": "owner",
+          "outcome": "fail",
+          "tag": "Change asked 1",
+          "sessions": [],
+          "links": [
+            {
+              "label": "Open the recording",
+              "url": null,
+              "gate": "f107-walkthrough-1"
+            }
+          ]
+        },
+        {
+          "at": "2026-11-30T03:52:00Z",
+          "type": "fixed",
+          "title": "Changed",
+          "station": "build",
+          "detail": "Both comments done. Verify and design check passed again; the walkthrough was recorded again.",
+          "actor": "agent",
+          "outcome": null,
+          "tag": null,
+          "sessions": [
+            {
+              "title": "build-f107-3",
+              "agent": "Claude Code",
+              "duration": "27 min",
+              "url": null
+            },
+            {
+              "title": "walkthrough-f107-2",
+              "agent": "Claude Code",
+              "duration": "10 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T04:30:00Z",
+          "type": "walkthrough-approve",
+          "title": "You approved the walkthrough",
+          "station": "walkthrough",
+          "detail": "No new comments.",
+          "actor": "owner",
+          "outcome": "ok",
+          "tag": null,
+          "sessions": [],
+          "links": [
+            {
+              "label": "Open the recording",
+              "url": null,
+              "gate": "f107-walkthrough-2"
+            }
+          ]
+        },
+        {
+          "at": "2026-11-30T04:44:00Z",
+          "type": "ci-failed",
+          "title": "CI failed",
+          "station": "ci",
+          "detail": "1 of 6 checks failed.\n\ndocs / check: apps/docs: reference pages are stale\n\nrun: pnpm --filter @composable-os/docs generate",
+          "actor": "github",
+          "outcome": "fail",
+          "tag": "CI fix 1",
+          "sessions": [],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T05:02:00Z",
+          "type": "fixed",
+          "title": "CI fixed",
+          "station": "ci-fix",
+          "detail": "Reference pages generated and committed. All 6 checks green.",
+          "actor": "agent",
+          "outcome": "ok",
+          "tag": null,
+          "sessions": [
+            {
+              "title": "cifix-f107-1",
+              "agent": "Claude Code",
+              "duration": "12 min",
+              "url": null
+            }
+          ],
+          "links": []
+        },
+        {
+          "at": "2026-11-30T05:05:00Z",
+          "type": "merged",
+          "title": "Merged",
+          "station": "merge",
+          "detail": "PR #693 squash-merged. Main is green. Workspace and branch removed.",
+          "actor": "engine",
+          "outcome": "ok",
+          "tag": null,
+          "sessions": [],
+          "links": []
+        }
+      ],
+      "links": [],
+      "summary": [
+        {
+          "label": "Queued to merged",
+          "value": "6 h 53 min",
+          "detail": null
+        },
+        {
+          "label": "Agent time",
+          "value": "4 h 5 min",
+          "detail": "in 11 sessions"
+        },
+        {
+          "label": "Waiting for you",
+          "value": "1 h 18 min",
+          "detail": "at 3 gates"
+        },
+        {
+          "label": "Branch",
+          "value": "factory/f-107-service-areas",
+          "detail": "removed"
+        }
+      ],
+      "activity": "Merged, main green"
+    },
+    {
+      "id": "F-106",
+      "title": "Guard: refuse a contract older than its spec",
+      "kind": "factory",
+      "station": "done",
+      "updatedAt": "2026-12-02T05:00:00Z",
+      "startedAt": "2026-12-02T01:10:00Z",
+      "finishedAt": "2026-12-02T05:00:00Z",
+      "tokens": 850000,
+      "waiting": null,
+      "source": null,
+      "stage": null,
+      "pr": {
+        "number": 690,
+        "url": "https://github.com/example/app/pull/690",
+        "state": "merged"
+      },
+      "counts": {
+        "bounces": 0,
+        "ciFixes": 1,
+        "changesAsked": 0
+      },
+      "tags": [],
+      "history": [],
+      "links": [],
+      "summary": [],
+      "activity": "Merged, main green"
+    }
+  ],
+  "stages": [
+    {
+      "id": "91",
+      "title": "Stage 91: Trades setup",
+      "state": "in-progress",
+      "finishedAt": null,
+      "summary": "A trades business is ready to quote on the day it installs: its **trades**, its rates and its first quote template are set up from what it tells us.\n\nIt never starts from an empty screen.",
+      "spec": {
+        "blob": "ExampleSpecStage91ExampleSpec91x",
+        "contentType": "text/markdown"
+      },
+      "url": "https://github.com/example/app/blob/main/docs/stages/91-trades-setup.md",
+      "steps": [
+        {
+          "id": "1",
+          "title": "Step 1",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "2",
+          "title": "Step 2",
+          "state": "built",
+          "note": null,
+          "item": "F-108"
+        },
+        {
+          "id": "3",
+          "title": "Step 3",
+          "state": "built",
+          "note": null,
+          "item": "F-107"
+        },
+        {
+          "id": "4",
+          "title": "Step 4",
+          "state": "built",
+          "note": null,
+          "item": "F-114"
+        },
+        {
+          "id": "5",
+          "title": "Quote templates: list and editor",
+          "state": "building",
+          "note": null,
+          "item": "F-112"
+        },
+        {
+          "id": "6",
+          "title": "Invoice from a finished job",
+          "state": "not-built",
+          "note": null,
+          "item": "F-117"
+        },
+        {
+          "id": "7",
+          "title": "Step 7",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        }
+      ],
+      "notes": [
+        {
+          "label": "Needs Stage 89, step 3",
+          "title": "Job card: record page",
+          "detail": "step 5 puts a quote on a job card"
+        },
+        {
+          "label": "Needs Stage 78, step 6",
+          "title": "Notes without gym wording",
+          "detail": "step 7 adds notes to a job"
+        }
+      ]
+    },
+    {
+      "id": "89",
+      "title": "Stage 89: The trades product",
+      "state": "in-progress",
+      "finishedAt": null,
+      "summary": "The trades product: what a plumber or an electrician buys, in their own words.",
+      "spec": null,
+      "url": "https://github.com/example/app/blob/main/docs/stages/89-the-trades-product.md",
+      "steps": [
+        {
+          "id": "1",
+          "title": "Step 1",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "2",
+          "title": "Step 2",
+          "state": "built",
+          "note": null,
+          "item": "F-113"
+        },
+        {
+          "id": "3",
+          "title": "Job card: record page",
+          "state": "pulled",
+          "note": null,
+          "item": "F-115"
+        },
+        {
+          "id": "4",
+          "title": "Step 4",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "5",
+          "title": "Step 5",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "6",
+          "title": "Step 6",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "7",
+          "title": "Step 7",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "8",
+          "title": "Step 8",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "9",
+          "title": "Step 9",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        }
+      ],
+      "notes": [
+        {
+          "label": "Step 3 pulled forward",
+          "title": "Job card: record page",
+          "detail": "built now, for Stage 91"
+        }
+      ]
+    },
+    {
+      "id": "78",
+      "title": "Stage 78: General packs",
+      "state": "in-progress",
+      "finishedAt": null,
+      "summary": null,
+      "spec": null,
+      "url": null,
+      "steps": [
+        {
+          "id": "1",
+          "title": "Step 1",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "2",
+          "title": "Step 2",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "3",
+          "title": "Step 3",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "4",
+          "title": "Step 4",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "5",
+          "title": "Step 5",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "6",
+          "title": "Notes without gym wording",
+          "state": "pulled",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "7",
+          "title": "Step 7",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "8",
+          "title": "Step 8",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        }
+      ],
+      "notes": [
+        {
+          "label": "Step 6 pulled forward",
+          "title": "Notes without gym wording",
+          "detail": "built now, for Stage 91"
+        }
+      ]
+    },
+    {
+      "id": "86",
+      "title": "Stage 86: Screen patterns",
+      "state": "not-started",
+      "finishedAt": null,
+      "summary": null,
+      "spec": null,
+      "url": null,
+      "steps": [
+        {
+          "id": "1",
+          "title": "Step 1",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "2",
+          "title": "Step 2",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "3",
+          "title": "Step 3",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "4",
+          "title": "Step 4",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "5",
+          "title": "Step 5",
+          "state": "not-built",
+          "note": null,
+          "item": null
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "88",
+      "title": "Stage 88: Jobs and visits",
+      "state": "finished",
+      "finishedAt": "2026-11-28T06:00:00Z",
+      "summary": null,
+      "spec": null,
+      "url": null,
+      "steps": [
+        {
+          "id": "1",
+          "title": "Step 1",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "2",
+          "title": "Step 2",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "3",
+          "title": "Step 3",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "4",
+          "title": "Step 4",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "5",
+          "title": "Step 5",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "6",
+          "title": "Step 6",
+          "state": "built",
+          "note": null,
+          "item": null
+        }
+      ],
+      "notes": []
+    },
+    {
+      "id": "87",
+      "title": "Stage 87: Quotes",
+      "state": "finished",
+      "finishedAt": "2026-11-21T06:00:00Z",
+      "summary": null,
+      "spec": null,
+      "url": null,
+      "steps": [
+        {
+          "id": "1",
+          "title": "Step 1",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "2",
+          "title": "Step 2",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "3",
+          "title": "Step 3",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "4",
+          "title": "Step 4",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "5",
+          "title": "Step 5",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "6",
+          "title": "Step 6",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "7",
+          "title": "Step 7",
+          "state": "built",
+          "note": null,
+          "item": null
+        },
+        {
+          "id": "8",
+          "title": "Step 8",
+          "state": "built",
+          "note": null,
+          "item": null
+        }
+      ],
+      "notes": []
+    }
+  ],
+  "gates": [
+    {
+      "id": "f112-walkthrough-1",
+      "item": "F-112",
+      "type": "video",
+      "title": "Quote templates: list and editor",
+      "status": "open",
+      "openedAt": "2026-12-03T03:20:00Z",
+      "closedAt": null,
+      "round": 1,
+      "summary": "The agreed examples, acted out at both widths. The design check passed it.\n\n- **Create a template from a blank** at 1280 and 390px: checks pass\n- **Edit a line and its price** at 1280 and 390px: checks pass\n- **Send a quote from a template** at 1280px: checks pass",
+      "by": {
+        "title": "walkthrough-f112-1",
+        "agent": "Claude Code",
+        "duration": "12 min",
+        "url": null
+      },
+      "video": {
+        "parts": [
+          {
+            "id": "1",
+            "title": "Open the list",
+            "seconds": 48,
+            "scenes": [
+              {
+                "at": 0,
+                "text": "Opens Set-up, then Quote templates"
+              },
+              {
+                "at": 16,
+                "text": "Scrolls the five templates"
+              },
+              {
+                "at": 32,
+                "text": "Opens a template to read its lines"
+              }
+            ],
+            "videos": [
+              {
+                "width": "desktop",
+                "px": 1280,
+                "blob": "f112p1desk______________________",
+                "contentType": "video/mp4",
+                "seconds": 48
+              },
+              {
+                "width": "phone",
+                "px": 390,
+                "blob": "f112p1phone_____________________",
+                "contentType": "video/mp4",
+                "seconds": 48
+              }
+            ]
+          },
+          {
+            "id": "2",
+            "title": "Add a template",
+            "seconds": 72,
+            "scenes": [
+              {
+                "at": 0,
+                "text": "Presses New template"
+              },
+              {
+                "at": 24,
+                "text": "Fills in the name and three lines"
+              },
+              {
+                "at": 48,
+                "text": "Saves: the new template is first in the list"
+              }
+            ],
+            "videos": [
+              {
+                "width": "desktop",
+                "px": 1280,
+                "blob": "f112p2desk______________________",
+                "contentType": "video/mp4",
+                "seconds": 72
+              },
+              {
+                "width": "phone",
+                "px": 390,
+                "blob": "f112p2phone_____________________",
+                "contentType": "video/mp4",
+                "seconds": 72
+              }
+            ]
+          },
+          {
+            "id": "3",
+            "title": "Use it on a quote",
+            "seconds": 54,
+            "scenes": [
+              {
+                "at": 0,
+                "text": "Starts a quote for a customer"
+              },
+              {
+                "at": 18,
+                "text": "Picks the template from the sheet"
+              },
+              {
+                "at": 36,
+                "text": "The quote has the template's lines"
+              }
+            ],
+            "videos": [
+              {
+                "width": "desktop",
+                "px": 1280,
+                "blob": "f112p3desk______________________",
+                "contentType": "video/mp4",
+                "seconds": 54
+              },
+              {
+                "width": "phone",
+                "px": 390,
+                "blob": "f112p3phone_____________________",
+                "contentType": "video/mp4",
+                "seconds": 54
+              }
+            ]
+          }
+        ]
+      },
+      "mockup": null
+    },
+    {
+      "id": "f115-mockup",
+      "item": "F-115",
+      "type": "mockup",
+      "title": "Job card: record page",
+      "status": "open",
+      "openedAt": "2026-12-03T02:58:00Z",
+      "closedAt": null,
+      "round": 2,
+      "summary": null,
+      "by": {
+        "title": "mockup-f115-2",
+        "agent": "Claude Code",
+        "duration": "34 min",
+        "url": null
+      },
+      "video": null,
+      "mockup": {
+        "maxRounds": 3,
+        "rounds": [
+          {
+            "round": 1,
+            "request": null,
+            "pick": "b",
+            "options": [
+              {
+                "id": "a",
+                "label": "A",
+                "title": "Long form",
+                "blob": "f115r1a_________________________",
+                "contentType": "text/html",
+                "overall": 3.1,
+                "scores": [],
+                "strongest": null,
+                "weakest": null
+              },
+              {
+                "id": "b",
+                "label": "B",
+                "title": "Cards",
+                "blob": "f115r1b_________________________",
+                "contentType": "text/html",
+                "overall": 3.5,
+                "scores": [],
+                "strongest": null,
+                "weakest": null
+              },
+              {
+                "id": "c",
+                "label": "C",
+                "title": "Split view",
+                "blob": "f115r1c_________________________",
+                "contentType": "text/html",
+                "overall": 3.3,
+                "scores": [],
+                "strongest": null,
+                "weakest": null
+              }
+            ]
+          },
+          {
+            "round": 2,
+            "request": "Too much scrolling before I can see what the job is worth.",
+            "pick": "b",
+            "options": [
+              {
+                "id": "a",
+                "label": "A",
+                "title": "Two columns",
+                "blob": "f115r2a_________________________",
+                "contentType": "text/html",
+                "overall": 3.8,
+                "scores": [
+                  {
+                    "criterion": "Hierarchy",
+                    "score": 4
+                  },
+                  {
+                    "criterion": "Fits the screen standard",
+                    "score": 4
+                  },
+                  {
+                    "criterion": "Phone layout",
+                    "score": 3
+                  },
+                  {
+                    "criterion": "Uses shared parts",
+                    "score": 5
+                  },
+                  {
+                    "criterion": "Quick to scan",
+                    "score": 3
+                  }
+                ],
+                "strongest": "Everything about the job is on one screen at desktop width.",
+                "weakest": "On a phone the side column drops below 14 lines of detail."
+              },
+              {
+                "id": "b",
+                "label": "B",
+                "title": "Summary, then tabs",
+                "blob": "f115r2b_________________________",
+                "contentType": "text/html",
+                "overall": 4.4,
+                "scores": [
+                  {
+                    "criterion": "Hierarchy",
+                    "score": 5
+                  },
+                  {
+                    "criterion": "Fits the screen standard",
+                    "score": 5
+                  },
+                  {
+                    "criterion": "Phone layout",
+                    "score": 4
+                  },
+                  {
+                    "criterion": "Uses shared parts",
+                    "score": 4
+                  },
+                  {
+                    "criterion": "Quick to scan",
+                    "score": 4
+                  }
+                ],
+                "strongest": "The next action and the money are above the fold at every width.",
+                "weakest": "Photos are one tap away, behind a tab."
+              },
+              {
+                "id": "c",
+                "label": "C",
+                "title": "One timeline",
+                "blob": "f115r2c_________________________",
+                "contentType": "text/html",
+                "overall": 3.4,
+                "scores": [
+                  {
+                    "criterion": "Hierarchy",
+                    "score": 3
+                  },
+                  {
+                    "criterion": "Fits the screen standard",
+                    "score": 2
+                  },
+                  {
+                    "criterion": "Phone layout",
+                    "score": 5
+                  },
+                  {
+                    "criterion": "Uses shared parts",
+                    "score": 4
+                  },
+                  {
+                    "criterion": "Quick to scan",
+                    "score": 3
+                  }
+                ],
+                "strongest": "Reads naturally on a phone; nothing to rearrange.",
+                "weakest": "Not a record page as the standard defines it: no fixed summary."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "f114-decision",
+      "item": "F-114",
+      "type": "decision",
+      "title": "Quote line items editor",
+      "status": "open",
+      "openedAt": "2026-12-03T03:28:00Z",
+      "closedAt": null,
+      "round": 1,
+      "summary": null,
+      "by": null,
+      "video": null,
+      "mockup": null,
+      "decision": {
+        "question": "Verify failed 3 times on the same criterion. What should the factory do?",
+        "context": "**Acceptance criterion 4**: *a line's discount is applied before tax.*\n\nThe build and the verifier disagree:\n\n- Bounce 1: the discount was applied after tax.\n- Bounce 2: the build moved it before tax, and the quote's total no longer matched the price list import, which applies it after.\n- Bounce 3: the build restored the import's rule to keep its totals, and criterion 4 failed again.\n\nThe spec and the price list import can't both hold. The builder thinks the spec is right and the import should change in a step of its own.",
+        "options": [
+          {
+            "id": "send-back",
+            "label": "Send back to build",
+            "detail": "Build it as the spec says, discount before tax, and leave the import as it is for now.",
+            "primary": true,
+            "needsComment": false
+          },
+          {
+            "id": "carry-on",
+            "label": "Carry on anyway",
+            "detail": "Pass verify with criterion 4 failing; the PR says why.",
+            "primary": false,
+            "needsComment": true
+          },
+          {
+            "id": "drop",
+            "label": "Drop it",
+            "detail": "Close the PR and move the item to Dropped.",
+            "primary": false,
+            "needsComment": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "f107-walkthrough-2",
+      "item": "F-107",
+      "type": "video",
+      "title": "Service areas: set-up page",
+      "status": "closed",
+      "openedAt": "2026-11-30T03:52:00Z",
+      "closedAt": "2026-11-30T04:30:00Z",
+      "round": 1,
+      "summary": null,
+      "by": {
+        "title": "walkthrough-f107-2",
+        "agent": "Claude Code",
+        "duration": "10 min",
+        "url": null
+      },
+      "video": {
+        "parts": [
+          {
+            "id": "1",
+            "title": "Add a service area",
+            "seconds": 80,
+            "scenes": [],
+            "videos": [
+              {
+                "width": "desktop",
+                "px": 1280,
+                "blob": "f107w2p1desk____________________",
+                "contentType": "video/mp4",
+                "seconds": 80
+              },
+              {
+                "width": "phone",
+                "px": 390,
+                "blob": "f107w2p1phone___________________",
+                "contentType": "video/mp4",
+                "seconds": 80
+              }
+            ]
+          },
+          {
+            "id": "2",
+            "title": "On a phone",
+            "seconds": 80,
+            "scenes": [],
+            "videos": [
+              {
+                "width": "desktop",
+                "px": 1280,
+                "blob": "f107w2p2desk____________________",
+                "contentType": "video/mp4",
+                "seconds": 80
+              },
+              {
+                "width": "phone",
+                "px": 390,
+                "blob": "f107w2p2phone___________________",
+                "contentType": "video/mp4",
+                "seconds": 80
+              }
+            ]
+          }
+        ]
+      },
+      "mockup": null
+    }
+  ]
+}

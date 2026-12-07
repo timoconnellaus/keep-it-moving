@@ -8,6 +8,7 @@ import type {
   ChatMessageView,
   DraftView,
   InterviewEvent,
+  PinView,
   QuestionView,
   SessionView,
 } from "../shared/schema.js";
@@ -32,6 +33,12 @@ import {
   type Activity,
   type WakeTarget,
 } from "./embeds.js";
+import { FactoryStore } from "./factories.js";
+import {
+  factoryRoutes,
+  FACTORY_WATCH,
+  type BlobStore,
+} from "./factoryRoutes.js";
 import { agentKeys, VIA_KEY_HEADER } from "./keys.js";
 import {
   ASSIGN_ROUTE,
@@ -87,8 +94,11 @@ export interface BrowserSockets {
  */
 export interface AgentWatch {
   sessionId: string;
-  /** wait: one batch; attach: every event; next: the next event. */
-  mode: "wait" | "attach" | "next";
+  /**
+   * wait: one batch; attach: every event; next: the next event; factory:
+   * an engine's `kim factory wait` (sessionId is `factory:<id>`).
+   */
+  mode: "wait" | "attach" | "next" | "factory";
   /** wait: how long the user pauses before the batch goes. */
   idle: number;
   /** When a wait or next gives up, in ms since the epoch. */
@@ -127,10 +137,16 @@ export interface HubOptions {
   /** The public origin, used in session URLs. */
   baseUrl: string;
   sockets: BrowserSockets;
-  /** Agents waiting over WebSockets; without it only the HTTP waits work. */
+  /** Agents waiting over WebSockets; without it no agent can wait. */
   agentSockets?: AgentSockets | undefined;
   /** Web Push to the user's devices; absent when no VAPID key is configured. */
   push?: { publicKey: string; send: PushSender } | undefined;
+  /**
+   * Pushes the devices of the accounts linked to this one, past those in
+   * `skip` (this hub's own): one person's phone hears about their linked
+   * accounts' interviews and factories too. Links are read at send time.
+   */
+  pushLinked?: ((skip: string[]) => Promise<void>) | undefined;
   /** This user's agents waiting in `kim inbox wait`, on interviews sent to them. */
   inboxSockets?: InboxSockets | undefined;
   /**
@@ -140,6 +156,35 @@ export interface HubOptions {
   pingInbox?: ((assignee: string, token: string) => void) | undefined;
   /** Wake targets: what they send with, and the Multica connection's key. */
   wake?: WakeOptions | undefined;
+  /** Where factories' files go: an R2 bucket; without it they can't be uploaded. */
+  blobs?: BlobStore | undefined;
+  /** Factory sessions' relays and pages; without them sessions only report over HTTP. */
+  sessionSockets?: SessionSockets | undefined;
+}
+
+/**
+ * A factory's session sockets: each relay's (`kim factory relay`), and the
+ * session pages open on it. Hibernating in production, so an idle relay
+ * costs nothing; tagged by factory and session.
+ */
+export interface SessionSockets {
+  /** Accepts a relay's upgrade; the response completes it. */
+  acceptRelay(factory: string, session: string): Response;
+  relayOpen(factory: string, session: string): boolean;
+  /** Sends to the session's relay; false when none is connected. */
+  sendRelay(factory: string, session: string, data: string): boolean;
+  /** Ends the session's relays (a newer one took over), after `data`. */
+  closeRelays(
+    factory: string,
+    session: string,
+    data: string,
+    code: number,
+  ): void;
+  /** Session pages open now. */
+  viewers(factory: string, session: string): number;
+  sendViewers(factory: string, session: string, data: string): void;
+  /** A deleted factory ends its relays' and pages' sockets. */
+  closeFactory(factory: string): void;
 }
 
 export interface WakeOptions {
@@ -160,18 +205,17 @@ export interface InboxSockets {
   send(data: string): void;
 }
 
-interface Watcher {
-  write: (event: InterviewEvent) => boolean;
-  /** A newer watcher took over: end without marking anything delivered. */
-  replace: () => void;
-}
-
 /**
  * The newest watcher wins. A client that died without the server noticing
  * (a killed CLI whose disconnect never reached the Durable Object) would
  * otherwise hold the lease until its request timed out.
  */
 const REPLACED = "Replaced by a newer watcher on this interview";
+/** The long-poll routes older CLIs waited on, before sockets. */
+const RETIRED_ROUTE = /^\/api\/sessions\/[^/]+\/(attach|wait|events\/next)$/;
+/** What any of them answers, with 410 Gone. */
+export const RETIRED_MESSAGE =
+  "This version of kim is too old for Keep it moving: run `kim update`, then try again";
 /** An agent socket's last message when its interview is gone. */
 const DELETED = { type: "deleted", message: "Session not found" };
 
@@ -185,8 +229,7 @@ export function createHub(options: HubOptions) {
   /** The Multica connection, opened with the Worker secret. */
   const multicaAccount = () =>
     secretKey ? embeds.multica(secretKey) : Promise.resolve(null);
-  // Older CLIs' long-polls, held in memory for as long as the request runs.
-  const watchers = new Map<string, Watcher>();
+  const factories = new FactoryStore(options.sql, store);
   // `kim wait` runs once per batch, so an agent counts as watching for a
   // moment after its wait ends; the chat says whether anyone will read.
   const watchedUntil = new Map<string, number>();
@@ -194,7 +237,6 @@ export function createHub(options: HubOptions) {
   // with the last batch, not gone, so a wake holds off for a while.
   const lastWatched = new Map<string, number>();
   const watching = (id: string) =>
-    watchers.has(id) ||
     Boolean(agentSockets?.list(id).length) ||
     (watchedUntil.get(id) ?? 0) > Date.now();
   /**
@@ -206,8 +248,9 @@ export function createHub(options: HubOptions) {
   const liveBesides = (id: string): LiveInterview[] => {
     const now = Date.now();
     const live = new Set([
-      ...watchers.keys(),
-      ...(agentSockets?.list() ?? []).map((socket) => socket.watch.sessionId),
+      ...(agentSockets?.list() ?? [])
+        .filter((socket) => socket.watch.mode !== "factory")
+        .map((socket) => socket.watch.sessionId),
       ...[...watchedUntil]
         .filter(([, until]) => until > now)
         .map(([sessionId]) => sessionId),
@@ -239,18 +282,21 @@ export function createHub(options: HubOptions) {
     const since = Date.now() - (lastWatched.get(id) ?? 0);
     if (since < AGENT_BUSY_MS) {
       const recheck = new Promise<void>((resolve) =>
-        setTimeout(() => {
-          try {
-            if (
-              !watching(id) &&
-              store.hasSession(id) &&
-              store.undeliveredEvents(id).some((e) => USER_EVENTS.has(e.type))
-            )
-              wakeTargets(event);
-          } finally {
-            resolve();
-          }
-        }, AGENT_BUSY_MS - since + 100),
+        setTimeout(
+          () => {
+            try {
+              if (
+                !watching(id) &&
+                store.hasSession(id) &&
+                store.undeliveredEvents(id).some((e) => USER_EVENTS.has(e.type))
+              )
+                wakeTargets(event);
+            } finally {
+              resolve();
+            }
+          },
+          AGENT_BUSY_MS - since + 100,
+        ),
       );
       options.wake?.waitUntil?.(recheck);
       return;
@@ -277,19 +323,12 @@ export function createHub(options: HubOptions) {
   };
   /** A newer watcher takes over: whatever held the interview ends. */
   const replaceWatchers = (id: string) => {
-    watchers.get(id)?.replace();
     for (const socket of agentSockets?.list(id) ?? [])
       endSocket(
         socket,
         { type: "replaced", message: REPLACED },
         AGENT_CLOSE.replaced,
       );
-  };
-  const claim = (id: string, watcher: Watcher) => {
-    const was = watching(id);
-    replaceWatchers(id);
-    watchers.set(id, watcher);
-    if (!was) later(() => broadcast(id));
   };
   /** Watching ends after a grace period, unless another watcher starts. */
   const unwatched = (id: string) => {
@@ -298,11 +337,6 @@ export function createHub(options: HubOptions) {
     setTimeout(() => {
       if (!watching(id)) broadcast(id);
     }, WATCH_GRACE_MS + 50);
-  };
-  const release = (id: string, watcher: Watcher | null) => {
-    if (!watcher || watchers.get(id) !== watcher) return;
-    watchers.delete(id);
-    unwatched(id);
   };
 
   const endSocket = (socket: AgentSocket, last: unknown, code = 1000) => {
@@ -339,6 +373,7 @@ export function createHub(options: HubOptions) {
    */
   const review = (socket: AgentSocket, now: number): number | null => {
     const { sessionId: id, mode, idle, deadline } = socket.watch;
+    if (mode === "factory") return factoryHub.review(socket, now);
     // Its interview went while it waited, and a timer found it first.
     if (!store.hasSession(id)) {
       endSocket(socket, DELETED, AGENT_CLOSE.deleted);
@@ -414,7 +449,7 @@ export function createHub(options: HubOptions) {
   };
   /** The host saw an agent socket close. */
   const agentSocketClosed = (sessionId: string) => {
-    unwatched(sessionId);
+    if (!sessionId.startsWith(FACTORY_WATCH)) unwatched(sessionId);
     wake();
   };
   const app = new Hono();
@@ -425,7 +460,9 @@ export function createHub(options: HubOptions) {
       ? 404
       : /can't manage keys/i.test(message) || message.startsWith(LIMIT_REACHED)
         ? 403
-        : /stopped|replaced by a newer watcher/i.test(message)
+        : /stopped|replaced by a newer watcher|no longer waiting|not connected/i.test(
+              message,
+            )
           ? 409
           : 400;
     return c.json({ error: message }, status);
@@ -478,9 +515,12 @@ export function createHub(options: HubOptions) {
   // An interview that had nothing open and gains questions now waits on the
   // user: notify their devices once per burst of added questions.
   const added = new Map<string, number>();
-  const notify = async () => {
-    if (!options.push) return;
-    const endpoints = store.pushSubscriptions();
+  /** Pushes this workspace's devices but those in `skip`; returns those pushed. */
+  const pushOwn = async (skip: ReadonlySet<string> = new Set()) => {
+    if (!options.push) return [];
+    const endpoints = store
+      .pushSubscriptions()
+      .filter((endpoint) => !skip.has(endpoint));
     await Promise.all(
       endpoints.map(async (endpoint) => {
         const status = await options.push!.send(endpoint).catch(() => 0);
@@ -489,6 +529,13 @@ export function createHub(options: HubOptions) {
           store.removePushSubscription(endpoint);
       }),
     );
+    return endpoints;
+  };
+  // This workspace's devices, then its linked accounts' (each device once).
+  const notify = async () => {
+    if (!options.push) return;
+    const pushed = await pushOwn();
+    await options.pushLinked?.(pushed).catch(() => undefined);
   };
   // The agent's chat replies notify too, once per burst.
   const replied = new Set<string>();
@@ -535,8 +582,6 @@ export function createHub(options: HubOptions) {
     }
     later(() => {
       if (USER_EVENTS.has(event.type)) wakeTargets(event);
-      const watcher = watchers.get(event.sessionId);
-      if (watcher?.write(event)) store.markDelivered(event.sessionId, event.id);
       deliverToSockets(event);
       broadcast(event.sessionId);
       if (OVERVIEW_EVENTS.test(event.type)) pingOverview();
@@ -583,6 +628,14 @@ export function createHub(options: HubOptions) {
   const respondentOf = (c: Context) => c.req.header(RESPONDENT_HEADER) ?? null;
 
   app.get("/health", (c) => c.json({ ok: true }));
+
+  // An older CLI's long-polls held a request open, which kept the Durable
+  // Object awake. They're gone, whoever asks: the CLI must update.
+  app.use("*", async (c, next) => {
+    if (RETIRED_ROUTE.test(c.req.path))
+      return c.json({ error: RETIRED_MESSAGE, code: "cli_outdated" }, 410);
+    await next();
+  });
 
   // An assignee reaches one interview, by its token, and nothing else in
   // the workspace: not the list, keys or devices.
@@ -671,14 +724,18 @@ export function createHub(options: HubOptions) {
       keys: key ? [{ fp: key.fingerprint, publicKey: key.publicKey }] : [],
     };
   };
-  /** The grants to one key for these key ids (`?kid=…&fp=…`). */
+  /** The grants to one key for these key ids (`?kid=…&fp=…`): interviews' and factories'. */
   const grantsByKid = (c: Context) => {
     const fp = c.req.query("fp") ?? "";
     const kids = c.req.queries("kid") ?? [];
+    const wanted = kids.length ? kids.slice(0, 200) : null;
     return {
-      grants: store
-        .grantsTo(fp, kids.length ? kids.slice(0, 200) : null)
-        .map(({ kid, wrapped }) => ({ kid, wrapped })),
+      grants: [
+        ...store
+          .grantsTo(fp, wanted)
+          .map(({ kid, wrapped }) => ({ kid, wrapped })),
+        ...factories.grantsTo(fp, wanted),
+      ],
     };
   };
   /** An interview's key id, its grant to `?fp=`, and who holds one. */
@@ -707,6 +764,21 @@ export function createHub(options: HubOptions) {
   app.get("/api/sessions/kim/pubkeys", (c) => c.json(ownPublicKeys()));
   app.get("/api/sessions/kim/grants", (c) => c.json(grantsByKid(c)));
   app.route("/api/sessions/kim", keys.agentRoutes);
+
+  // Factories, before /api/sessions/:id would take their paths.
+  const factoryHub = factoryRoutes({
+    app,
+    factories,
+    baseUrl,
+    sockets,
+    agentSockets,
+    blobs: options.blobs,
+    sessionSockets: options.sessionSockets,
+    notify,
+    pingOverview,
+    endSocket,
+    wake,
+  });
 
   // Agent routes. Fixed paths go before /api/sessions/:id.
   app.get("/api/sessions/projects", (c) => c.json(store.listProjects()));
@@ -993,74 +1065,19 @@ export function createHub(options: HubOptions) {
   app.post("/api/sessions/:id/chat", async (c) =>
     c.json(store.addChatMessage(c.req.param("id"), "agent", await body(c))),
   );
-  app.get("/api/sessions/:id/attach", (c) => {
-    const id = c.req.param("id");
-    store.getSession(id, baseUrl);
-    const encoder = new TextEncoder();
-    let lease: Watcher | null = null;
-    let heartbeat: ReturnType<typeof setInterval> | null = null;
-    const stop = () => {
-      if (heartbeat) clearInterval(heartbeat);
-      release(id, lease);
-    };
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        let open = true;
-        const writeLine = (value: unknown) => {
-          if (!open) return false;
-          try {
-            controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
-            return true;
-          } catch {
-            open = false;
-            stop();
-            return false;
-          }
-        };
-        const pending = store.undeliveredEvents(id);
-        writeLine({
-          type: "snapshot",
-          session: forAgent(store.getSession(id, baseUrl)),
-          events: pending,
-        });
-        if (pending.length) store.markDelivered(id, pending.at(-1)!.id);
-        lease = {
-          write: (event) => writeLine({ type: "event", event }),
-          replace: () => {
-            writeLine({ type: "replaced", message: REPLACED });
-            open = false;
-            stop();
-            try {
-              controller.close();
-            } catch {
-              /* already closed */
-            }
-          },
-        };
-        claim(id, lease);
-        // Proxies drop idle connections; a heartbeat line keeps this one open.
-        heartbeat = setInterval(
-          () => writeLine({ type: "heartbeat" }),
-          HEARTBEAT_MS,
-        );
-        c.req.raw.signal.addEventListener("abort", () => {
-          open = false;
-          stop();
-        });
-        later(() => broadcast(id));
-      },
-      cancel: stop,
-    });
-    return new Response(stream, {
-      headers: {
-        "content-type": "application/x-ndjson",
-        "cache-control": "no-cache",
-      },
-    });
-  });
-
+  // The agent marks a pinned comment seen, or fixed.
+  app.post("/api/sessions/:id/pins/:pin/state", async (c) =>
+    c.json(
+      store.setPinState(
+        c.req.param("id"),
+        c.req.param("pin"),
+        "agent",
+        await body(c),
+      ),
+    ),
+  );
   // The CLI waits over a WebSocket, which the Durable Object can hibernate
-  // while nothing happens; the HTTP waits below stay for older CLIs.
+  // while nothing happens. The old HTTP waits are gone (RETIRED_ROUTE).
   app.get("/api/sessions/:id/socket", (c) => {
     if (!agentSockets)
       return c.json({ error: "Sockets are not available here" }, 501);
@@ -1097,7 +1114,7 @@ export function createHub(options: HubOptions) {
     });
     store.touchHook(id);
     if (!wasPresent) later(() => broadcast(id));
-    const waiting = watchers.has(id) || Boolean(agentSockets?.list(id).length);
+    const waiting = Boolean(agentSockets?.list(id).length);
     const events = store.undeliveredEvents(id);
     const due = batchDue(
       events,
@@ -1116,63 +1133,13 @@ export function createHub(options: HubOptions) {
     });
   });
 
-  app.get("/api/sessions/:id/events/next", async (c) => {
-    const id = c.req.param("id");
-    store.getSession(id, baseUrl);
-    const existing = store.undeliveredEvents(id);
-    if (existing.length) {
-      store.markDelivered(id, existing.at(-1)!.id);
-      later(() => broadcast(id));
-      return c.json({
-        session: forAgent(store.getSession(id, baseUrl)),
-        events: existing,
-      });
-    }
-    const timeout = bounded(c.req.query("timeout"), 25_000, 0, 30_000);
-    const events = await new Promise<InterviewEvent[] | null>((resolve) => {
-      const finish = (found: InterviewEvent[] | null) => {
-        clearTimeout(timer);
-        release(id, watcher);
-        resolve(found);
-      };
-      const watcher: Watcher = {
-        write: (event) => {
-          finish([event]);
-          return false;
-        },
-        replace: () => finish(null),
-      };
-      claim(id, watcher);
-      const timer = setTimeout(() => finish([]), timeout);
-      c.req.raw.signal.addEventListener("abort", () => finish([]));
-    });
-    if (!events) throw new Error(REPLACED);
-    if (events.length) store.markDelivered(id, events.at(-1)!.id);
-    later(() => broadcast(id));
-    return c.json({ session: forAgent(store.getSession(id, baseUrl)), events });
-  });
-
-  app.get("/api/sessions/:id/wait", async (c) => {
-    const id = c.req.param("id");
-    store.getSession(id, baseUrl);
-    const batch = await waitForBatch(id, {
-      idle: bounded(c.req.query("idle"), 15_000, 0, 600_000),
-      timeout: bounded(c.req.query("timeout"), 600_000, 0, 3_600_000),
-      partial: c.req.query("partial") === "1",
-      signal: c.req.raw.signal,
-      store,
-      claim: (watcher) => claim(id, watcher),
-      release: (watcher) => release(id, watcher),
-      broadcast,
-    });
-    if (!batch) throw new Error(REPLACED);
-    return c.json(batch);
-  });
-
   // Browser routes. The Worker sends only this workspace's signed-in user
   // here, so the interview list needs no session token.
   app.get("/api/browser/overview", (c) =>
-    c.json({ sessions: store.summaries() }),
+    c.json({
+      sessions: store.summaries(),
+      factories: factories.summaries(baseUrl),
+    }),
   );
   app.get("/api/browser/push/key", (c) =>
     c.json({ publicKey: options.push?.publicKey ?? null }),
@@ -1185,9 +1152,10 @@ export function createHub(options: HubOptions) {
     store.removePushSubscription(String((await body(c)).endpoint ?? ""));
     return c.json({ ok: true });
   });
+  // A test reaches only this workspace's devices.
   app.post("/api/browser/push/test", async (c) => {
     if (!options.push) return c.json({ error: "Push is not configured" }, 503);
-    await notify();
+    await pushOwn();
     return c.json({ ok: true, devices: store.pushSubscriptions().length });
   });
   // Encryption in the browser: setting up, the ways to unlock, grants.
@@ -1210,7 +1178,9 @@ export function createHub(options: HubOptions) {
     return c.json(store.accountKey());
   });
   app.post("/api/browser/account/reset", (c) => {
+    const old = store.accountKey()?.fingerprint;
     store.resetAccountKey();
+    if (old) factories.dropGrants(old);
     return c.json({ ok: true });
   });
   // The Multica connection wake targets reply with: a server and a
@@ -1337,6 +1307,17 @@ export function createHub(options: HubOptions) {
         "user",
         await body(c),
         respondentOf(c),
+      ),
+    ),
+  );
+  // The user closes a fixed pin, or reopens one.
+  app.post("/api/browser/:token/pins/:pin/state", async (c) =>
+    c.json(
+      store.setPinState(
+        tokenSession(c.req.param("token")),
+        c.req.param("pin"),
+        "user",
+        await body(c),
       ),
     ),
   );
@@ -1537,6 +1518,15 @@ export function createHub(options: HubOptions) {
       return c.json({ error: "Expected a WebSocket" }, 426);
     return options.inboxSockets.accept();
   });
+  // A linked account's hub pushing: this workspace's devices it hasn't
+  // reached yet. Never passed on, so links can't make it loop.
+  app.post("/internal/push", async (c) => {
+    const { skip } = await body(c);
+    const pushed = await pushOwn(
+      new Set(Array.isArray(skip) ? skip.map(String) : []),
+    );
+    return c.json({ pushed });
+  });
   app.post("/internal/inbox/ping", async (c) => {
     const { token } = await body(c);
     options.inboxSockets?.send(
@@ -1563,13 +1553,21 @@ export function createHub(options: HubOptions) {
       const id = store.sessionIdForToken(token);
       return Boolean(id) && (await embeds.opens(id!, embed));
     },
+    /** A factory page's state message, and whether the factory exists. */
+    factoryMessage: factoryHub.message,
+    hasFactory: factoryHub.has,
+    /** A factory session's relay and pages: what they said, and their comings and goings. */
+    relayMessage: factoryHub.relayMessage,
+    relayClosed: factoryHub.relayClosed,
+    viewerOpened: factoryHub.viewerOpened,
+    viewerClosed: factoryHub.viewerClosed,
+    hasSession: factoryHub.hasSession,
     /** The alarm went off: settle agent sockets whose time has come. */
     wake,
     agentSocketClosed,
   };
 }
 
-const HEARTBEAT_MS = 25_000;
 /** A socket costs nothing while it waits, so it may wait a week. */
 const SOCKET_WAIT_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 const OVERVIEW_PING_MS = 300;
@@ -1653,7 +1651,7 @@ const RESPONDENT_ALLOWED: Array<[method: string, path: RegExp]> = [
   ],
   [
     "POST",
-    /^\/api\/browser\/([^/]+)\/(questions\/[^/]+\/answer|chat|stage|stage\/visibility|frames\/[^/]+\/position|drafts\/send)$/,
+    /^\/api\/browser\/([^/]+)\/(questions\/[^/]+\/answer|chat|pins\/[^/]+\/state|stage|stage\/visibility|frames\/[^/]+\/position|drafts\/send)$/,
   ],
   // The assignee's agent, through the Worker's inbox routes.
   [
@@ -1745,6 +1743,9 @@ const USER_EVENTS = new Set([
   "answer.submitted",
   "answer.revised",
   "chat.message",
+  // The user closed a fixed pin, or reopened one that isn't right yet.
+  "pin.reopened",
+  "pin.closed",
 ]);
 /** Questions still without an answer, whoever they wait on. */
 const unanswered = (store: InterviewStore, id: string) =>
@@ -1767,70 +1768,11 @@ function batchDue(
   const latest = events.filter((event) => USER_EVENTS.has(event.type)).at(-1);
   if (!latest) return null;
   // Someone who asked something is waiting on the reply.
-  const quiet = open && latest.type !== "chat.message" ? idle : SETTLE_MS;
+  const quiet =
+    open && latest.type !== "chat.message" && latest.type !== "pin.reopened"
+      ? idle
+      : SETTLE_MS;
   return Date.parse(latest.createdAt) + quiet;
-}
-
-/**
- * Collects events until the user pauses for `idle` ms or finishes every open
- * question, then returns them as one batch.
- * A `partial` request that times out first returns `{ partial: true }` and
- * leaves the events queued, so a client can chain short requests into one
- * long wait. A wait a newer watcher took over resolves to null and leaves
- * the events queued for that watcher.
- */
-async function waitForBatch(
-  id: string,
-  options: {
-    idle: number;
-    timeout: number;
-    partial: boolean;
-    signal: AbortSignal;
-    store: InterviewStore;
-    claim: (watcher: Watcher) => void;
-    release: (watcher: Watcher) => void;
-    broadcast: (id: string) => void;
-  },
-): Promise<unknown> {
-  const { store, broadcast } = options;
-  const events = store.undeliveredEvents(id);
-  return new Promise((resolve) => {
-    let done = false;
-    let quietTimer: ReturnType<typeof setTimeout> | null = null;
-    const finish = (complete: boolean | "replaced") => {
-      if (done) return;
-      done = true;
-      clearTimeout(overall);
-      if (quietTimer) clearTimeout(quietTimer);
-      options.release(watcher);
-      if (complete === "replaced") return resolve(null);
-      if (!complete) return resolve({ partial: true });
-      if (events.length) store.markDelivered(id, events.at(-1)!.id);
-      setTimeout(() => broadcast(id), 0);
-      resolve(batchSummary(store.getSession(id, ""), events));
-    };
-    const evaluate = () => {
-      const due = batchDue(events, unanswered(store, id), options.idle);
-      if (due === null) return;
-      if (quietTimer) clearTimeout(quietTimer);
-      quietTimer = setTimeout(
-        () => finish(true),
-        Math.max(0, due - Date.now()),
-      );
-    };
-    const watcher: Watcher = {
-      write: (event) => {
-        if (!events.some((known) => known.id === event.id)) events.push(event);
-        evaluate();
-        return false;
-      },
-      replace: () => finish("replaced"),
-    };
-    options.claim(watcher);
-    const overall = setTimeout(() => finish(!options.partial), options.timeout);
-    options.signal.addEventListener("abort", () => finish(false));
-    evaluate();
-  });
 }
 
 /**
@@ -1890,10 +1832,34 @@ function batchSummary(session: SessionView, events: InterviewEvent[]) {
                   x: Math.round(message.pin.x),
                   y: Math.round(message.pin.y),
                   width: Math.round(message.pin.width),
+                  ...pinProgress(message.pin),
                 },
               }
             : {}),
         };
+      }),
+    // Pins the user closed or reopened: reopened ones still need work.
+    pins: events
+      .filter(
+        (event) => event.type === "pin.reopened" || event.type === "pin.closed",
+      )
+      .flatMap((event) => {
+        const message = session.chat.find(
+          (item) => item.id === event.payload.messageId,
+        );
+        if (!message?.pin) return [];
+        return [
+          {
+            n: message.pin.n,
+            messageId: message.id,
+            state: event.type === "pin.reopened" ? "open" : "closed",
+            artifactId: message.pin.artifactId,
+            artifact: titles.get(message.pin.artifactId) ?? null,
+            element: message.pin.element,
+            comment: message.text,
+            ...pinProgress(message.pin),
+          },
+        ];
       }),
     answers: session.questions
       .map((question, index) => ({ question, number: index + 1 }))
@@ -1917,6 +1883,11 @@ function batchSummary(session: SessionView, events: InterviewEvent[]) {
     stageVisible: session.stageVisible,
     status: session.status,
   };
+}
+
+/** Where a pin is in the loop, once it has moved on from open. */
+function pinProgress(pin: PinView) {
+  return pin.state && pin.state !== "open" ? { state: pin.state } : {};
 }
 
 /** Which interview sent to them this is, as the assignee's agent sees it. */
@@ -2075,12 +2046,30 @@ const ID = "[^/]+";
  */
 const KEY_ALLOWED: Array<[method: string, path: RegExp]> = [
   ["GET", /^\/api\/sessions(\/projects)?$/],
+  // A factory's engine: everything but deleting it and its webhook's secret.
+  [
+    "GET",
+    new RegExp(
+      `^/api/sessions/factories(/${ID}(/(grant|ranking|events|socket|sessions/${ID}/relay))?)?$`,
+    ),
+  ],
+  ["POST", /^\/api\/sessions\/factories$/],
+  [
+    "POST",
+    new RegExp(`^/api/sessions/factories/${ID}/(blobs/missing|line|ack|chat)$`),
+  ],
+  [
+    "PUT",
+    new RegExp(
+      `^/api/sessions/factories/${ID}/(state|gates/${ID}|blobs/${ID})$`,
+    ),
+  ],
   // Encryption: a cloud environment holds the content key, so it reads grants.
   ["GET", /^\/api\/sessions\/kim\/(account|pubkeys|grants)$/],
   [
     "GET",
     new RegExp(
-      `^/api/sessions/${ID}(/(attach|wait|events/next|socket|chat|grant|artifacts/${ID}/content))?$`,
+      `^/api/sessions/${ID}(/(socket|chat|grant|artifacts/${ID}/content))?$`,
     ),
   ],
   ["POST", /^\/api\/sessions$/],

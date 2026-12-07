@@ -138,22 +138,17 @@ describe("agent socket watchers", () => {
     expect(fresh.socket.messages()[0].batch.answers).toHaveLength(2);
   });
 
-  it("replaces an older CLI's HTTP wait, and is replaced by one", async () => {
+  it("leaves an older CLI's HTTP wait out: it's told to update", async () => {
     const { open, app, session } = setup();
-    const stale = app.inject({
+    const { socket } = await open("mode=wait");
+    const old = await app.inject({
       method: "GET",
       url: `/api/sessions/${session.id}/wait?idle=0&timeout=60000`,
     });
-    await vi.advanceTimersByTimeAsync(0);
-    const { socket } = await open("mode=wait");
-    expect((await stale).statusCode).toBe(409);
-    const newer = app.inject({
-      method: "GET",
-      url: `/api/sessions/${session.id}/wait?idle=0&timeout=10`,
-    });
-    await vi.advanceTimersByTimeAsync(20);
-    await newer;
-    expect(socket.closed?.code).toBe(4409);
+    expect(old.statusCode).toBe(410);
+    expect(old.json().error).toContain("kim update");
+    // The socket already waiting carries on.
+    expect(socket.closed).toBeNull();
   });
 
   it("shows the agent as watching while a socket is open", async () => {

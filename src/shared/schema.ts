@@ -227,8 +227,26 @@ export const PinInputSchema = z.object({
   width: z.number().finite().positive().max(10_000),
 });
 export type PinInput = z.input<typeof PinInputSchema>;
+/**
+ * Where a pinned comment is in the review loop: the agent marks it seen
+ * when it picks it up and fixed when the change is in; only the user
+ * closes it, or reopens it.
+ */
+export const pinStates = ["open", "seen", "fixed", "closed"] as const;
+export type PinState = (typeof pinStates)[number];
+/** Who may move a pin to each state. */
+export const PIN_STATES_BY: Record<"agent" | "user", readonly PinState[]> = {
+  agent: ["seen", "fixed"],
+  user: ["open", "closed"],
+};
+export const PinStateInputSchema = z.object({ state: z.enum(pinStates) });
+
 /** A pin as stored: numbered in the order pins were sent. */
-export type PinView = z.output<typeof PinInputSchema> & { n: number };
+export type PinView = z.output<typeof PinInputSchema> & {
+  n: number;
+  /** Open until the agent or the user moves it on. */
+  state?: PinState;
+};
 
 /** Where the user put an artifact's frame on the canvas. */
 export const FramePositionSchema = z.object({ x: coordinate, y: coordinate });

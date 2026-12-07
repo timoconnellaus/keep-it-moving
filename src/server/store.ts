@@ -31,6 +31,9 @@ import {
   type FramePosition,
   type OriginView,
   type PinView,
+  PIN_STATES_BY,
+  PinStateInputSchema,
+  type PinState,
   type ProjectView,
   type SessionSummary,
   type StageSource,
@@ -121,6 +124,8 @@ const ATTRIBUTION_COLUMNS = [
   ["artifacts", "format"],
   // A sealed artifact's keyed hash, compared with its repo copy's.
   ["artifacts", "content_tag"],
+  // Where a pinned comment is in the review loop (PinState); null is open.
+  ["chat_messages", "pin_state"],
 ] as const;
 
 type Binding = Pick<QuestionView, "optionValues" | "control" | "unit">;
@@ -157,11 +162,16 @@ export const LIMIT_REACHED = "Limit reached";
 
 /** 192 random bits, URL-safe: the secret part of a session's browser URL. */
 function sessionToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(24));
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  // Never starting with "-", so a command line can't read it as a flag: a
+  // draw that would is drawn again.
+  for (;;) {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const token = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    if (!token.startsWith("-")) return token;
+  }
 }
 
 /** What the assignee's agent hasn't been given yet; see inboxChanges. */
@@ -283,6 +293,17 @@ export class InterviewStore {
       } catch {
         /* already there */
       }
+    // When the interview's last event came, so the home list never reads
+    // every event; filled in once from the events there are.
+    try {
+      sql.exec("ALTER TABLE sessions ADD COLUMN last_event_at TEXT");
+      sql.exec(
+        "UPDATE sessions SET last_event_at = (SELECT MAX(created_at) FROM events e WHERE e.session_id = sessions.id)",
+      );
+    } catch {
+      /* already there */
+    }
+    sql.exec("CREATE INDEX IF NOT EXISTS sessions_kid ON sessions(kid)");
   }
 
   subscribe(listener: (event: InterviewEvent) => void): () => void {
@@ -342,7 +363,7 @@ export class InterviewStore {
    * existing project; otherwise the detected key finds or creates one, so
    * every worktree and cloud session of a repo shares it.
    */
-  private resolveProject(origin: {
+  resolveProject(origin: {
     project?: string | undefined;
     projectKey?: string | undefined;
     projectName?: string | undefined;
@@ -410,14 +431,13 @@ export class InterviewStore {
           (SELECT COUNT(*) FROM questions q WHERE q.session_id = s.id AND q.deleted = 0) total,
           (SELECT COUNT(*) FROM questions q JOIN answers a ON a.question_id = q.id
             WHERE q.session_id = s.id AND q.deleted = 0) answered,
-          (SELECT MAX(created_at) FROM events e WHERE e.session_id = s.id) last_event,
           (SELECT json_object('text', text, 'at', created_at) FROM chat_messages c
             WHERE c.session_id = s.id AND c.author = 'agent' ORDER BY created_at DESC, rowid DESC LIMIT 1) last_reply,
           (SELECT author FROM chat_messages c
             WHERE c.session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1) last_author,
           (SELECT json_group_array(fp) FROM grants g WHERE g.session_id = s.id) grant_fps
         FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
-        ORDER BY COALESCE(last_event, s.updated_at) DESC LIMIT 200`,
+        ORDER BY COALESCE(s.last_event_at, s.updated_at) DESC LIMIT 200`,
       )
       .map((row) => {
         const total = Number(row.total);
@@ -444,7 +464,7 @@ export class InterviewStore {
           // An assigned interview waits on its assignee, not the owner.
           open: status === "active" && !row.assignee ? total - answered : 0,
           assignee: optional(row.assignee),
-          lastActivity: String(row.last_event ?? row.updated_at),
+          lastActivity: String(row.last_event_at ?? row.updated_at),
           lastReply: row.last_reply
             ? json<{ text: string; at: string }>(row.last_reply)
             : null,
@@ -702,8 +722,59 @@ export class InterviewStore {
         deliveredAt: optional(row.delivered_at),
         createdAt: String(row.created_at),
         authorEmail: optional(row.author_email),
-        pin: row.pin ? json<PinView>(row.pin) : null,
+        pin: row.pin
+          ? {
+              ...json<PinView>(row.pin),
+              state: (optional(row.pin_state) as PinState | null) ?? "open",
+            }
+          : null,
       }));
+  }
+
+  /**
+   * Moves a pinned comment on in the review loop: the agent marks it seen
+   * or fixed, the user closes or reopens it. `pin` is its number or its
+   * message's id. A user's move reaches the agent with the next batch.
+   */
+  setPinState(
+    sessionId: string,
+    pin: string,
+    by: ChatAuthor,
+    input: unknown,
+  ): PinView {
+    this.requireActive(sessionId);
+    const { state } = PinStateInputSchema.parse(input);
+    if (!PIN_STATES_BY[by].includes(state))
+      throw new Error(
+        by === "agent"
+          ? `The agent marks a pin ${PIN_STATES_BY.agent.join(" or ")}; only the user closes or reopens it`
+          : `Only the agent marks a pin ${PIN_STATES_BY.agent.join(" or ")}`,
+      );
+    const message = this.chat(sessionId).find(
+      (item) =>
+        item.pin &&
+        (item.id === pin || String(item.pin.n) === pin.replace(/^#/, "")),
+    );
+    if (!message?.pin) throw new Error(`No pin ${pin} in this session`);
+    this.sql.all(
+      "UPDATE chat_messages SET pin_state = ? WHERE id = ? AND session_id = ?",
+      state === "open" ? null : state,
+      message.id,
+      sessionId,
+    );
+    this.emit(
+      sessionId,
+      by === "user"
+        ? `pin.${state === "open" ? "reopened" : state}`
+        : `pin.${state}`,
+      {
+        messageId: message.id,
+        n: message.pin.n,
+        state,
+        by,
+      },
+    );
+    return { ...message.pin, state };
   }
 
   /**
@@ -790,7 +861,7 @@ export class InterviewStore {
     return this.chat(sessionId).find((message) => message.id === id)!;
   }
 
-  private projectFor(projectId: unknown): ProjectView | null {
+  projectFor(projectId: unknown): ProjectView | null {
     if (!projectId) return null;
     const row = first(
       this.sql,
@@ -1921,7 +1992,7 @@ export class InterviewStore {
   markDelivered(sessionId: string, throughId: number): void {
     const at = now();
     this.sql.all(
-      "UPDATE events SET delivered=1 WHERE session_id=? AND id<=?",
+      "UPDATE events SET delivered=1 WHERE session_id=? AND id<=? AND delivered=0",
       sessionId,
       throughId,
     );
@@ -1953,6 +2024,11 @@ export class InterviewStore {
       JSON.stringify(payload),
       createdAt,
     )!;
+    this.sql.all(
+      "UPDATE sessions SET last_event_at=? WHERE id=?",
+      createdAt,
+      sessionId,
+    );
     const event = { id: Number(row.id), sessionId, type, payload, createdAt };
     for (const listener of this.listeners) listener(event);
     return event;

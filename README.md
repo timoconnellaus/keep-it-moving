@@ -56,13 +56,13 @@ kim skill install
 kim login
 ```
 
-`skill install` asks which agents get the interviewer skill: Claude Code, Codex, Pi, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Amp, Factory Droid, Windsurf, Antigravity, Goose, Kiro CLI, Roo Code, Kilo Code or Qwen Code, with the ones on this machine listed first and ticked. Agents that read `~/.agents/skills` themselves, such as Cline, Warp and Zed, get it without being picked. Then ask Claude to interview you about something, such as "interview me about this feature", and answer in the browser.
+`skill install` asks which agents get kim's skills (the interviewer, and live-review for reviewing a running app): Claude Code, Codex, Pi, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Amp, Factory Droid, Windsurf, Antigravity, Goose, Kiro CLI, Roo Code, Kilo Code or Qwen Code, with the ones on this machine listed first and ticked. Agents that read `~/.agents/skills` themselves, such as Cline, Warp and Zed, get it without being picked. Then ask Claude to interview you about something, such as "interview me about this feature", and answer in the browser.
 
-The skill lives in `~/.agents/skills/interviewer`, a copy kim made (marked by `.installed-by-kim`), and each chosen agent's skills folder links to it. Every `kim` run refreshes that copy when the CLI's bundled skill has changed, so the agents stay current. Outside a terminal, pick agents with `--agents claude,codex,cursor` (`kim skill agents` lists the ids and folders) or `--all` for every agent found on the machine; without either it uses the last choice, or Claude Code. It never replaces a link or folder it didn't make, such as a dev checkout's links, unless `--force`. `kim skill uninstall` removes what it made.
+Each skill lives in `~/.agents/skills/<name>` (`interviewer`, `live-review`), a copy kim made (marked by `.installed-by-kim`), and each chosen agent's skills folder links to it. Every `kim` run refreshes those copies when the CLI's bundled skills have changed, and adds a skill kim has gained since, so the agents stay current. Outside a terminal, pick agents with `--agents claude,codex,cursor` (`kim skill agents` lists the ids and folders) or `--all` for every agent found on the machine; without either it uses the last choice, or Claude Code. It never replaces a link or folder it didn't make, such as a dev checkout's links, unless `--force`. `kim skill uninstall` removes what it made.
 
 For Claude Code and Codex, kim also installs its agent hooks, and keeps them current the way it keeps the skill copy current: `skill install`, `skill refresh`, `kim update` and every other `kim` run make sure each chosen agent that has hooks has kim's entries, rewriting them when their definition changes (kim records a hash of the entries per hooks file in `hooks-install.json` in its config folder, and checks the hooks file still has them, so entries something else removed come back on the next run). It never installs them for an agent you didn't choose for the skill, never fails or slows a command over them, and leaves a hooks file it can't parse as it is. To opt out, `kim hooks uninstall` (or `skill install --no-hooks`): runs then leave them out until `kim hooks install` opts back in. `kim hooks status` says which events have them, and `--agents claude,codex` picks agents for `hooks install`. [Answers while the agent works](#answers-while-the-agent-works) has how they work.
 
-kim keeps itself up to date. Every six hours a `kim` run checks the site's `/cli-version.json` (the build `npm run pack:cli` stamped into the package, a static file), and when a newer build is out it says so in one line on stderr and runs `kim update` detached in the background, logging to `update.log` in kim's config folder (one at a time, under `update.lock` there). The next run refreshes the skill copy and hooks from the new CLI, as every run does. A hook can start the check too, but leaves it to a detached `kim` so the agent never waits on it. kim doesn't update itself when `KEEP_IT_MOVING_NO_AUTO_UPDATE=1`, or when it runs from a git checkout (a dev `npm link`): then, or when the install fails (npm without write access to its global folder, say), it says `kim update available: run kim update` instead. `kim update` reinstalls the CLI from the site and refreshes the skill and hooks.
+kim keeps itself up to date. Every six hours a `kim` run checks the site's `/cli-version.json` (the build `npm run pack:cli` stamped into the package, a static file), and when a newer build is out it says so in one line on stderr and runs `kim update` detached in the background, logging to `update.log` in kim's config folder (one at a time, under `update.lock` there). The next run refreshes the skill copy and hooks from the new CLI, as every run does. A hook can start the check too, but leaves it to a detached `kim` so the agent never waits on it. kim doesn't update itself when `KEEP_IT_MOVING_NO_AUTO_UPDATE=1`, or when it runs from a git checkout (a dev `npm link`): then, or when the install fails (npm without write access to its global folder, say), it says `kim update available: run kim update` instead. `cli-version.json` also names the oldest CLI version the service still serves (`minimum`, set in `scripts/pack-cli.mjs`); a kim older than that which can't update itself says it is too old and to run `kim update`. `kim update` reinstalls the CLI from the site and refreshes the skill and hooks.
 
 The code is at https://github.com/timoconnellaus/keep-it-moving. Sign in at https://keep-it-moving.zerobsai.com and use it as is, or deploy your own copy.
 
@@ -70,19 +70,20 @@ The code is at https://github.com/timoconnellaus/keep-it-moving. Sign in at http
 
 It's open source (see [License](#license)), so run your own copy for yourself or your company, for free.
 
-You need a Cloudflare account with a domain on it, and a Google Cloud project for the sign-in.
+You need a Cloudflare account with a domain on it, a Google Cloud project for the sign-in, Node.js 22.13 or newer, and [bun](https://bun.sh), which installs the dependencies (Node runs everything).
 
 1. In `wrangler.jsonc`, set `account_id` to yours, `routes` to your domain, and `PUBLIC_URL` to its origin. Create a KV namespace (`npx wrangler kv namespace create OAUTH_KV`) and put its id in `kv_namespaces`.
 2. Create the Google OAuth client and set its secrets, as in [Sign-in and secrets](#sign-in-and-secrets). Leave `OWNER_EMAIL` out.
 3. For phone notifications, generate a VAPID key pair: put the public key in `VAPID_PUBLIC_KEY` and the private JWK in the `VAPID_PRIVATE_JWK` secret. Without them, notifications are off.
-4. `npm install && npm run deploy`.
+4. For factories' files (walkthrough videos and mockups), create the R2 bucket `wrangler.jsonc` names: `npx wrangler r2 bucket create keep-it-moving-blobs`. Without it, uploads are refused and everything else works.
+5. `bun install && bun run deploy`.
 
 Your deployment serves its own CLI at `<your origin>/cli.tgz`. The CLI talks to keep-it-moving.zerobsai.com unless told otherwise, so set `KEEP_IT_MOVING_URL=<your origin>` in your shell profile before `kim login`.
 
 ## Develop
 
 ```sh
-npm install
+bun install             # bun installs the dependencies (bun.lock); Node runs everything
 npm run link:dev        # builds the CLI and links the `interviewer` executable
 npm run link:skill      # links the skill to this checkout
 kim login       # browser sign-in: Google, then OAuth back to the CLI
@@ -135,7 +136,7 @@ kim inbox wait [<interview>]                 # blocks until something new arrive
 
 People often have more than one Google account, and an interview can be assigned to one while the browser is signed in as another. Linking makes them count as one person: an interview opens in any of them, whether it was sent to one of them or is one of their own. While signed in as one account, **Link another Google account** in the Account menu (or **Link t•••@gmail.com to this account** on the page an interview sent to another address shows) goes through Google's sign-in, with the account chooser, as the other account. When Google comes back, the two are linked and the browser is still signed in as the first. Links are symmetric and transitive: link A to B and B to C, and all three are linked. A group holds at most 10 addresses. The Account menu lists the others and unlinks any of them.
 
-An interview assigned to any address in a group opens for every account in it, and **Shared with you** lists all of them, saying which address each was sent to. The owner's hub still sees the address they assigned (the Worker sets the respondent header to it, not to the account that signed in), so answers and messages say who it was sent to. An interview from a linked account's own workspace opens too, with the same access its owner has: the Worker finds the owner from the token's `owner:` index (or, for interviews from before the index, by asking each linked workspace once and recording the answer) and sends the requests there. Each account still keeps its own workspace and home list; linking doesn't merge them, and never touches agent keys, devices or the agent API: `hubFor` still maps each email to its own workspace, and only browser requests for a specific interview read links.
+An interview assigned to any address in a group opens for every account in it, and **Shared with you** lists all of them, saying which address each was sent to. The owner's hub still sees the address they assigned (the Worker sets the respondent header to it, not to the account that signed in), so answers and messages say who it was sent to. An interview from a linked account's own workspace opens too, with the same access its owner has: the Worker finds the owner from the token's `owner:` index (or, for interviews from before the index, by asking each linked workspace once and recording the answer) and sends the requests there. Each account still keeps its own workspace and home list; linking doesn't merge them, and never touches agent keys or the agent API: `hubFor` still maps each email to its own workspace, and only browser requests for a specific interview or factory, the home page's overview, and pushes read links.
 
 In `OAUTH_KV`, `link:<email>` names the email's group and `links:<group>` lists its members, both read through the Worker's 30-second cache. Two emails are linked only when both `link:` keys name the same group, so a merge or unlink that stops halfway leaves accounts unlinked, never linked by mistake. Unlinking takes effect at once in the Worker that handled it and within about a minute everywhere (the cache, then KV's own propagation). A page the other account already has open keeps its live socket until it reloads; its writes are refused.
 
@@ -157,6 +158,12 @@ Every interview's token is indexed to its owner (`owner:<token>` in `OAUTH_KV`, 
 - **Not indexed** (made before the index, or deleted): "This interview isn't in <your email>. It may be in another Google account you use, or it was deleted." When the signed-in account does have it, the page opens as before and indexes it.
 
 These are the Worker's own pages for `/s/<token>`. The API and socket get the same message as JSON, with `code` `sent-elsewhere` or `other-account`. An unindexed token's calls go to the signed-in account's own workspace, as before; the app never gets that far, because its page is the Worker's. Only the masked address is shown, and only to someone holding the private link. "This interview was deleted." is kept for a deletion while the page is open.
+
+Factories get the same treatment. Each is indexed to its owner (`factory-owner:<id>`, written when the engine's `kim factory create` makes it, removed when it's deleted). A linked account's factory opens in its owner's workspace, from its page (`/f/<id>…`), its browser API (`/api/browser/factories/<id>…`: the view, ranking, line, comments, decisions and their undo, files, grant) and its live socket (`/ws/factories/<id>`), so what you do on it reaches the engine's `kim factory wait` as if you were signed in as the owner. Someone not linked gets "This factory is in another account (t•••@gmail.com)" with **Switch account**, or `code` `other-account` as JSON. A factory from before the index is looked for, on its page and its first load, in your own workspace and then each linked account's, and indexed where it's found; found nowhere, the page says "There is no factory at this address in <your email>". **Home** lists the factories in your linked accounts' workspaces too, each saying which account it's in. An encrypted one opens with your keys: the CLI grants a new factory's key to the account's keys and its linked accounts', and the page fetches that grant from the owner's workspace through the factory's own `grant` route. Push notifications reach your linked accounts' devices too: see [Linked accounts' devices](#linked-accounts-devices). "This factory was deleted." is kept for a deletion while the page is open.
+
+### Linked accounts' devices
+
+One person signed in on their phone as one account, with their agents on another, still hears about everything. When a workspace pushes (questions newly waiting, an assignee's answers, an agent's reply, a factory's item newly waiting or blocked, a line the engine stopped), it pushes its own devices, then the Worker side asks each linked account's workspace to push its devices, passing the endpoints already pushed so a device registered in more than one workspace hears once. Each device is one that turned notifications on in its own account, and each workspace forgets its own gone devices. Links are read at send time (with their 30-second cache), so unlinking stops it. The device's service worker asks `/api/browser/overview` as the account it is signed in to, which carries the linked accounts' factories and, as `linkedSessions`, their active interviews (the home page leaves those alone): the notification names the newest thing waiting in any of them, "N more wait" counts across all of them, and a tap opens its page from that account, routed to the owner's workspace as above. **Send a test** stays on its own workspace's devices.
 
 ## End-to-end encryption
 
@@ -328,7 +335,7 @@ kim chat list <session-id>
 
 The page shows whether an agent is watching, so a message sent while none is says it will be read at the next check-in. A message from the user puts the interview on the agent ("Waiting on the agent" on the home page) and never notifies the user; the agent's replies notify like new questions do.
 
-Two lower-level watchers remain. `attach` emits a snapshot and queued events, then streams NDJSON until cancelled. `events next <session-id> --timeout 25000` long-polls for the next event. Cancelling a watcher never stops the interview. One watcher holds a session at a time, and the newest wins: a new `wait`, `attach` or `events next` takes over, the old one ends (`wait` and `events next` fail with "Replaced by a newer watcher", `attach` emits a `replaced` line and closes), and anything still queued goes to the new one. So a killed watcher never blocks the next.
+Two lower-level watchers remain. `attach` emits a snapshot and queued events, then streams NDJSON until cancelled. `events next <session-id> --timeout 25000` waits up to 30 seconds for the next event. Both wait over the interview's socket, as `wait` does. Cancelling a watcher never stops the interview. One watcher holds a session at a time, and the newest wins: a new `wait`, `attach` or `events next` takes over, the old one ends (`wait` and `events next` fail with "Replaced by a newer watcher", `attach` emits a `replaced` line and closes), and anything still queued goes to the new one. So a killed watcher never blocks the next. The HTTP long-polls older CLIs waited on (`GET /api/sessions/<id>/wait`, `/attach` and `/events/next`) are gone, because a held request keeps the hub's Durable Object awake: each answers 410 with a message to run `kim update`.
 
 Rich questions and batches can be sent as JSON:
 
@@ -362,6 +369,41 @@ kim session delete --stopped      # every stopped interview
 A quick question can skip the steps: `kim ask --title "Run the migration?" --prompt "Back up first?" --type yes-no` (or `--json` with questions) creates the interview, adds the questions, prints the URL to stderr, then waits like `wait` and prints the batch with its `interviewId`.
 
 CLI output is JSON except for the long-running NDJSON attachment stream and `--help`.
+
+## Reviewing a running app
+
+Once something runs, the agent can put the app itself in front of you instead of a mockup. This is a review, separate from an interview: it lives on your machine, needs no sign-in, and nothing in it reaches the service.
+
+```sh
+kim review start --run "npm run dev" --title "Checkout" --route /checkout
+```
+
+kim starts the dev server, puts a proxy in front of it, and prints the review's page, such as `http://localhost:61170/__kim/review`. Open it in a browser on the same machine. The app fills the page, at a desktop, tablet or phone width, and you click through it as usual. Turn on **Comment** (or press C) and click anything to pin a comment to it. The pins are listed beside the app, grouped by page.
+
+Each pin reaches the agent with its element, the page it is on, the React component and source line (in a React dev build), and a screenshot of what you saw. The agent marks a pin as picked up, then as fixed with a note on what changed; you close it, or reopen it by saying what is still wrong. **Finish review** tells the agent you are done.
+
+The agent's side is `kim review wait | pins | seen | fixed | reply | stop`, and its hooks bring your comments in while it works, as they do an interview's answers. A stopped review keeps its pins, and `kim review resume <id>` serves it again on the same URL. The live-review skill teaches agents all of this.
+
+## Factories
+
+A factory is a software factory's face: an engine on your machine (any script driving agent sessions) moves work items through stations, and kim is where you watch it and answer what it needs from you. One per project, on the home page above the interviews.
+
+- **The floor** (`/f/<id>`): the line (running, or stopped and why), its measures, what waits for you first, then every item at its station, as a list or a board. A project with several factories shows each as its own lane of stations, with its own number at a time. Each item has its history, with the agent session that did each step.
+- **Stage order**: drag stages into the order to work them. The engine reads your order back.
+- **Gates**: watch a walkthrough recorded in parts at desktop and phone width, pin comments to moments of it, then approve or ask for changes; or choose between a round of mockups, each scored by a critic, or ask for another round.
+- **Line control**: stop the line with a reason, and run it again.
+- **Your phone** is notified when something newly waits for you, and when the engine stops the line: one notification, the newest, saying how many more wait.
+
+The engine owns the truth and pushes it whole after each change; kim keeps only your inputs and hands each to the engine as an event, with GitHub's (CI finished, a PR closed or merged, a push to main) from the factory's webhook:
+
+```sh
+kim factory create                       # in the repo, once
+kim factory webhook --register           # the repo's webhook, through `gh`
+kim factory push --file state.json       # after every change: stations, line, measures, items, stages, gates
+kim factory wait --ack <cursor>          # blocks until there are events; they stay until acknowledged
+```
+
+A gate's video or mockup is a `file` in the state; `push` uploads it (up to 25 MB, once). In an encrypted account the state, your inputs and the files are sealed under the factory's own key like an interview's; GitHub's events are plain metadata (PR numbers, commits, check results). [docs/factory.md](docs/factory.md) has the state's schema, the events and the API.
 
 ## Home page, projects and switching interviews
 
@@ -416,7 +458,7 @@ It creates an agent key named "<project name> cloud" (`--key-name` picks another
    exit 0
    ```
 
-The CLI package is served behind the agent API at `/api/sessions/kim/cli.tgz`, so the setup script fetches it with the environment's `KEEP_IT_MOVING_TOKEN` and nothing new is public. `npm run build` packs it into `web-dist/cli.tgz` (`scripts/pack-cli.mjs`), with only its runtime dependencies, `env-paths` and `zod`, and fails if the CLI imports a package that isn't a dependency. It stamps the package's `build.json` with a hash of its contents and writes the same to `web-dist/cli-version.json`. The docs don't say whether a setup script sees the environment's variables; if `kim` is missing in a cloud session, that's why, and `/cli.tgz` is public as a fallback.
+The CLI package is served behind the agent API at `/api/sessions/kim/cli.tgz`, so the setup script fetches it with the environment's `KEEP_IT_MOVING_TOKEN` and nothing new is public. `npm run build` packs it into `web-dist/cli.tgz` (`scripts/pack-cli.mjs`), with only its runtime dependencies, `env-paths` and `zod`, and fails if the CLI imports a package that isn't a dependency. It stamps the package's `build.json` with a hash of its contents and writes `web-dist/cli-version.json`: the same stamp plus `minimum`, the oldest CLI the site still serves (an older one is told to run `kim update`). The docs don't say whether a setup script sees the environment's variables; if `kim` is missing in a cloud session, that's why, and `/cli.tgz` is public as a fallback.
 
 ## On your phone
 
@@ -548,7 +590,7 @@ browser ──HTTPS/WSS (Google sign-in)── Worker ── InterviewHub Durabl
 ```
 
 - **Worker** (`src/worker`): wraps everything in `@cloudflare/workers-oauth-provider`. `/api/sessions/**` needs an OAuth access token or an agent key, and goes to its user's workspace. Every other route needs the browser session from Google sign-in (`/auth/google/start`, `/auth/google/callback`, `/auth/logout`): a random id in an HttpOnly cookie, kept in `OAUTH_KV` for 30 days from last use. Signed-out pages go to `/signin`, signed-out API calls get a 401. `/authorize` completes OAuth straight from that session, and only for loopback redirect URIs, so only the CLI can collect a code. An agent key's owner is recorded in `OAUTH_KV` when it is made; a key with none recorded predates other users and is the owner's.
-- **InterviewHub** (`src/worker/hub.ts`): one SQLite Durable Object per user, holding everything of theirs: interviews, projects, agent keys and devices. Tables from features that have since been removed stay in older workspaces, unused. `hubFor` (`src/worker/hubs.ts`) picks it: `user:<email>` for most, and the original `interviews` for `OWNER_EMAIL`. Browser WebSockets hibernate, tagged by session.
+- **InterviewHub** (`src/worker/hub.ts`): one SQLite Durable Object per user, holding everything of theirs: interviews, factories, projects, agent keys and devices. Factories' files are in the `BLOBS` R2 bucket, under the hub's id; their bytes go between the Worker and the bucket (`src/worker/factoryBlobs.ts`, as sessions' snapshots do in `snapshots.ts`), and the hub only checks and records them. Tables from features that have since been removed stay in older workspaces, unused. `hubFor` (`src/worker/hubs.ts`) picks it: `user:<email>` for most, and the original `interviews` for `OWNER_EMAIL`. Browser WebSockets hibernate, tagged by session.
 - **Hub router and store** (`src/server`): the HTTP API (Hono) and the store, written against a small SQL interface so tests run them on `node:sqlite`.
 - **Encryption** (`src/shared/crypto.ts`, `src/sealedApi.ts`, `src/web/keys.ts`): see End-to-end encryption.
 - **CLI** (`src/cli.ts`): a thin client. `wait` chains 60 s requests with `partial=1` to stay under Cloudflare's 100 s idle cutoff; `attach` filters out the heartbeat lines that keep its stream alive.
@@ -562,9 +604,28 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm run test:e2e
 ```
 
 The suite runs the hub and store on in-memory `node:sqlite`, and the CLI against them over real HTTP.
+
+### End-to-end tests
+
+```sh
+npx playwright install chromium   # once
+npm run test:e2e
+```
+
+`npm run test:e2e` runs the journeys in `e2e/` with Playwright against the real Worker and web app. It builds, then starts `wrangler dev --local` itself (`e2e/server.mjs`) with fresh state in `e2e/.state/` and an empty env file in place of your `.dev.vars`, so a run never touches keep-it-moving.zerobsai.com, Cloudflare or any real account. `npm test` (vitest) leaves `e2e/` alone. CI runs both.
+
+- **Sign-in.** The browser is signed in by `DEV_EMAIL` (`e2e@example.test`): on a loopback hostname the Worker treats every request as that address (`currentUser` in `src/worker/auth.ts`). It has no effect on any other hostname, so it can't sign anyone in on a deployment. The specs act as the agent with the real `kim` CLI (`e2e/helpers.ts`), signed in to the local Worker by `e2e/global-setup.ts` under a HOME of its own, so your own login is left alone. The setup also pushes the example factory (`docs/factory/example-state.json`).
+- **`E2E_PORT`** (default 5199) is the port the Worker listens on. A run refuses to start if something already listens there, rather than write into another checkout's Worker; pick another port, or set `E2E_REUSE_SERVER=1` to use a server you started yourself with `PORT=<port> node e2e/server.mjs`.
+- **`FACTORY_VIDEO=1`** records a video of every test at the viewport's size (1280×900 and 390×844), slowed so a person can follow it, and runs every test at both widths. The videos land in `test-results/<test>-<project>/video.webm`; a factory's walkthrough uploads them.
+- **`FACTORY_CHECKS=1`** (what `factory browser e2e … --checks` sets) runs the factory's screen checks on every scene, and every test at both widths. A walkthrough runs them too.
+- **Projects.** `desktop` (1280×900) runs every spec; `phone` (390×844, touch) runs only tests tagged `@phone`, unless `FACTORY_VIDEO` or `FACTORY_CHECKS` is set. Tag a test when its layout really differs on a phone (a sheet from the bottom, a list in place of a board), not by default.
+- **Scenes and screen checks.** Write a journey's steps as scenes: `await scene(page, "The owner opens the floor", async () => { … })` (`e2e/factory-scene.ts`). Normally a scene is a plain `test.step`. In a walkthrough it is captioned in the video, and in a walkthrough or with `FACTORY_CHECKS=1` each scene is then checked (`e2e/factory-checks.ts`): words that came from the machine (keys, ids, raw dates, JSON, empty values, catch-all errors: `e2e/machinery-text.ts`), accessibility (axe, WCAG 2.2 AA), layout (sideways scroll, cut-off text, text over other text, text spilling out of its box, targets under 24px; sticky and fixed docks, open dialogs and menus are drawn over content on purpose and left out) and console errors. Each scene leaves `scene-<n>-<width>.png` (and `-b.png`… for a long page), `.txt` (its words) and `.json` (`{ example, width, findings, known }`) in `test-results/<test>-<project>/`, and a finding fails the scene, naming it. Problems already on `main` are listed in `e2e/factory-known.json` (each with why), so they don't fail every journey; fix one and take it off the list. Only a factory item changes these files (`.factory/config.mjs`, `screens.checks`).
+
+To write a journey, add one `e2e/<journey>.spec.ts` per thing a person does from start to end (answering an interview, working the factory floor), not one per screen. Make what it needs as the agent would, with `interview(title, questions)` or `kim(...args)` from `e2e/helpers.ts`, so each test starts from its own data; open the page by its path (`page.goto(path)`, or `factoryPath(...)` for the example factory); find things by role and accessible name; and check what the person sees, then that it was kept (reload, or ask the CLI). A test that sets its own HTML (to try the screen checks on a fixture, say) calls `setFixture(page, html)` from `e2e/fixture.ts` rather than `page.setContent`: it embeds the one committed test font (`e2e/fonts/`, Inter under the SIL Open Font License) and waits for it to load, so a layout measures the same on macOS and on CI's Linux. A generic family (`sans-serif`, `serif`, `monospace`, `system-ui`) is a different font on each, so `npm run lint` fails an `e2e/*.spec.ts` that names one. To check how two elements sit (one below another, one inside another), use `below` and `inside` from `e2e/measure.ts`: they read both rectangles in one frame, so a page that scrolls between two separate reads can't fail them. Run one with `npx playwright test e2e/<journey>.spec.ts`, and add `--project desktop` to skip the phone.
 
 ## Current limitations
 

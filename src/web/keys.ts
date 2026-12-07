@@ -248,6 +248,7 @@ class BrowserEncryption {
   /** Interviews this page reaches by token: as an assignee, or shared lists. */
   private readonly tokens = new Set<string>();
   private readonly triedTokens = new Set<string>();
+  private readonly factories = new Set<string>();
   readonly keyring = new Keyring((kids) => this.resolve(kids));
 
   subscribe = (listener: () => void) => {
@@ -336,12 +337,36 @@ class BrowserEncryption {
       );
       if (key) found.set(key.kid, key);
     }
+    // A factory of a linked account's: its grants are in that workspace,
+    // which the Worker reaches by the factory's id.
+    for (const id of this.factories) {
+      if (kids.every((kid) => found.get(kid))) break;
+      const tried = `factory:${id}`;
+      if (this.triedTokens.has(tried)) continue;
+      const grant = await getJson<{
+        kid: string | null;
+        wrapped?: string | null;
+      }>(
+        `/api/browser/factories/${encodeURIComponent(id)}/grant?fp=${account.fingerprint}`,
+      ).catch(() => null);
+      if (!grant?.kid || !grant.wrapped) continue;
+      this.triedTokens.add(tried);
+      const key = await openGrant(account, grant.kid, grant.wrapped).catch(
+        () => null,
+      );
+      if (key) found.set(key.kid, key);
+    }
     return kids.map((kid) => found.get(kid) ?? null);
   }
 
   /** An interview this page reaches by its token, whose grant may be needed. */
   noteToken(token: string) {
     if (/^[A-Za-z0-9_-]{32}$/.test(token)) this.tokens.add(token);
+  }
+
+  /** A factory this page shows, whose grant may be needed. */
+  noteFactory(id: string) {
+    if (/^[A-Za-z0-9-]{1,64}$/.test(id)) this.factories.add(id);
   }
 
   /** The value with every sealed field opened, or locked where it can't be. */
