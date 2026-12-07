@@ -476,6 +476,14 @@ describe("Multica", () => {
     ).toBeNull();
   });
 
+  it("hands back the embed comment for an agent to post itself", async () => {
+    const { embed } = setup();
+    const made = await embed();
+    const { comment } = made as unknown as { comment: string };
+    expect(comment).toContain(made.embedUrl);
+    expect(comment).toContain("```html");
+  });
+
   it("is unavailable without the Worker secret", async () => {
     const { app, session } = setup({ secret: false });
     expect(

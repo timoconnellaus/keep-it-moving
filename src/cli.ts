@@ -359,9 +359,10 @@ async function embedAndWake(
   if (embed) {
     const made = (await api(`/api/sessions/${id}/embed`, {
       method: "POST",
-    })) as { embedUrl: string; embedToken: string };
+    })) as { embedUrl: string; embedToken: string; comment: string };
     embedToken = made.embedToken;
     result.embedUrl = made.embedUrl;
+    result.embedComment = made.comment;
   }
   const issue = flag(args, "--multica");
   if (issue) {
