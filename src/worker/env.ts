@@ -43,6 +43,16 @@ export interface Env {
    * account's portal doesn't offer its other products. Optional.
    */
   STRIPE_PORTAL_CONFIGURATION?: string;
+  /**
+   * Seals each account's Multica token (AES-GCM, under a key derived from
+   * it). A secret; without it the Multica connection is unavailable.
+   */
+  MULTICA_SECRET_KEY?: string;
+  /**
+   * Who may frame an embed link (/e/…): a CSP frame-ancestors source list.
+   * Any site when unset.
+   */
+  EMBED_FRAME_ANCESTORS?: string;
   /** Local development only: skips Google and signs in as this address on localhost. */
   DEV_EMAIL?: string;
 }

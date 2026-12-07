@@ -2172,3 +2172,151 @@ describe("comping a plan on /admin", () => {
     expect(s.kv.data.has("plan:ann@example.com")).toBe(false);
   });
 });
+
+describe("embed links through the Worker", () => {
+  /** Ann's interview with a question and an html mockup, and its embed link. */
+  async function embedded() {
+    const s = setup();
+    const ann = await s.signIn("ann@example.com");
+    const token = await s.cliToken(ann);
+    const agent = (path: string, init: RequestInit = {}) =>
+      s.call(path, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+      });
+    const session = (await (
+      await agent("/api/sessions", {
+        method: "POST",
+        body: JSON.stringify({ title: "Venue survey" }),
+      })
+    ).json()) as { id: string; token: string };
+    const { questions } = (await (
+      await agent(`/api/sessions/${session.id}/questions`, {
+        method: "POST",
+        body: JSON.stringify([{ prompt: "Which room?" }]),
+      })
+    ).json()) as { questions: Array<{ id: string }> };
+    const artifact = (await (
+      await agent(`/api/sessions/${session.id}/artifacts`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "mockup",
+          title: "Room",
+          content: "<!doctype html><p>Room</p>",
+        }),
+      })
+    ).json()) as { id: string };
+    const made = await agent(`/api/sessions/${session.id}/embed`, {
+      method: "POST",
+    });
+    expect(made.status).toBe(200);
+    const { embedToken, embedUrl } = (await made.json()) as {
+      embedToken: string;
+      embedUrl: string;
+    };
+    return {
+      ...s,
+      ann,
+      agent,
+      session,
+      questions,
+      artifact,
+      embedToken,
+      embedUrl,
+    };
+  }
+
+  it("serves the page without a sign-in, framable by any site", async () => {
+    const { call, embedToken, embedUrl, session, ann } = await embedded();
+    expect(embedUrl.endsWith(`/e/${embedToken}`)).toBe(true);
+    const page = await call(`/e/${embedToken}`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe("asset /index.html");
+    expect(page.headers.get("content-security-policy")).toBe(
+      "frame-ancestors *",
+    );
+    // The signed-in page keeps its headers.
+    const own = await call(`/s/${session.token}`, { cookie: ann });
+    expect(own.headers.get("content-security-policy")).toBeNull();
+  });
+
+  it("reaches that one interview's routes, and nothing else", async () => {
+    const { call, embedToken, questions, artifact } = await embedded();
+    const base = `/e/${embedToken}/api`;
+    const view = await call(`${base}/session`);
+    expect(view.status).toBe(200);
+    expect(await view.json()).toMatchObject({ title: "Venue survey" });
+    expect(
+      (
+        await call(`${base}/questions/${questions[0]!.id}/answer`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ answer: "The big one" }),
+        })
+      ).status,
+    ).toBe(200);
+    // The artifact's view keeps its sandbox, framed inside the embed.
+    const mockup = await call(`${base}/artifacts/${artifact.id}/view`, {
+      headers: { "sec-fetch-dest": "iframe" },
+    });
+    expect(mockup.status).toBe(200);
+    expect(mockup.headers.get("content-security-policy")).toBe(
+      "sandbox allow-scripts; frame-ancestors *",
+    );
+    // Owner-only routes under the embed are refused by the hub; the rest of
+    // the site still needs a sign-in, and a forged header changes nothing.
+    expect(
+      (
+        await call(`${base}/assign`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: "eve@example.com" }),
+        })
+      ).status,
+    ).toBe(403);
+    expect((await call(`/e/${embedToken}/home`)).status).toBe(404);
+    expect(
+      (
+        await call("/api/browser/overview", {
+          headers: { "x-kim-embed": embedToken },
+        })
+      ).status,
+    ).toBe(401);
+    expect((await call(`/e/${"x".repeat(32)}/api/session`)).status).toBe(404);
+  });
+
+  it("stops at once when revoked, even with a stale directory entry", async () => {
+    const { call, agent, kv, session, embedToken } = await embedded();
+    const entry = [...kv.data].find(([key]) => key.startsWith("embed:"))!;
+    const revoked = await agent(`/api/sessions/${session.id}/embed`, {
+      method: "DELETE",
+    });
+    expect(revoked.status).toBe(200);
+    expect(kv.data.has(entry[0])).toBe(false);
+    const page = await call(`/e/${embedToken}`);
+    expect(page.status).toBe(404);
+    expect(page.headers.get("content-security-policy")).toBe(
+      "frame-ancestors *",
+    );
+    // Another isolate's cached entry still reaches the hub, which says no.
+    kv.data.set(entry[0], entry[1]);
+    const later = Date.now() + 31_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    expect((await call(`/e/${embedToken}/api/session`)).status).toBe(403);
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it("forgets the link when the interview is deleted", async () => {
+    const { agent, kv, session } = await embedded();
+    expect([...kv.data.keys()].some((key) => key.startsWith("embed:"))).toBe(
+      true,
+    );
+    await agent(`/api/sessions/${session.id}`, { method: "DELETE" });
+    expect([...kv.data.keys()].some((key) => key.startsWith("embed:"))).toBe(
+      false,
+    );
+  });
+});
