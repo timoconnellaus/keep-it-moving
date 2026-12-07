@@ -4,6 +4,7 @@ import {
   type AgentWatch,
   type BrowserSockets,
   type PushSender,
+  type LinkedMultica,
   type WakeOptions,
 } from "../../src/server/hub.js";
 import { InterviewStore } from "../../src/server/store.js";
@@ -24,6 +25,7 @@ export function hubHarness(
     push?: { publicKey: string; send: PushSender };
     wake?: WakeOptions;
     pushLinked?: (skip: string[]) => Promise<void>;
+    linkedMultica?: LinkedMultica;
   } = {},
 ) {
   /** Factories' files, as the R2 bucket would hold them. */
@@ -42,6 +44,7 @@ export function hubHarness(
     push: options.push,
     wake: options.wake,
     pushLinked: options.pushLinked,
+    linkedMultica: options.linkedMultica,
     blobs: {
       put: async (key, bytes, contentType) =>
         void blobs.set(key, { bytes, contentType }),
