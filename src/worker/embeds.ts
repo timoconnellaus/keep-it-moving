@@ -43,9 +43,14 @@ export async function forgetEmbed(env: Env, hash: string) {
   await env.OAUTH_KV.delete(embedKey(hash));
 }
 
-/** Who may frame an embed: any site unless EMBED_FRAME_ANCESTORS says. */
+/**
+ * Who may frame an embed: EMBED_FRAME_ANCESTORS, or anyone. Anyone means no
+ * frame-ancestors at all: "*" matches only http(s) ancestors, and Multica
+ * frames comments' html inside a sandboxed srcdoc frame (an opaque origin),
+ * in a desktop app on its own scheme, which "*" refuses.
+ */
 export const frameAncestors = (env: Env) =>
-  env.EMBED_FRAME_ANCESTORS?.trim() || "*";
+  env.EMBED_FRAME_ANCESTORS?.trim() || null;
 
 /**
  * Headers that let another site frame a response. An artifact's view keeps
@@ -56,12 +61,14 @@ export function framable(response: Response, env: Env, sandbox = false) {
   const headers = new Headers(response.headers);
   const ancestors = frameAncestors(env);
   headers.delete("x-frame-options");
-  headers.set(
-    "content-security-policy",
-    sandbox
-      ? `sandbox allow-scripts; frame-ancestors ${ancestors === "*" ? "*" : `'self' ${ancestors}`}`
-      : `frame-ancestors ${ancestors}`,
-  );
+  const policy = [
+    ...(sandbox ? ["sandbox allow-scripts"] : []),
+    ...(ancestors
+      ? [`frame-ancestors ${sandbox ? `'self' ${ancestors}` : ancestors}`]
+      : []),
+  ].join("; ");
+  if (policy) headers.set("content-security-policy", policy);
+  else headers.delete("content-security-policy");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
