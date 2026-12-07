@@ -917,9 +917,7 @@ export function createHub(options: HubOptions) {
       );
     const issue = String(input.issue ?? "").trim();
     if (!issue) throw new Error("Name the Multica issue (COS-7, or its id)");
-    const workspaceId = String(
-      input.workspaceId || account.workspaceId || "",
-    ).trim();
+    const workspaceId = String(input.workspaceId || "").trim();
     if (!workspaceId)
       throw new Error(
         "Name the Multica workspace (--multica-workspace, or MULTICA_WORKSPACE_ID)",
@@ -1201,21 +1199,22 @@ export function createHub(options: HubOptions) {
     const token =
       String(input.token ?? "").trim() || (await multicaAccount())?.token || "";
     if (!token) throw new Error("Paste a Multica personal access token");
-    const workspaceId = String(input.workspaceId ?? "").trim() || null;
-    await embeds.setMultica(secretKey, { serverUrl, token, workspaceId });
+    await embeds.setMultica(secretKey, { serverUrl, token, workspaceId: null });
     return c.json(multicaSettings());
   });
   app.delete("/api/browser/account/multica", (c) => {
     embeds.clearMultica();
     return c.json(multicaSettings());
   });
+  // The token works in every workspace its owner is in; the test reads the
+  // one the user names, so the connection itself holds none.
   app.post("/api/browser/account/multica/test", async (c) => {
     const account = await multicaAccount();
     if (!account) throw new Error("Save the Multica connection first");
-    if (!account.workspaceId)
-      throw new Error("Add a workspace id to test the connection with");
+    const workspaceId = String((await body(c)).workspaceId ?? "").trim();
+    if (!workspaceId) throw new Error("Name a workspace to test with");
     const workspace = await multicaApi(account, outgoing).workspace(
-      account.workspaceId,
+      workspaceId,
     );
     return c.json({ ok: true, workspace: String(workspace.name ?? "") });
   });

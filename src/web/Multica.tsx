@@ -4,7 +4,6 @@ interface Settings {
   available: boolean;
   account: {
     serverUrl: string;
-    workspaceId: string | null;
     updatedAt: string;
   } | null;
 }
@@ -32,16 +31,14 @@ export function MulticaSettings() {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [serverUrl, setServerUrl] = useState("https://api.multica.ai");
+  const [testing, setTesting] = useState(false);
   const [workspaceId, setWorkspaceId] = useState("");
   const [token, setToken] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const show = (next: Settings) => {
     setSettings(next);
-    if (next.account) {
-      setServerUrl(next.account.serverUrl);
-      setWorkspaceId(next.account.workspaceId ?? "");
-    }
+    if (next.account) setServerUrl(next.account.serverUrl);
   };
   useEffect(() => {
     if (!open) return;
@@ -84,7 +81,6 @@ export function MulticaSettings() {
               show(
                 (await send("PUT", "/api/browser/account/multica", {
                   serverUrl,
-                  workspaceId,
                   token,
                 })) as Settings,
               );
@@ -98,13 +94,6 @@ export function MulticaSettings() {
             <input
               value={serverUrl}
               onChange={(event) => setServerUrl(event.target.value)}
-            />
-          </label>
-          <label>
-            Workspace id
-            <input
-              value={workspaceId}
-              onChange={(event) => setWorkspaceId(event.target.value)}
             />
           </label>
           <label>
@@ -130,17 +119,9 @@ export function MulticaSettings() {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const { workspace } = (await send(
-                        "POST",
-                        "/api/browser/account/multica/test",
-                      )) as { workspace?: string };
-                      return `Connected to ${workspace || "the workspace"}.`;
-                    })
-                  }
+                  onClick={() => setTesting(true)}
                 >
-                  Test
+                  Test…
                 </button>
                 <button
                   type="button"
@@ -153,7 +134,6 @@ export function MulticaSettings() {
                           "/api/browser/account/multica",
                         )) as Settings,
                       );
-                      setWorkspaceId("");
                       return "Disconnected.";
                     })
                   }
@@ -164,6 +144,58 @@ export function MulticaSettings() {
             )}
           </div>
         </form>
+      )}
+      {testing && (
+        <div
+          className="e2e-overlay"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setTesting(false);
+          }}
+        >
+          <form
+            className="e2e-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Test the Multica connection"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setTesting(false);
+              void run(async () => {
+                const { workspace } = (await send(
+                  "POST",
+                  "/api/browser/account/multica/test",
+                  { workspaceId },
+                )) as { workspace?: string };
+                return `Connected to ${workspace || "the workspace"}.`;
+              });
+            }}
+          >
+            <p>
+              The token works in every workspace you're in. Name one to read, to
+              check it: the id in Multica's workspace settings.
+            </p>
+            <label>
+              Workspace id
+              <input
+                autoFocus
+                value={workspaceId}
+                onChange={(event) => setWorkspaceId(event.target.value)}
+              />
+            </label>
+            <div className="account-multica-actions">
+              <button
+                type="submit"
+                className="primary"
+                disabled={!workspaceId.trim()}
+              >
+                Test
+              </button>
+              <button type="button" onClick={() => setTesting(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
       )}
       {status && <span role="status">{status}</span>}
     </div>

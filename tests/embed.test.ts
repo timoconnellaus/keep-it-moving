@@ -319,18 +319,23 @@ describe("Multica", () => {
       payload: {
         serverUrl: `${MULTICA}/`,
         token: "mul_secret_token",
-        workspaceId: WORKSPACE,
       },
     });
     expect(saved.json()).toMatchObject({
       available: true,
-      account: { serverUrl: MULTICA, workspaceId: WORKSPACE },
+      account: { serverUrl: MULTICA },
     });
+    expect(saved.json().account).not.toHaveProperty("workspaceId");
     const { embedToken, embedUrl } = await s.embed();
     const target = await s.app.inject({
       method: "POST",
       url: `/api/sessions/${s.session.id}/wake`,
-      payload: { kind: "multica", issue: "COS-7", embedToken },
+      payload: {
+        kind: "multica",
+        issue: "COS-7",
+        workspaceId: WORKSPACE,
+        embedToken,
+      },
     });
     expect(target.statusCode).toBe(200);
     return { ...s, embedUrl, target: target.json() };
@@ -346,9 +351,18 @@ describe("Multica", () => {
       url: "/api/browser/account/multica",
     });
     expect(settings.body).not.toContain("mul_secret_token");
+    // The test names the workspace; the connection keeps none.
+    const unnamed = await app.inject({
+      method: "POST",
+      url: "/api/browser/account/multica/test",
+    });
+    expect(unnamed.json()).toMatchObject({
+      error: "Name a workspace to test with",
+    });
     const test = await app.inject({
       method: "POST",
       url: "/api/browser/account/multica/test",
+      payload: { workspaceId: WORKSPACE },
     });
     expect(test.json()).toEqual({ ok: true, workspace: "Composable" });
   });
