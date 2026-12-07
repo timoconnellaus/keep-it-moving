@@ -190,6 +190,9 @@ export function createHub(options: HubOptions) {
   // `kim wait` runs once per batch, so an agent counts as watching for a
   // moment after its wait ends; the chat says whether anyone will read.
   const watchedUntil = new Map<string, number>();
+  // When each interview's last wait ended: an agent between waits is busy
+  // with the last batch, not gone, so a wake holds off for a while.
+  const lastWatched = new Map<string, number>();
   const watching = (id: string) =>
     watchers.has(id) ||
     Boolean(agentSockets?.list(id).length) ||
@@ -230,6 +233,28 @@ export function createHub(options: HubOptions) {
     if (watching(id) || !store.hasSession(id)) return;
     const session = store.getSession(id, baseUrl);
     if (session.status !== "active") return;
+    // Just after a wait the agent is usually working on that batch and will
+    // wait again. Look again once that has had time, and wake only if
+    // nobody came back for what's still undelivered.
+    const since = Date.now() - (lastWatched.get(id) ?? 0);
+    if (since < AGENT_BUSY_MS) {
+      const recheck = new Promise<void>((resolve) =>
+        setTimeout(() => {
+          try {
+            if (
+              !watching(id) &&
+              store.hasSession(id) &&
+              store.undeliveredEvents(id).some((e) => USER_EVENTS.has(e.type))
+            )
+              wakeTargets(event);
+          } finally {
+            resolve();
+          }
+        }, AGENT_BUSY_MS - since + 100),
+      );
+      options.wake?.waitUntil?.(recheck);
+      return;
+    }
     const due = embeds.takeDue(id);
     if (!due.length) return;
     const activity: Activity = {
@@ -268,6 +293,7 @@ export function createHub(options: HubOptions) {
   };
   /** Watching ends after a grace period, unless another watcher starts. */
   const unwatched = (id: string) => {
+    lastWatched.set(id, Date.now());
     watchedUntil.set(id, Date.now() + WATCH_GRACE_MS);
     setTimeout(() => {
       if (!watching(id)) broadcast(id);
@@ -1553,6 +1579,8 @@ const PUSH_SETTLE_MS = 1_500;
 export const HOOK_LIVE_MS = 15 * 60 * 1000;
 /** How long an agent between chained `wait` requests still counts as watching. */
 const WATCH_GRACE_MS = 5_000;
+/** How long after a wait ends an agent counts as busy rather than gone. */
+const AGENT_BUSY_MS = 2 * 60_000;
 /** Events the assignee's agent hears about (the stage only when the agent moved it). */
 const INBOX_EVENTS = new Set([
   "session.assigned",
