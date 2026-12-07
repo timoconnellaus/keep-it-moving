@@ -468,6 +468,10 @@ export const embedComment = (title: string, url: string) =>
     `Interview: ${title}. Answer here, or open it: ${url}`,
     "",
     "```html",
-    `<iframe src="${url}" style="width:100%;height:720px;border:0;border-radius:8px"></iframe>`,
+    // At least 720px inline, and the whole frame when Multica enlarges the
+    // block. No margin and a block frame, so the height Multica measures is
+    // exactly the frame's and its 100vh settles instead of growing.
+    "<style>html,body{margin:0}</style>",
+    `<iframe src="${url}" style="display:block;width:100%;height:max(720px,100vh);border:0;border-radius:8px"></iframe>`,
     "```",
   ].join("\n");
