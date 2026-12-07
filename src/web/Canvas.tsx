@@ -55,6 +55,7 @@ import {
   type Device,
   type Placed,
 } from "./Preview.js";
+import { browserApi } from "./embed.js";
 
 const reduceMotion = () =>
   window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -712,7 +713,7 @@ function Board({
               y: Math.round(node.position.y),
             };
             setMoved((current) => ({ ...current, [node.id]: at }));
-            void fetch(`/api/browser/${token}/frames/${node.id}/position`, {
+            void fetch(`${browserApi(token)}/frames/${node.id}/position`, {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify(at),

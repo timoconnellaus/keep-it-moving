@@ -16,6 +16,7 @@ import { framePage, type FrameParts } from "../server/framePage.js";
 import { LOCKED } from "../shared/crypto.js";
 import { svgImageUrl } from "./diagram.js";
 import { encryption, KidContext, useEncryption } from "./keys.js";
+import { browserApi } from "./embed.js";
 
 /** Opened artifacts, by interview key, artifact and revision. */
 const opened = new Map<string, Promise<string | null>>();
@@ -44,7 +45,7 @@ export function useFrameSource(
     let live = true;
     let load = opened.get(key);
     if (!load) {
-      load = fetch(`/api/browser/${token}/artifacts/${artifact.id}/content`)
+      load = fetch(`${browserApi(token)}/artifacts/${artifact.id}/content`)
         .then((response) =>
           response.ok
             ? (response.json() as Promise<{ parts: FrameParts }>)
@@ -81,7 +82,7 @@ export function useFrameSource(
     [content, key],
   );
   if (!html) return {};
-  if (!kid) return { src: artifactViewUrl(token, artifact) };
+  if (!kid) return { src: artifactViewUrl(browserApi(token), artifact) };
   return srcDoc ? { srcDoc, sandbox: "allow-scripts" } : {};
 }
 

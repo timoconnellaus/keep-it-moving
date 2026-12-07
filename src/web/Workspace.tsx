@@ -16,6 +16,7 @@ import {
 } from "./Canvas.js";
 import { useFrameEscape } from "./frames.js";
 import { DEVICES, deviceFor, Preview, type Device } from "./Preview.js";
+import { browserApi } from "./embed.js";
 
 /**
  * The workspace's tabs: the plan and documents to read, html pages to use
@@ -545,7 +546,7 @@ function ArtifactPane({
       </button>
       <a
         className="pbtn"
-        href={artifactViewUrl(token, artifact)}
+        href={artifactViewUrl(browserApi(token), artifact)}
         target="_blank"
         rel="noreferrer"
         title="Open in a new tab"

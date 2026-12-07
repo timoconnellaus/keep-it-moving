@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { EncryptionMenu } from "./Encryption.js";
 import { useMe, type PlanView } from "./me.js";
+import { MulticaSettings } from "./Multica.js";
 
 interface Links {
   linked: string[];
@@ -79,6 +80,7 @@ export function Account() {
           </div>
           {me.plan && <Plan plan={me.plan} />}
           <EncryptionMenu onAction={() => setOpen(false)} />
+          <MulticaSettings />
           {links && links.linked.length > 0 && (
             <div className="account-links" aria-label="Linked accounts">
               <span className="account-links-head">
