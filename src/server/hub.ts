@@ -899,6 +899,9 @@ export function createHub(options: HubOptions) {
       token: session.token,
       embedToken: minted.token,
       embedUrl: `${baseUrl}/e/${minted.token}`,
+      // The comment kim would post, for an agent to post as itself: its own
+      // comment doesn't wake it, as one posted in the user's name does.
+      comment: embedComment(session.title, `${baseUrl}/e/${minted.token}`),
       replacedHash: minted.replaced,
     });
   });
