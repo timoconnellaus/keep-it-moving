@@ -663,8 +663,14 @@ export function createHub(options: HubOptions) {
 
   // Browser routes ride on the session cookie, so refuse writes another site
   // could forge with it. Agent routes use bearer tokens and need no check.
+  // An embed's link is its credential, checked above, with no cookie to
+  // forge with, and its page may be another site's sandboxed frame.
   app.use("/api/browser/*", async (c, next) => {
-    if (c.req.method !== "GET" && !sameSite(c.req.raw))
+    if (
+      c.req.method !== "GET" &&
+      c.req.header(EMBED_HEADER) === undefined &&
+      !sameSite(c.req.raw)
+    )
       return c.json({ error: "Cross-site request refused" }, 403);
     await next();
   });

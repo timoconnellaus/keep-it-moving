@@ -2324,6 +2324,38 @@ describe("embed links through the Worker", () => {
     expect((await call(`/e/${"x".repeat(32)}/api/session`)).status).toBe(404);
   });
 
+  it("answers a sandboxed frame's opaque origin", async () => {
+    const { call, embedToken, questions } = await embedded();
+    const base = `/e/${embedToken}/api`;
+    const preflight = await call(
+      `${base}/questions/${questions[0]!.id}/answer`,
+      {
+        method: "OPTIONS",
+        headers: {
+          origin: "null",
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type",
+        },
+      },
+    );
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("*");
+    const answered = await call(
+      `${base}/questions/${questions[0]!.id}/answer`,
+      {
+        method: "POST",
+        headers: {
+          origin: "null",
+          "sec-fetch-site": "cross-site",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ answer: "The big one" }),
+      },
+    );
+    expect(answered.status).toBe(200);
+    expect(answered.headers.get("access-control-allow-origin")).toBe("*");
+  });
+
   it("stops at once when revoked, even with a stale directory entry", async () => {
     const { call, agent, kv, session, embedToken } = await embedded();
     const entry = [...kv.data].find(([key]) => key.startsWith("embed:"))!;

@@ -365,7 +365,12 @@ const site: ExportedHandler<Env> = {
     // servers fetch the icons without a sign-in when installing. A cloud
     // environment's setup script installs the CLI from cli.tgz, and `kim`
     // checks cli-version.json for a newer one.
-    if (PUBLIC_FILES.test(url.pathname)) return env.ASSETS.fetch(request);
+    // An embed may sit in a sandboxed frame, whose origin is opaque, so the
+    // build's scripts and styles (loaded with CORS) are readable from anywhere.
+    if (PUBLIC_FILES.test(url.pathname))
+      return url.pathname.startsWith("/assets/")
+        ? anyOrigin(await env.ASSETS.fetch(request))
+        : env.ASSETS.fetch(request);
     // A design's frame is sandboxed with an opaque origin, so the viewer's
     // modules (loaded with CORS) need to be readable from anywhere.
     if (url.pathname.startsWith(DESIGN_VIEWER_PATH))
@@ -532,10 +537,27 @@ async function embed(
       env,
     );
   }
+  // A sandboxed frame's requests come from an opaque origin ("null"), so
+  // the routes answer any origin. The path is the credential; no cookie is
+  // read or set here, so allowing any origin hands out nothing new.
+  if (request.method === "OPTIONS" && rest.startsWith("/api/"))
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
+        "access-control-allow-headers":
+          request.headers.get("access-control-request-headers") ??
+          "content-type",
+        "access-control-max-age": "600",
+      },
+    });
   if (!found)
-    return Response.json(
-      { error: "This embed link no longer works" },
-      { status: 404 },
+    return anyOrigin(
+      Response.json(
+        { error: "This embed link no longer works" },
+        { status: 404 },
+      ),
     );
   const limited = await userLimited(env, found.owner, request);
   if (limited) return limited;
@@ -550,11 +572,24 @@ async function embed(
   const forwarded = forwardable(new Request(target, request));
   forwarded.headers.set(EMBED_HEADER, embedToken);
   const response = await toHub(env, found.owner, forwarded);
+  if (rest === "/ws") return response;
   // An artifact's view, framed inside the embed, which another site frames.
-  return /^\/artifacts\/[^/]+\/view$/.test(rest.slice("/api".length)) &&
-    response.ok
-    ? framable(response, env, true)
-    : response;
+  return anyOrigin(
+    /^\/artifacts\/[^/]+\/view$/.test(rest.slice("/api".length)) && response.ok
+      ? framable(response, env, true)
+      : response,
+  );
+}
+
+/** A response any origin may read: public files, and an embed's routes. */
+function anyOrigin(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", "*");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 /**

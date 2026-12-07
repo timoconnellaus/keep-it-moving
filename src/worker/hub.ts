@@ -269,8 +269,10 @@ export class InterviewHub extends DurableObject<Env> {
       );
     const socket = new URL(request.url).pathname.match(/^\/ws\/([^/]+)$/);
     if (!socket) return this.hub.app.fetch(request);
-    // WebSockets skip CORS, so check the page opening one is our own.
-    if (!sameSite(request))
+    // WebSockets skip CORS, so check the page opening one is our own. An
+    // embed's page may sit in another site's sandboxed frame; its link is
+    // the credential (checked below), and it carries no cookie to forge with.
+    if (request.headers.get(EMBED_HEADER) === null && !sameSite(request))
       return new Response("Cross-site socket refused", { status: 403 });
     if (request.headers.get("upgrade") !== "websocket")
       return new Response("Expected a WebSocket", { status: 426 });
