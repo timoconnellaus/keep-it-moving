@@ -508,6 +508,8 @@ describe("the CLI", () => {
     const base = { ...process.env };
     delete base.CLAUDE_CODE_SESSION_ID;
     delete base.MULTICA_TASK_ID;
+    delete base.MULTICA_TASK_ENV_FILE;
+    delete base.MULTICA_AGENT_ID;
     return {
       ...base,
       KEEP_IT_MOVING_URL: address,
@@ -561,15 +563,20 @@ describe("the CLI", () => {
     });
   });
 
-  it("keeps every hook out of a Multica run", async () => {
-    for (const event of ["post-tool-use", "stop", "session-end"]) {
-      const { stdout, stderr } = await exec(
-        process.execPath,
-        [tsx, cli, "hook", event],
-        { env: env("http://127.0.0.1:9", { MULTICA_TASK_ID: "task-1" }) },
-      );
-      expect(stdout).toBe("");
-      expect(stderr).toBe("");
-    }
+  it("keeps every hook out of a Multica run, a warm process's too", async () => {
+    for (const multica of [
+      { MULTICA_TASK_ID: "task-1" },
+      // A warm process: the task's variables are in a file.
+      { MULTICA_TASK_ENV_FILE: "/tmp/task-env.json", MULTICA_AGENT_ID: "a-1" },
+    ])
+      for (const event of ["post-tool-use", "stop", "session-end"]) {
+        const { stdout, stderr } = await exec(
+          process.execPath,
+          [tsx, cli, "hook", event],
+          { env: env("http://127.0.0.1:9", multica) },
+        );
+        expect(stdout).toBe("");
+        expect(stderr).toBe("");
+      }
   });
 });

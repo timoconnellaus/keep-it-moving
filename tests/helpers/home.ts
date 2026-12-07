@@ -23,6 +23,8 @@ export function homeEnv(
     "CLAUDE_CODE_REMOTE_SESSION_ID",
     // Inside a Multica run every hook stays out.
     "MULTICA_TASK_ID",
+    "MULTICA_TASK_ENV_FILE",
+    "MULTICA_AGENT_ID",
   ])
     delete env[name];
   return { ...env, ...extra };
