@@ -6,6 +6,7 @@ import {
   type AgentSocket,
   type AgentWatch,
 } from "../server/hub.js";
+import { EMBED_HEADER } from "../server/embeds.js";
 import { factoryPageTag, type BlobStore } from "../server/factoryRoutes.js";
 import { durableObjectSql } from "../server/sql.js";
 import { InterviewStore } from "../server/store.js";
@@ -17,7 +18,8 @@ import { pushLinked, webPush } from "./push.js";
 /**
  * One user's workspace, in one SQLite-backed Durable Object: their
  * interviews, agent keys and devices. Browser sockets hibernate, tagged with
- * their session id, or `respondent:<id>` for an assignee's page. Agents'
+ * their session id, or `respondent:<id>` for an assignee's page; an embedded
+ * page's carries `embed:<id>` as well as the session id. Agents'
  * sockets, tagged `agent:<id>`, hibernate too, carrying what they wait for;
  * the object's one alarm wakes it when a wait's batch or timeout is due.
  * `kim inbox wait` sockets, tagged `inbox`, wait for word from the hubs of
@@ -40,6 +42,11 @@ export class InterviewHub extends DurableObject<Env> {
       sql,
       baseUrl: env.PUBLIC_URL,
       push: webPush(env),
+      wake: {
+        secretKey: env.MULTICA_SECRET_KEY,
+        fetch: (input, init) => fetch(input, init),
+        waitUntil: (promise) => ctx.waitUntil(promise),
+      },
       blobs: env.BLOBS ? r2Blobs(env.BLOBS, ctx.id.toString()) : undefined,
       inboxSockets: {
         accept: () => {
@@ -114,6 +121,7 @@ export class InterviewHub extends DurableObject<Env> {
                 .some(
                   (tag) =>
                     tag.startsWith("respondent:") ||
+                    tag.startsWith(EMBED) ||
                     tag.startsWith(AGENT) ||
                     tag.startsWith(RELAY) ||
                     tag.startsWith(VIEWER) ||
@@ -125,6 +133,14 @@ export class InterviewHub extends DurableObject<Env> {
               } catch {
                 /* closing */
               }
+        },
+        closeEmbeds: (sessionId) => {
+          for (const socket of ctx.getWebSockets(embedTag(sessionId)))
+            try {
+              socket.close(1008, "Embed link revoked");
+            } catch {
+              /* closing */
+            }
         },
         closeSession: (sessionId) => {
           for (const tag of [sessionId, respondentTag(sessionId)])
@@ -265,6 +281,10 @@ export class InterviewHub extends DurableObject<Env> {
       !this.hub.respondentMayUse(socket[1]!, respondent)
     )
       return new Response("Not shared with you", { status: 403 });
+    // An embed listens to its one interview, while its link still works.
+    const embed = request.headers.get(EMBED_HEADER);
+    if (embed !== null && !(await this.hub.embedMayUse(socket[1]!, embed)))
+      return new Response("This embed link no longer works", { status: 403 });
     // The home page listens for list changes only; tokens are never this short.
     let sessionId = "overview";
     if (socket[1] !== "overview")
@@ -284,7 +304,10 @@ export class InterviewHub extends DurableObject<Env> {
       WebSocket,
       WebSocket,
     ];
-    this.ctx.acceptWebSocket(server, [tag]);
+    this.ctx.acceptWebSocket(
+      server,
+      embed === null ? [tag] : [tag, embedTag(sessionId)],
+    );
     if (sessionId !== "overview")
       server.send(this.hub.stateMessage(sessionId, respondent !== null));
     return new Response(null, { status: 101, webSocket: client });
@@ -395,6 +418,8 @@ const SOCKETS_PER_HUB = 1_000;
 
 const WORKSPACE_KEY = "workspace";
 const respondentTag = (sessionId: string) => `respondent:${sessionId}`;
+const EMBED = "embed:";
+const embedTag = (sessionId: string) => `${EMBED}${sessionId}`;
 const INBOX = "inbox";
 const AGENT = "agent:";
 const agentTag = (sessionId: string) => `${AGENT}${sessionId}`;

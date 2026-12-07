@@ -162,7 +162,10 @@ const defaultBase = (
 
 async function main(args: string[]): Promise<void> {
   // Hooks run between an agent's steps: no housekeeping, and never an error.
-  if (args[0] === "hook") return hookCommand(args[1]);
+  // Inside a Multica run they stay out entirely: Multica wakes the agent,
+  // and a hook holding the turn would hold its slot.
+  if (args[0] === "hook")
+    return process.env.MULTICA_TASK_ID ? undefined : hookCommand(args[1]);
   // A relay sits in a session's stream: nothing may print, nothing may wait.
   if (args[0] === "factory" && args[1] === "relay")
     return factoryRelay(args.slice(2));
@@ -219,7 +222,9 @@ async function main(args: string[]): Promise<void> {
 
 async function sessionCommand(action: string | undefined, args: string[]) {
   if (action === "create") {
-    const session = await api("/api/sessions", {
+    const embed = args.includes("--embed") || args.includes("--multica");
+    if (embed) await refuseEncryptedEmbed();
+    let session = await api("/api/sessions", {
       method: "POST",
       body: JSON.stringify({
         title: flag(args, "--title") ?? "Untitled interview",
@@ -229,8 +234,24 @@ async function sessionCommand(action: string | undefined, args: string[]) {
     });
     bindToAgentSession((session as { id: string }).id);
     const assignee = flag(args, "--assign");
-    if (!assignee) return output(session);
     const { id } = session as { id: string };
+    let created: Record<string, unknown> = session as Record<string, unknown>;
+    try {
+      created = { ...created, ...(await embedAndWake(id, args, embed)) };
+    } catch (error) {
+      // Say what was made, so a failed embed doesn't strand it.
+      if (error instanceof Error)
+        throw new ApiError(
+          `${error.message} The interview was created, without it: ${id}`,
+          {
+            ...(error instanceof ApiError ? error.details : {}),
+            session: created,
+          },
+        );
+      throw error;
+    }
+    if (!assignee) return output(created);
+    session = created;
     try {
       return output({
         ...(session as object),
@@ -280,7 +301,92 @@ async function sessionCommand(action: string | undefined, args: string[]) {
     const email = args.includes("--clear") ? null : positional(args, 1);
     return output(await assign(id, email));
   }
+  if (action === "embed") {
+    if (args.includes("--revoke"))
+      return output(
+        await api(`/api/sessions/${id}/embed`, { method: "DELETE" }),
+      );
+    if (args.includes("--new")) {
+      await refuseEncryptedEmbed();
+      return output(await api(`/api/sessions/${id}/embed`, { method: "POST" }));
+    }
+    return output(await api(`/api/sessions/${id}/embed`));
+  }
+  if (action === "wake") {
+    const remove = flag(args, "--remove");
+    if (remove)
+      return output(
+        await api(`/api/sessions/${id}/wake/${encodeURIComponent(remove)}`, {
+          method: "DELETE",
+        }),
+      );
+    if (!flag(args, "--webhook") && !flag(args, "--multica"))
+      throw new Error("Give --webhook <url> or --multica <issue>");
+    return output(await embedAndWake(id, args, false));
+  }
   throw new Error(`Unknown session action: ${action ?? ""}`);
+}
+
+/**
+ * An embed link can't open an end-to-end encrypted interview, and every
+ * new interview of an account with encryption on is one: refuse before
+ * making it.
+ */
+async function refuseEncryptedEmbed() {
+  const account = (await rawApi("/api/sessions/kim/account")) as {
+    publicKey?: string | null;
+  };
+  if (account.publicKey)
+    throw new ApiError(
+      "This account has end-to-end encryption on, and an encrypted interview can't be embedded: the embed page has no key to open it.",
+      { code: "encrypted" },
+    );
+}
+
+/**
+ * `--embed` makes the interview's embed link; `--multica <issue>` has the
+ * service post it on the issue as you (or, with `--comment`, reply under
+ * that comment) and wake the issue's agent there; `--webhook <url>` adds a
+ * signed webhook, whose secret is printed once.
+ */
+async function embedAndWake(
+  id: string,
+  args: string[],
+  embed: boolean,
+): Promise<Record<string, unknown>> {
+  const result: Record<string, unknown> = {};
+  let embedToken: string | undefined;
+  if (embed) {
+    const made = (await api(`/api/sessions/${id}/embed`, {
+      method: "POST",
+    })) as { embedUrl: string; embedToken: string };
+    embedToken = made.embedToken;
+    result.embedUrl = made.embedUrl;
+  }
+  const issue = flag(args, "--multica");
+  if (issue) {
+    const workspaceId =
+      flag(args, "--multica-workspace") ?? process.env.MULTICA_WORKSPACE_ID;
+    result.multica = await api(`/api/sessions/${id}/wake`, {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "multica",
+        issue,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(flag(args, "--comment")
+          ? { commentId: flag(args, "--comment") }
+          : {}),
+        ...(embedToken ? { embedToken } : {}),
+      }),
+    });
+  }
+  const webhook = flag(args, "--webhook");
+  if (webhook)
+    result.webhook = await api(`/api/sessions/${id}/wake`, {
+      method: "POST",
+      body: JSON.stringify({ kind: "webhook", url: webhook }),
+    });
+  return result;
 }
 
 /**
@@ -4084,6 +4190,9 @@ function optionValuesFromFlags(
 /** Flags that take no value, so the next argument stays positional. */
 const BOOLEAN_FLAGS = new Set([
   "--all",
+  "--embed",
+  "--new",
+  "--revoke",
   "--show",
   "--stdin",
   "--open-stage",
@@ -4151,6 +4260,16 @@ Commands:
     the workspace column starts closed unless --open-stage; the project comes from the git remote
   session assign <session> <email> | --clear
     someone else answers it: they sign in with Google as that email at the url; answers come back to you
+  session create … --embed [--multica <issue> [--multica-workspace <id>]] [--webhook <url>]
+    an embed link (/e/…) that opens it without sign-in, for a frame in another app;
+    --multica posts it on the issue as you (Multica connected in your account menu;
+    the workspace defaults to MULTICA_WORKSPACE_ID) and, when you answer or chat with
+    no agent waiting, replies under it to wake the issue's agent, at most every 2 min.
+    --webhook POSTs {interviewId, url, activity, answers, at}, signed in
+    X-Kim-Signature (sha256=HMAC of the body with the secret printed once)
+  session embed <id> [--new | --revoke]   whether it has an embed link and what it wakes;
+    --new replaces the link, --revoke removes it. Encrypted interviews can't be embedded
+  session wake <id> --webhook <url> | --multica <issue> [--comment <id>] | --remove <target>
   session list [--all]|show <id>|stop <id>|resume <id>
   session delete <id> [<id>...] | --stopped   delete interviews, or every stopped one; prints what went
   project list   the projects interviews are labelled with

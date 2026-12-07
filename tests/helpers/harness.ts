@@ -4,6 +4,7 @@ import {
   type AgentWatch,
   type BrowserSockets,
   type PushSender,
+  type WakeOptions,
 } from "../../src/server/hub.js";
 import { InterviewStore } from "../../src/server/store.js";
 import { nodeSql } from "./nodeSql.js";
@@ -21,6 +22,7 @@ export function hubHarness(
     path?: string;
     sockets?: BrowserSockets;
     push?: { publicKey: string; send: PushSender };
+    wake?: WakeOptions;
     pushLinked?: (skip: string[]) => Promise<void>;
   } = {},
 ) {
@@ -38,6 +40,7 @@ export function hubHarness(
     sql,
     baseUrl: "https://interviewer.test",
     push: options.push,
+    wake: options.wake,
     pushLinked: options.pushLinked,
     blobs: {
       put: async (key, bytes, contentType) =>

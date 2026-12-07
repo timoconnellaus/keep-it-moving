@@ -35,12 +35,15 @@ export function artifactFormat(
   return "text";
 }
 
-/** An html artifact's page, at its current revision. */
-export function artifactViewUrl(token: string, artifact: ArtifactView): string {
+/**
+ * An html artifact's page, at its current revision, under the interview's
+ * browser routes (`/api/browser/<token>`, or an embed link's).
+ */
+export function artifactViewUrl(api: string, artifact: ArtifactView): string {
   const params = new URLSearchParams({ rev: String(artifact.revision) });
   if (artifact.tokensRevision)
     params.set("tokens", String(artifact.tokensRevision));
-  return `/api/browser/${token}/artifacts/${artifact.id}/view?${params}`;
+  return `${api}/artifacts/${artifact.id}/view?${params}`;
 }
 
 /** Plans and documents are a page wide, and at least a page tall. */

@@ -23,6 +23,7 @@ import type {
 import { questionArtifacts } from "./canvasLayout.js";
 import { ArtifactThumb } from "./frames.js";
 import { encryption, KidContext } from "./keys.js";
+import { browserApi } from "./embed.js";
 
 function initialAnswerState(
   question: QuestionView,
@@ -202,7 +203,7 @@ export function QuestionCard({
     setSaveError("");
     try {
       const response = await fetch(
-        `/api/browser/${token}/questions/${question.id}/answer`,
+        `${browserApi(token)}/questions/${question.id}/answer`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },

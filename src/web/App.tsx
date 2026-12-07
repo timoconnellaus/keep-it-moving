@@ -31,6 +31,7 @@ import { plainText } from "./inline.js";
 import { Logo } from "./Logo.js";
 import { Switcher } from "./Switcher.js";
 import { Workspace } from "./Workspace.js";
+import { browserApi, embedToken, socketPath } from "./embed.js";
 
 const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
 // An assignee's key to it comes by its token.
@@ -155,14 +156,15 @@ export function App() {
       setFit((current) => ({ ids, key: (current?.key ?? 0) + 1, reveal })),
     [],
   );
-  // An assignee sees this interview only, never the owner's list.
+  // An assignee sees this interview only, never the owner's list; so does
+  // an embed, which has no sign-in.
   const sessions = useOverview(
-    session && !session.respondent ? overviewVersion : null,
+    session && !session.respondent && !embedToken ? overviewVersion : null,
   );
   const questionsRef = useRef<HTMLElement>(null);
   const chat = useChat();
   const setStageVisible = useCallback(async (visible: boolean) => {
-    await fetch(`/api/browser/${token}/stage/visibility`, {
+    await fetch(`${browserApi(token)}/stage/visibility`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ visible }),
@@ -179,7 +181,7 @@ export function App() {
   }, []);
 
   const refresh = useCallback(async () => {
-    const response = await fetch(`/api/browser/${token}/session`);
+    const response = await fetch(`${browserApi(token)}/session`);
     if (!response.ok) {
       // The Worker says why when it's in another account.
       const { error } = (await response.json().catch(() => ({}))) as {
@@ -198,8 +200,8 @@ export function App() {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     void refresh();
     return liveSocket({
-      url: `${protocol}//${location.host}/ws/${token}`,
-      probe: probeStatus(`/api/browser/${token}/session`),
+      url: `${protocol}//${location.host}${socketPath(token)}`,
+      probe: probeStatus(`${browserApi(token)}/session`),
       onOpen: () => {
         setError((current) => (current === disconnectedMessage ? "" : current));
         void refresh();
@@ -296,7 +298,7 @@ export function App() {
         <div className="shell-message">
           <Logo size={28} />
           <p>{error || "Loading interview…"}</p>
-          {error && <a href="/">Your interviews</a>}
+          {error && !embedToken && <a href="/">Your interviews</a>}
         </div>
       </main>
     );
@@ -317,7 +319,7 @@ export function App() {
   const sendDrafts = async () => {
     setSendingDrafts(true);
     try {
-      const response = await fetch(`/api/browser/${token}/drafts/send`, {
+      const response = await fetch(`${browserApi(token)}/drafts/send`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -339,7 +341,7 @@ export function App() {
     try {
       for (const question of acceptable) {
         const response = await fetch(
-          `/api/browser/${token}/questions/${question.id}/answer`,
+          `${browserApi(token)}/questions/${question.id}/answer`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -534,7 +536,7 @@ export function App() {
     <KidContext.Provider value={session.kid}>
       <main className="shell">
         <header className="topbar">
-          {session.respondent ? (
+          {session.respondent || embedToken ? (
             <div className="respondent-title">
               <h1>{session.title}</h1>
               {session.assignedBy && <span>From {session.assignedBy}</span>}
@@ -594,10 +596,10 @@ export function App() {
               <span className="count">{session.artifacts.length}</span>
             </button>
           )}
-          {!session.respondent && (
+          {!session.respondent && !embedToken && (
             <Assign token={token} session={session} onChanged={refresh} />
           )}
-          <Account />
+          {!embedToken && <Account />}
         </header>
         {error && (
           <div className="notice" role="status">
@@ -629,7 +631,9 @@ export function App() {
         )}
         {session.status === "stopped" && (
           <div className="notice stopped" role="status">
-            This interview is finished. Answers are available to review.
+            {embedToken
+              ? "This interview is finished. Its plan and answers are here to read."
+              : "This interview is finished. Answers are available to review."}
           </div>
         )}
         {/* Questions on the left, the workspace in the middle, the chat on the right. */}

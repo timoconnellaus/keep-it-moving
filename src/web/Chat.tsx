@@ -11,6 +11,7 @@ import type {
   SessionView,
 } from "../shared/schema.js";
 import { encryption } from "./keys.js";
+import { browserApi, embedToken } from "./embed.js";
 
 /** A comment's pin, placed on the canvas and waiting for its message. */
 export type PinDraft = PinView & { title: string };
@@ -96,7 +97,7 @@ export function Chat({
     setSending(true);
     setError("");
     try {
-      const response = await fetch(`/api/browser/${token}/chat`, {
+      const response = await fetch(`${browserApi(token)}/chat`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -166,10 +167,16 @@ export function Chat({
             title={
               connected
                 ? "The agent sees your answers and messages as they arrive."
-                : "No agent is connected. It sees everything when it next checks in."
+                : embedToken
+                  ? "No agent is connected. Answer or send a message to wake it."
+                  : "No agent is connected. It sees everything when it next checks in."
             }
           >
-            {connected ? "Connected" : "Agent is away"}
+            {connected
+              ? "Connected"
+              : embedToken
+                ? "No agent connected: answer or chat to wake it"
+                : "Agent is away"}
           </span>
           <button
             type="button"

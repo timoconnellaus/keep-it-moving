@@ -18,6 +18,14 @@ import {
   sameSite,
 } from "../server/hub.js";
 import { PLAN_HEADER } from "../server/plans.js";
+import { EMBED_HEADER } from "../server/embeds.js";
+import {
+  EMBED_PATH,
+  embedFor,
+  forgetEmbed,
+  framable,
+  recordEmbed,
+} from "./embeds.js";
 import type { Env } from "./env.js";
 import { ttlCache } from "./cache.js";
 import { pubkeys, trackAccountKey } from "./directory.js";
@@ -101,6 +109,7 @@ const HOOK_PATH = /^\/hooks\/github\/([A-Za-z0-9_-]{24})$/;
 const AGENT_ASSIGN = /^\/api\/sessions\/[^/]+\/assign$/;
 const AGENT_DELETE = /^\/api\/sessions\/(?!kim(?:\/|$))[^/]+$/;
 const BROWSER_ASSIGN = /^\/api\/browser\/[^/]+\/assign$/;
+const AGENT_EMBED = /^\/api\/sessions\/[^/]+\/embed$/;
 
 /** Headers only the Worker may set; whatever a client sent is dropped. */
 function forwardable(request: Request): Request {
@@ -111,6 +120,7 @@ function forwardable(request: Request): Request {
     ASSIGNED_BY_HEADER,
     DRAFTER_HEADER,
     PLAN_HEADER,
+    EMBED_HEADER,
   ])
     forwarded.headers.delete(header);
   return forwarded;
@@ -216,11 +226,31 @@ const agentApi: ExportedHandler<Env> = {
       if (id) await forgetFactoryOwner(env, id);
     }
     if (request.method === "DELETE" && AGENT_DELETE.test(path) && response.ok) {
-      const { token, assignee } = (await response.clone().json()) as {
+      const { token, assignee, embedHash } = (await response
+        .clone()
+        .json()) as {
         token?: string;
         assignee?: string | null;
+        embedHash?: string | null;
       };
       if (token) await forgetShare(env, token, assignee ?? null);
+      if (embedHash) await forgetEmbed(env, embedHash);
+    }
+    // An embed link's directory entry, so its frame reaches this workspace.
+    if (AGENT_EMBED.test(path) && response.ok) {
+      const made = (await response.clone().json()) as {
+        token?: string;
+        embedToken?: string;
+        replacedHash?: string | null;
+        hash?: string | null;
+      };
+      if (request.method === "POST" && made.embedToken && made.token)
+        await recordEmbed(env, made.embedToken, {
+          owner: email,
+          token: made.token,
+        });
+      const gone = request.method === "POST" ? made.replacedHash : made.hash;
+      if (gone && request.method !== "GET") await forgetEmbed(env, gone);
     }
     // Remember whose it is, for a link opened from another account.
     if (request.method === "POST" && path === "/api/sessions" && response.ok) {
@@ -340,6 +370,10 @@ const site: ExportedHandler<Env> = {
     // modules (loaded with CORS) need to be readable from anywhere.
     if (url.pathname.startsWith(DESIGN_VIEWER_PATH))
       return designViewerFile(request, env);
+    // An embedded interview: its link is the credential, since a frame in
+    // another site can't sign in or keep our cookie.
+    const embedded = EMBED_PATH.exec(url.pathname);
+    if (embedded) return embed(request, env, embedded[1]!, embedded[2] ?? "");
     if (url.pathname === "/auth/google/start") return googleStart(request, env);
     if (url.pathname === "/auth/google/callback")
       return googleCallback(request, env);
@@ -468,6 +502,60 @@ const site: ExportedHandler<Env> = {
     return env.ASSETS.fetch(request);
   },
 };
+
+/**
+ * An embed link's page, `/e/<embed token>`, and the interview routes under
+ * it: `/e/<token>/api/…` for its `/api/browser/<token>/…` routes and
+ * `/e/<token>/ws` for its socket. They reach the owner's hub marked with the
+ * embed token, which the hub checks and lets through to that one
+ * interview's page routes only. The page may be framed by other sites.
+ */
+async function embed(
+  request: Request,
+  env: Env,
+  embedToken: string,
+  rest: string,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const found = await embedFor(env, embedToken);
+  if (rest === "" || rest === "/") {
+    if (!found)
+      return framable(
+        page(
+          404,
+          "This embedded interview isn't available: its link was revoked, or the interview was deleted.",
+        ),
+        env,
+      );
+    return framable(
+      await env.ASSETS.fetch(new Request(new URL("/index.html", url))),
+      env,
+    );
+  }
+  if (!found)
+    return Response.json(
+      { error: "This embed link no longer works" },
+      { status: 404 },
+    );
+  const limited = await userLimited(env, found.owner, request);
+  if (limited) return limited;
+  let target: URL;
+  if (rest === "/ws") target = new URL(`/ws/${found.token}`, url);
+  else if (rest.startsWith("/api/"))
+    target = new URL(
+      `/api/browser/${found.token}/${rest.slice("/api/".length)}${url.search}`,
+      url,
+    );
+  else return new Response("Not found", { status: 404 });
+  const forwarded = forwardable(new Request(target, request));
+  forwarded.headers.set(EMBED_HEADER, embedToken);
+  const response = await toHub(env, found.owner, forwarded);
+  // An artifact's view, framed inside the embed, which another site frames.
+  return /^\/artifacts\/[^/]+\/view$/.test(rest.slice("/api".length)) &&
+    response.ok
+    ? framable(response, env, true)
+    : response;
+}
 
 /**
  * Who has signed up and on which plan, and an admin's comp: a form on the
@@ -737,9 +825,9 @@ async function authorize(request: Request, env: Env, user: User) {
 const RATE_LIMITED =
   /^\/(register|authorize|token|auth\/google\/(start|callback|link)|api\/browser\/links\/unlink)$/;
 
-/** Requests a signed-in user makes that write KV: assigning, making a key. */
+/** Requests a signed-in user makes that write KV: assigning, making a key or an embed link. */
 const KV_WRITES =
-  /^\/api\/(sessions|browser)\/[^/]+\/assign$|^\/api\/sessions\/kim\/keys$/;
+  /^\/api\/(sessions|browser)\/[^/]+\/assign$|^\/api\/sessions\/kim\/keys$|^\/api\/sessions\/[^/]+\/embed$/;
 
 /**
  * A 429 once a signed-in user has made too many requests: any at all past
