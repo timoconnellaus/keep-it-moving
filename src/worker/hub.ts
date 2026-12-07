@@ -5,6 +5,7 @@ import {
   sameSite,
   type AgentSocket,
   type AgentWatch,
+  type SharedMultica,
 } from "../server/hub.js";
 import { EMBED_HEADER } from "../server/embeds.js";
 import { factoryPageTag, type BlobStore } from "../server/factoryRoutes.js";
@@ -42,6 +43,32 @@ export class InterviewHub extends DurableObject<Env> {
       sql,
       baseUrl: env.PUBLIC_URL,
       push: webPush(env),
+      // Linked logins are one account: one Multica connection between them.
+      linkedMultica: {
+        find: async () => {
+          const workspace = await this.workspaceEmail();
+          if (!workspace) return null;
+          for (const email of (await linkedEmails(env, workspace)).slice(1)) {
+            const response = await hubFor(env, email)
+              .fetch("https://hub/internal/multica")
+              .catch(() => null);
+            if (!response?.ok) continue;
+            const { account } = (await response.json()) as {
+              account: SharedMultica | null;
+            };
+            if (account) return account;
+          }
+          return null;
+        },
+        clear: async () => {
+          const workspace = await this.workspaceEmail();
+          if (!workspace) return;
+          for (const email of (await linkedEmails(env, workspace)).slice(1))
+            await hubFor(env, email)
+              .fetch("https://hub/internal/multica", { method: "DELETE" })
+              .catch(() => null);
+        },
+      },
       wake: {
         secretKey: env.MULTICA_SECRET_KEY,
         fetch: (input, init) => fetch(input, init),

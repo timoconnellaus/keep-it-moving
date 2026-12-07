@@ -156,6 +156,11 @@ export interface HubOptions {
   pingInbox?: ((assignee: string, token: string) => void) | undefined;
   /** Wake targets: what they send with, and the Multica connection's key. */
   wake?: WakeOptions | undefined;
+  /**
+   * The Multica connection of the logins linked to this one. Linked logins
+   * are one account, so they share one connection, whichever saved it.
+   */
+  linkedMultica?: LinkedMultica | undefined;
   /** Where factories' files go: an R2 bucket; without it they can't be uploaded. */
   blobs?: BlobStore | undefined;
   /** Factory sessions' relays and pages; without them sessions only report over HTTP. */
@@ -185,6 +190,20 @@ export interface SessionSockets {
   sendViewers(factory: string, session: string, data: string): void;
   /** A deleted factory ends its relays' and pages' sockets. */
   closeFactory(factory: string): void;
+}
+
+export interface LinkedMultica {
+  /** The first linked login's connection, opened; null when none has one. */
+  find(): Promise<SharedMultica | null>;
+  /** Forgets the connection in every linked login. */
+  clear(): Promise<void>;
+}
+
+/** A Multica connection as one login's hub hands it to a linked one. */
+export interface SharedMultica {
+  serverUrl: string;
+  token: string;
+  updatedAt: string;
 }
 
 export interface WakeOptions {
@@ -226,9 +245,17 @@ export function createHub(options: HubOptions) {
   const secretKey = options.wake?.secretKey || null;
   const outgoing: typeof fetch = (input, init) =>
     (options.wake?.fetch ?? fetch)(input, init);
-  /** The Multica connection, opened with the Worker secret. */
-  const multicaAccount = () =>
+  /** This login's own Multica connection, opened with the Worker secret. */
+  const ownMultica = () =>
     secretKey ? embeds.multica(secretKey) : Promise.resolve(null);
+  /** The account's connection: this login's, else a linked login's. */
+  const multicaAccount = async () =>
+    (await ownMultica()) ??
+    (await options.linkedMultica
+      ?.find()
+      .then((found) => (found ? { ...found, workspaceId: null } : null))
+      .catch(() => null)) ??
+    null;
   const factories = new FactoryStore(options.sql, store);
   // `kim wait` runs once per batch, so an agent counts as watching for a
   // moment after its wait ends; the chat says whether anyone will read.
@@ -1189,11 +1216,23 @@ export function createHub(options: HubOptions) {
   });
   // The Multica connection wake targets reply with: a server and a
   // personal access token, kept sealed; the page never gets the token back.
-  const multicaSettings = () => ({
-    available: Boolean(secretKey),
-    account: embeds.multicaSummary(),
-  });
-  app.get("/api/browser/account/multica", (c) => c.json(multicaSettings()));
+  const multicaSettings = async () => {
+    const own = embeds.multicaSummary();
+    const linked = own
+      ? null
+      : await options.linkedMultica?.find().catch(() => null);
+    return {
+      available: Boolean(secretKey),
+      account:
+        own ??
+        (linked
+          ? { serverUrl: linked.serverUrl, updatedAt: linked.updatedAt }
+          : null),
+    };
+  };
+  app.get("/api/browser/account/multica", async (c) =>
+    c.json(await multicaSettings()),
+  );
   app.put("/api/browser/account/multica", async (c) => {
     if (!secretKey)
       return c.json(
@@ -1206,11 +1245,14 @@ export function createHub(options: HubOptions) {
       String(input.token ?? "").trim() || (await multicaAccount())?.token || "";
     if (!token) throw new Error("Paste a Multica personal access token");
     await embeds.setMultica(secretKey, { serverUrl, token, workspaceId: null });
-    return c.json(multicaSettings());
+    // One account, one connection: the linked logins' older ones go.
+    await options.linkedMultica?.clear().catch(() => undefined);
+    return c.json(await multicaSettings());
   });
-  app.delete("/api/browser/account/multica", (c) => {
+  app.delete("/api/browser/account/multica", async (c) => {
     embeds.clearMultica();
-    return c.json(multicaSettings());
+    await options.linkedMultica?.clear().catch(() => undefined);
+    return c.json(await multicaSettings());
   });
   // The token works in every workspace its owner is in; the test reads the
   // one the user names, so the connection itself holds none.
@@ -1531,6 +1573,26 @@ export function createHub(options: HubOptions) {
       new Set(Array.isArray(skip) ? skip.map(String) : []),
     );
     return c.json({ pushed });
+  });
+  // A linked login's hub asking for the account's Multica connection, or
+  // forgetting it. Only this login's own: never passed on, so no loops.
+  app.get("/internal/multica", async (c) => {
+    const own = secretKey ? await embeds.multica(secretKey) : null;
+    const summary = embeds.multicaSummary();
+    return c.json({
+      account:
+        own && summary
+          ? {
+              serverUrl: own.serverUrl,
+              token: own.token,
+              updatedAt: summary.updatedAt,
+            }
+          : null,
+    });
+  });
+  app.delete("/internal/multica", (c) => {
+    embeds.clearMultica();
+    return c.json({ ok: true });
   });
   app.post("/internal/inbox/ping", async (c) => {
     const { token } = await body(c);

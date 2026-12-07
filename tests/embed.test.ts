@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMBED_HEADER, WAKE_EVERY_MS } from "../src/server/embeds.js";
+import type { LinkedMultica } from "../src/server/hub.js";
 import { hubHarness } from "./helpers/harness.js";
 import { serveHarness } from "./helpers/serve.js";
 
@@ -48,13 +49,16 @@ function outgoing() {
 }
 
 /** A hub with an interview and two questions, and what it sends out. */
-function setup(options: { secret?: boolean } = {}) {
+function setup(
+  options: { secret?: boolean; linkedMultica?: LinkedMultica } = {},
+) {
   const out = outgoing();
   const harness = hubHarness({
     wake: {
       ...(options.secret === false ? {} : { secretKey: SECRET }),
       fetch: out.fetch,
     },
+    linkedMultica: options.linkedMultica,
   });
   cleanups.push(() => harness.sql.close());
   const session = harness.store.createSession("", { title: "Venue" });
@@ -415,6 +419,61 @@ describe("Multica", () => {
       content: "Message in kim",
       parent_id: "comment-1",
     });
+  });
+
+  it("is one connection for linked logins, whichever saved it", async () => {
+    // Ann's browser login saved it; her CLI is signed in as a linked login.
+    const browser = setup();
+    await browser.app.inject({
+      method: "PUT",
+      url: "/api/browser/account/multica",
+      payload: { serverUrl: MULTICA, token: "mul_secret_token" },
+    });
+    const linked: LinkedMultica = {
+      find: async () =>
+        (
+          await browser.app.inject({ method: "GET", url: "/internal/multica" })
+        ).json().account,
+      clear: async () =>
+        void (await browser.app.inject({
+          method: "DELETE",
+          url: "/internal/multica",
+        })),
+    };
+    const cli = setup({ linkedMultica: linked });
+    expect(
+      (
+        await cli.app.inject({
+          method: "GET",
+          url: "/api/browser/account/multica",
+        })
+      ).json().account,
+    ).toMatchObject({ serverUrl: MULTICA });
+    const { embedToken } = await cli.embed();
+    const target = await cli.app.inject({
+      method: "POST",
+      url: `/api/sessions/${cli.session.id}/wake`,
+      payload: {
+        kind: "multica",
+        issue: "COS-7",
+        workspaceId: WORKSPACE,
+        embedToken,
+      },
+    });
+    expect(target.statusCode).toBe(200);
+    const post = cli.sent.find((entry) => entry.method === "POST")!;
+    expect(post.headers.get("authorization")).toBe("Bearer mul_secret_token");
+    // Saving from the other login leaves the account one connection.
+    await cli.app.inject({
+      method: "PUT",
+      url: "/api/browser/account/multica",
+      payload: { serverUrl: MULTICA, token: "mul_newer_token" },
+    });
+    expect(
+      (
+        await browser.app.inject({ method: "GET", url: "/internal/multica" })
+      ).json().account,
+    ).toBeNull();
   });
 
   it("is unavailable without the Worker secret", async () => {
