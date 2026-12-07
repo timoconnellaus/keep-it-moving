@@ -52,6 +52,17 @@ Question types are `text`, `single-choice`, `multiple-choice`, `yes-no`, and `nu
 
 For genuine decisions, set `default` to the answer you recommend, and use `recommendation` (Markdown) for the short reasoning. The browser pre-selects the default and offers one-click and bulk acceptance, so a good default saves the user time. A default is exactly one option for `single-choice`, one or more options for `multiple-choice`, `"Yes"`/`"No"` for `yes-no`, a number for `number`, or suggested text for `text`. Omit both when asking for facts only the user knows. An answer equal to the default means the user accepted it.
 
+## Embedded in an issue (Multica and other trackers)
+
+An interview can live in a tracker issue as a frame, answered there without signing in. `kim session create … --embed` makes its embed link (`embedUrl`, `/e/…`): anyone holding it can answer, so treat it like a password and put it only where the user will. `--webhook <url>` adds a signed webhook that hears when the user answers or chats while no agent is connected (its secret is printed once). `kim session embed <id>` shows the link's state and targets; `--revoke` removes it. An account with end-to-end encryption on can't embed; say so and run the interview normally.
+
+Inside a Multica run (`MULTICA_TASK_ID` is set), kim's hooks stay out and Multica wakes you instead:
+
+1. **Start**: one interview per workflow step. Run `kim session create --title "…" --embed --multica <issue>` (the workspace comes from `MULTICA_WORKSPACE_ID`, or `--multica-workspace <id>`). kim posts the embed comment on the issue as the user and remembers it. Add your first questions and the plan, mark the issue "Interview open", then **end your turn**. Don't wait: a waiting run holds a Multica slot.
+2. **Woken**: when the user answers or chats and no agent is connected, kim replies under the embed comment ("Answering in kim (N new answers)", at most every 2 minutes), which starts your next run. Resume the interview (the session id is in your conversation; `kim session list` finds it otherwise), take the batch with `kim wait <session> --timeout 480000` in the foreground, act on it, and wait again the same way. A shell call can't run longer than 10 minutes, so keep each wait at 8 minutes.
+3. **Idle**: after two waits in a row with nothing new (about 15 minutes), end the run quietly. The user's next answer or message wakes you again.
+4. **Finish**: write the brief, replace the embed comment with it, clear "Interview open", move the issue on, then `kim session stop <session>`. The embed then shows the final plan read-only.
+
 ## A quick question instead
 
 When you're blocked on a decision or something only the user can do, and a full interview is more than you need, ask with one command. It creates an interview with your questions and waits for the answers:
