@@ -313,15 +313,12 @@ export function embedStore(sql: Sql) {
     /** What the settings show: never the token, only its last characters. */
     multicaSummary(): {
       serverUrl: string;
-      workspaceId: string | null;
       updatedAt: string;
     } | null {
       const row = first(sql, "SELECT * FROM multica_account WHERE id=1");
       return row
         ? {
             serverUrl: String(row.server_url),
-            workspaceId:
-              row.workspace_id === null ? null : String(row.workspace_id),
             updatedAt: String(row.updated_at),
           }
         : null;
