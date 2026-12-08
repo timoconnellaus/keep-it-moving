@@ -92,7 +92,8 @@ An item may change the engine itself (`factory/`). Take care:
 - **The live factory runs from this repository.** The engine runs from the copy `factory install`
   made, and the heartbeat keeps it on `main`'s: a merged engine change is installed by the next
   reconcile once `npm run test:factory` passes on `main` (the engine's README, "The engine stays
-  on main's"). If they fail, nothing is installed, the line stops and no session starts until a
+  on main's"), but while an item's session is live it waits up to 3 hours from the last install
+  (`factory install-now <sha>`, the coordinator's, installs it at the next beat). If they fail, nothing is installed, the line stops and no session starts until a
   fixed `main` passes. The config and role briefs are read from the installed checkout, so they
   apply as soon as it pulls `main`. Test an engine change (`npm run test:factory`), and say in the
   PR whether the owner must still run `factory install` (a change to the launchd agent, which the
