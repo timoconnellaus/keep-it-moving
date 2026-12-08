@@ -65,10 +65,12 @@ import {
   answersHeld,
   armWaiter,
   bindSession,
+  markWoken,
   disarmWaiter,
   holdAnswers,
   endSession,
   liveBindings,
+  waitedBindings,
   readBindings,
   runHook,
   runStop,
@@ -160,12 +162,24 @@ const defaultBase = (
   setting("URL") ?? "https://keep-it-moving.zerobsai.com"
 ).replace(/\/+$/, "");
 
+/**
+ * Whether this runs inside a Multica agent's run. A one-off run has
+ * MULTICA_TASK_ID; a warm process Multica keeps for its next tasks has the
+ * task's environment in a file instead, and only the agent's own variables.
+ */
+const insideMultica = () =>
+  Boolean(
+    process.env.MULTICA_TASK_ID ||
+    process.env.MULTICA_TASK_ENV_FILE ||
+    process.env.MULTICA_AGENT_ID,
+  );
+
 async function main(args: string[]): Promise<void> {
   // Hooks run between an agent's steps: no housekeeping, and never an error.
   // Inside a Multica run they stay out entirely: Multica wakes the agent,
   // and a hook holding the turn would hold its slot.
   if (args[0] === "hook")
-    return process.env.MULTICA_TASK_ID ? undefined : hookCommand(args[1]);
+    return insideMultica() ? undefined : hookCommand(args[1]);
   // A relay sits in a session's stream: nothing may print, nothing may wait.
   if (args[0] === "factory" && args[1] === "relay")
     return factoryRelay(args.slice(2));
@@ -314,12 +328,18 @@ async function sessionCommand(action: string | undefined, args: string[]) {
   }
   if (action === "wake") {
     const remove = flag(args, "--remove");
-    if (remove)
-      return output(
-        await api(`/api/sessions/${id}/wake/${encodeURIComponent(remove)}`, {
-          method: "DELETE",
-        }),
+    if (remove) {
+      const removed = await api(
+        `/api/sessions/${id}/wake/${encodeURIComponent(remove)}`,
+        { method: "DELETE" },
       );
+      // The last target gone, the Stop hook waits on it again.
+      const { targets } = (await api(`/api/sessions/${id}/embed`)) as {
+        targets?: unknown[];
+      };
+      markWokenBinding(id, Boolean(targets?.length));
+      return output(removed);
+    }
     if (!flag(args, "--webhook") && !flag(args, "--multica"))
       throw new Error("Give --webhook <url> or --multica <issue>");
     return output(await embedAndWake(id, args, false));
@@ -387,6 +407,7 @@ async function embedAndWake(
       method: "POST",
       body: JSON.stringify({ kind: "webhook", url: webhook }),
     });
+  if (result.multica || result.webhook) markWokenBinding(id, true);
   return result;
 }
 
@@ -3437,7 +3458,7 @@ async function stopHookCommand(hold: boolean) {
     ) as HookPayload;
     const sessionId = payload.session_id ?? "";
     const stateFile = configFile("hooks.json");
-    if (liveBindings(readBindings(stateFile), sessionId).length) {
+    if (waitedBindings(readBindings(stateFile), sessionId).length) {
       const controller = new AbortController();
       // Answers another hook took and could not hand over end the wait:
       // this waiter hands them to the agent.
@@ -3583,6 +3604,25 @@ function bindToAgentSession(id: string) {
     bindSession(configFile("hooks.json"), sessionId, id, process.cwd());
   } catch {
     // The hooks can still bind it from a later command.
+  }
+}
+
+/**
+ * An interview with a wake target comes back by the wake, so the Stop hook
+ * leaves it alone; without one it waits on it again.
+ */
+function markWokenBinding(id: string, woken: boolean) {
+  const sessionId =
+    process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID;
+  try {
+    markWoken(
+      configFile("hooks.json"),
+      id,
+      woken,
+      sessionId ? { sessionId, cwd: process.cwd() } : undefined,
+    );
+  } catch {
+    // The wake still works; the Stop hook may wait on it too.
   }
 }
 

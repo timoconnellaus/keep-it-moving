@@ -39,6 +39,14 @@ export interface Binding {
    * on it; until then only starting or resuming it takes it over.
    */
   endedAt?: number;
+  /**
+   * It has a wake target (a Multica issue, a webhook): the user's answers
+   * bring its agent back through that, so the Stop hook doesn't wait on it.
+   * A host that keeps the agent's process alive after its turn (Multica
+   * does) would keep a background waiter connected, taking the answers
+   * into a turn that never comes and holding the wake off.
+   */
+  woken?: true;
 }
 
 /** The parts of a hook's stdin payload kim reads; Claude Code and Codex share them. */
@@ -354,6 +362,7 @@ export async function runHook(
           ...(previous.get(interviewId)?.takenAt !== undefined
             ? { takenAt: previous.get(interviewId)!.takenAt }
             : {}),
+          ...(previous.get(interviewId)?.woken ? { woken: true as const } : {}),
         })),
         ...inbox.map((interviewId) => ({
           interviewId,
@@ -453,6 +462,16 @@ export const liveBindings = (
     : [];
 
 /**
+ * The interviews the Stop hook waits on: the session's own, except those
+ * that come back by a wake.
+ */
+export const waitedBindings = (
+  bindings: Binding[],
+  sessionId: string,
+): Binding[] =>
+  liveBindings(bindings, sessionId).filter((binding) => !binding.woken);
+
+/**
  * Links an agent session to an interview it just started or resumed, from
  * kim itself, alongside any others it's on. The PostToolUse hook only sees what the command printed, and
  * an agent often keeps that in a variable (`S=$(kim session create …)`).
@@ -464,12 +483,57 @@ export function bindSession(
   cwd: string,
   now = Date.now(),
 ): void {
+  const bindings = readBindings(file);
+  const woken = bindings.some(
+    (binding) => binding.interviewId === interviewId && binding.woken,
+  );
   writeBindings(file, [
-    ...readBindings(file).filter(
-      (binding) => binding.interviewId !== interviewId,
-    ),
-    { interviewId, agentSessionId: sessionId, cwd, boundAt: now },
+    ...bindings.filter((binding) => binding.interviewId !== interviewId),
+    {
+      interviewId,
+      agentSessionId: sessionId,
+      cwd,
+      boundAt: now,
+      ...(woken ? { woken: true as const } : {}),
+    },
   ]);
+}
+
+/**
+ * Records whether an interview has a wake target, on its binding whoever
+ * holds it; one not bound yet is bound to `sessionId` when given.
+ */
+export function markWoken(
+  file: string,
+  interviewId: string,
+  woken: boolean,
+  bind?: { sessionId: string; cwd: string; now?: number },
+): void {
+  const bindings = readBindings(file);
+  const known = bindings.some((binding) => binding.interviewId === interviewId);
+  if (!known && bind && woken) {
+    writeBindings(file, [
+      ...bindings,
+      {
+        interviewId,
+        agentSessionId: bind.sessionId,
+        cwd: bind.cwd,
+        boundAt: bind.now ?? Date.now(),
+        woken: true,
+      },
+    ]);
+    return;
+  }
+  if (!known) return;
+  writeBindings(
+    file,
+    bindings.map((binding) => {
+      if (binding.interviewId !== interviewId) return binding;
+      const marked: Binding = { ...binding, woken: true };
+      if (!woken) delete marked.woken;
+      return marked;
+    }),
+  );
 }
 
 /**
@@ -526,11 +590,12 @@ export const STOP_GATHER_MS = 300;
  * What the Stop hook does: Claude Code's waits in the background and wakes
  * the model (`wake`), Codex's holds the turn open and hands the model the
  * answers as its next prompt (`block`). It waits on every live interview
- * the session is on at once, and the first to bring something from the
- * user ends the wait, with whatever the others brought by then. Either way
- * the agent can't leave a live interview behind: only stopping it ends the
- * waiting. `null` lets the agent stop: there's no interview, they all
- * ended, or a newer waiter took over.
+ * the session is on at once, but one with a wake target, and the first to
+ * bring something from the user ends the wait, with whatever the others
+ * brought by then. Either way the agent can't leave a live interview
+ * behind: only stopping it ends the waiting, or a wake target bringing it
+ * back. `null` lets the agent stop: there's no interview to wait on, they
+ * all ended, or a newer waiter took over.
  */
 export async function runStop(
   payload: HookPayload,
@@ -556,7 +621,7 @@ export async function runStop(
 ): Promise<{ text: string; answered?: true } | null> {
   const now = deps.now ?? Date.now();
   const clock = deps.clock ?? Date.now;
-  const live = liveBindings(
+  const live = waitedBindings(
     readBindings(deps.stateFile),
     payload.session_id ?? "",
   );

@@ -10,6 +10,7 @@ import {
   disarmWaiter,
   endSession,
   holdAnswers,
+  markWoken,
   readBindings,
   runHook,
   runStop,
@@ -859,6 +860,58 @@ describe("the Stop hook", () => {
     expect(text).toContain(`answers to interview ${OTHER}`);
     expect(text).not.toContain(THIRD);
     expect(readBindings(stateFile)).toHaveLength(3);
+  });
+
+  it("leaves an interview with a wake target to its wake, keeping the mark as the agent works on it", async () => {
+    const { run, stateFile } = setup();
+    for (const id of [ID, OTHER])
+      await run(
+        "PostToolUse",
+        bash("kim session create --title A", JSON.stringify({ id })),
+      );
+    markWoken(stateFile, OTHER, true);
+    // Working on it again rebinds it, and it stays left to its wake.
+    await run("PostToolUse", bash(`kim plan ${OTHER} --file plan.md`));
+    const wait = vi.fn(async (): Promise<StopWaitOutcome> => ({
+      batch: batch([{ type: "answer.submitted" }]),
+    }));
+    await runStop(
+      { session_id: "s1" },
+      { stateFile, wait, waitMs: 60_000, gatherMs: 0 },
+    );
+    expect(wait.mock.calls.map(([id]) => id)).toEqual([ID]);
+
+    // Only woken interviews: nothing to wait on, so the agent stops.
+    markWoken(stateFile, ID, true);
+    wait.mockClear();
+    expect(
+      await runStop({ session_id: "s1" }, { stateFile, wait, waitMs: 60_000 }),
+    ).toBeNull();
+    expect(wait).not.toHaveBeenCalled();
+
+    // Its last wake target removed, the Stop hook waits on it again.
+    markWoken(stateFile, ID, false);
+    await runStop(
+      { session_id: "s1" },
+      { stateFile, wait, waitMs: 60_000, gatherMs: 0 },
+    );
+    expect(wait.mock.calls.map(([id]) => id)).toEqual([ID]);
+  });
+
+  it("marks an interview not bound yet as woken for the session adding the wake", () => {
+    const stateFile = join(tempDir(), "hooks.json");
+    markWoken(stateFile, ID, true, { sessionId: "s1", cwd: "/repo", now: 5 });
+    expect(readBindings(stateFile)).toEqual([
+      {
+        interviewId: ID,
+        agentSessionId: "s1",
+        cwd: "/repo",
+        boundAt: 5,
+        woken: true,
+      },
+    ]);
+    markWoken(stateFile, OTHER, false, { sessionId: "s1", cwd: "/repo" });
+    expect(readBindings(stateFile)).toHaveLength(1);
   });
 
   it("keeps waiting on the rest when one interview ends, and names them all when nothing came", async () => {
