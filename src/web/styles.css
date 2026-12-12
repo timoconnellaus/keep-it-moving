@@ -750,6 +750,27 @@ h3 {
   background: var(--blue-soft);
   box-shadow: 0 0 0 3px rgb(31 107 255 / 0.14);
 }
+/* Its design is the one in view on the canvas; apart from the blue of a pick. */
+.choice-card.viewing {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.choice-card-viewing {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: #fff;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
 .choice-card-pick {
   display: grid;
   gap: 8px;
@@ -1139,11 +1160,13 @@ h3 {
   color: #fff;
   box-shadow: none;
 }
+/* The frame in view, in ink: blue is for the option picked. */
 .frame.selected .frame-name {
-  color: var(--blue);
+  color: var(--ink);
+  font-weight: 700;
 }
 .frame.selected .frame-body {
-  outline: calc(2px * var(--inv)) solid var(--blue);
+  outline: calc(2px * var(--inv)) solid var(--ink);
   outline-offset: calc(3px * var(--inv));
 }
 .frame-body {

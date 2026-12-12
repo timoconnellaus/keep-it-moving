@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { defaultAnswerText } from "../shared/answers.js";
+import { choicesFor, defaultAnswerText } from "../shared/answers.js";
 import {
   artifactValues,
   isBound,
@@ -8,6 +8,7 @@ import {
 import {
   agentConnected,
   type PinView,
+  type QuestionView,
   type SessionView,
 } from "../shared/schema.js";
 import { Account } from "./Account.js";
@@ -151,6 +152,8 @@ export function App() {
     key: number;
   } | null>(null);
   const [fit, setFit] = useState<FitRequest | null>(null);
+  // The canvas frame in view, to mark its option among the answers.
+  const [viewing, setViewing] = useState<string | null>(null);
   const fitTo = useCallback(
     (ids: string[], reveal?: FitRequest["reveal"]) =>
       setFit((current) => ({ ids, key: (current?.key ?? 0) + 1, reveal })),
@@ -455,6 +458,20 @@ export function App() {
           : null,
     };
   };
+  // The option whose design is in view on the canvas, if any.
+  const viewingOption = (question: QuestionView): string | null => {
+    if (!viewing) return null;
+    const choices = choicesFor(question);
+    const copy = /^copy:(\d+)$/.exec(viewing);
+    if (copy)
+      return comparison?.question.id === question.id
+        ? (choices[Number(copy[1])] ?? null)
+        : null;
+    return (
+      choices.find((option) => question.optionArtifacts[option] === viewing) ??
+      null
+    );
+  };
   const sentPins = session.chat.flatMap((message) =>
     message.pin ? [message.pin] : [],
   );
@@ -514,6 +531,7 @@ export function App() {
           onPoint={onPoint}
           onSelection={onSelection}
           comparing={comparison?.question.id === question.id}
+          viewing={viewingOption(question)}
           onCompare={
             session.artifacts.length > 0
               ? () => toggleCompare(question.id)
@@ -652,6 +670,7 @@ export function App() {
               initial={fit?.ids ?? initial}
               fit={fit}
               onComment={placePin}
+              onViewing={setViewing}
             />
           )}
           <Chat token={token} session={session} chat={chat} onSent={refresh} />
