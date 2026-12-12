@@ -592,7 +592,12 @@ function Board({
     fitTo(initial, 0);
   }, [initialized, nodes.length]);
   useEffect(() => {
-    if (fit && started.current) fitTo(fit.ids);
+    if (!fit) return;
+    if (started.current) fitTo(fit.ids);
+    // A preview in hand follows the focus to the new design.
+    if (!run || fit.ids.includes(run.id)) return;
+    const next = fit.ids.find((id) => frameData(id));
+    if (next) openPreview(next);
   }, [fit?.key]);
 
   const frameData = (id: string) =>
