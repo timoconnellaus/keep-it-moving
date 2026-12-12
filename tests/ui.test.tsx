@@ -1013,6 +1013,28 @@ describe("questionnaire UI seam", () => {
       );
     });
 
+    it("moves an open preview to the design of the question taken up next", async () => {
+      const session = workspace();
+      const base = { ...session.questions[0]!, answer: null };
+      session.questions = [
+        { ...base, id: "q1", prompt: "First", artifactId: "a" },
+        { ...base, id: "q2", prompt: "Second", artifactId: "b" },
+      ];
+      serve(session);
+      render(<App />);
+      await vi.waitFor(() => expect(frame("Layout A")).toBeDefined());
+      fireEvent.click(
+        frame("Layout A")!.querySelector('[aria-label="Preview Layout A"]')!,
+      );
+      await screen.findByRole("dialog", { name: "Preview of Layout A" });
+      fireEvent.mouseDown(
+        screen
+          .getAllByText("Second")
+          .find((node) => node.closest("article.question"))!,
+      );
+      await screen.findByRole("dialog", { name: "Preview of Layout B" });
+    });
+
     it("ignores Esc from a window that isn't one of its frames", async () => {
       serve(layoutQuestion(workspace()));
       render(<App />);
