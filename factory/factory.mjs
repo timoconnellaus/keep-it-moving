@@ -35,6 +35,8 @@
 //                         from the installed one, is checked in the background
 //   engine [--retest]     the installed engine against main's; --retest checks main's engine
 //                         again now (after a flaky failure, or a CI run again), logged in changes
+//   install-now <sha>     main's engine at that commit installs at the next beat, even with a
+//                         session live and within 3 hours of the last install (the coordinator's)
 //   watch [--merge] [--feed] [--poll [--every <s>]]   the heartbeat: waits on kim's events (the
 //                         owner's decisions, ranking and line, GitHub's CI and merges) and
 //                         reconciles after each batch and every 30 minutes; --merge merges what is

@@ -12,6 +12,7 @@ import {
   EngineBehind,
   engineCheck,
   engineLine,
+  installNow,
   retestEngine,
   sessionBar,
   takeHeld,
@@ -310,6 +311,28 @@ export const heartbeatCommands = {
       process.exit(r.failed ? 1 : 0);
     }
     console.log(engineLine(peek()));
+  },
+
+  // `factory install-now <sha>` (issue #271): main's engine at that commit installs at the next
+  // beat, even with a session live and within 3 hours of the last install. The coordinator's to run.
+  "install-now"(f) {
+    const ref = f._[0];
+    if (!ref) {
+      console.error(
+        "factory install-now needs the commit: factory install-now <sha> (main's, as factory engine names it)",
+      );
+      process.exit(1);
+    }
+    let commit;
+    try {
+      commit = installNow(String(ref));
+    } catch (err) {
+      console.error(`factory install-now: ${err.message}`);
+      process.exit(1);
+    }
+    console.log(
+      `the engine at ${commit.slice(0, 7)} installs at the next beat, once origin/${P.mainBranch} is that commit, even with a session live`,
+    );
   },
 
   // The state's invariants (doctor.mjs): each finding and its repair, or `state is consistent`.

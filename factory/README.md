@@ -138,7 +138,20 @@ and, for a project whose main has a `factory/` folder (`engine-fresh.mjs`, issue
 - main's `factory/` tree is the installed one (main moved, but not its engine), or the installed
   commit has main's in its history (installed by hand at main's commit or past it): nothing runs,
   and a line the engine's failure stopped runs again;
-- it differs: the beat starts **the engine check** in the background (`factory engine --check`, in
+- it differs, but **it waits** (issue #271): an item's session is live (its record in
+  `sessions/<item>/` with its relay still running, in any project the engine serves; the
+  coordinator's chat doesn't count), the last install (`at` in `engine.json`, written by every
+  `factory install`, the heartbeat's own included) was under 3 hours ago, and `factory install-now`
+  hasn't named main's commit. Nothing is checked or installed: the installed engine stays, the
+  line runs and sessions start on it (an earlier failure's bar stays), and the next beat asks
+  again. `factory status` says `behind origin/main (<sha>): waits to install at <ISO time>, or at
+once when no session is live` (the last install plus 3 hours). An install never stops a live
+  session: only sessions launched after it run the new engine. `factory install-now <sha>` (the
+  coordinator's to run) lets that commit install at the next beat whose main is it, live session
+  or not; it is recorded in `engine-install-now.json` in the state folder and spent once that
+  commit is installed;
+- it differs, and no session is live or 3 hours have passed (or `install-now` named it): the beat
+  starts **the engine check** in the background (`factory engine --check`, in
   its own process group, recorded in `engine-check.json` in the state folder) and goes on with its
   other steps. The check works in its own checkout of main (`engine-main/` in the state folder):
   - **main's CI passed at that commit** (`gh run list --commit <sha> --event push`, the config's
@@ -1441,6 +1454,7 @@ factory kim push --dry-run     # the snapshot a push would send, sending nothing
 factory watch --merge --feed   # the heartbeat (the launchd agent runs this)
 factory reconcile        # catch up with GitHub and main's engine (the heartbeat runs it)
 factory engine --retest  # check main's engine again now (a flaky failure, CI run again)
+factory install-now 1a2b3c4   # main's engine at that commit installs at the next beat, sessions live or not
 factory merge s91-2      # only when the verdict and green CI are for the latest commit
 factory event s91-2 main-red --detail "..."   # the CI fixer: its failures are main's
 factory event s91-2 verify-fail --summary "..." --detail-file notes.md   # Markdown with backticks, from a file

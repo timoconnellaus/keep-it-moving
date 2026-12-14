@@ -91,7 +91,10 @@ then it shows 3 lines.` `factory add issue` and `factory start` refuse an issue 
 - When an item reaches `merge`, run `factory merge <id>`. It refuses unless the verdict and green
   CI are for the PR's latest commit. Never merge any other way. On kim's chat the heartbeat
   merges, and `factory merge` is refused in your workspace.
-- After a merge, run `factory reconcile`.
+- After a merge, run `factory reconcile`. A merged engine change waits to install while a
+  session is live, up to 3 hours from the last install (`factory engine` says when). When the
+  owner needs it sooner, or a fix can't wait, `factory install-now <sha>` (main's commit) installs
+  it at the next beat.
 - `built` and `fixed` run the project's checks (`checks.built`) and are refused while one fails.
   Only you, outside an item's workspace, may send them with `--skip-checks` (kept in the item's
   history), and only when the owner says so: for a check that is itself broken, not a failing
