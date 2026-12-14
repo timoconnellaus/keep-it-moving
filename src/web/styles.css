@@ -938,7 +938,7 @@ h3 {
   font-size: 12px;
 }
 
-/* The workspace's tabs: Document, HTML and the Design canvas */
+/* The workspace's tabs: the canvas, the diagrams and the document */
 .stage-tabs {
   display: flex;
   flex-direction: column;
@@ -3249,7 +3249,7 @@ html.previewing-full body {
   font-weight: 600;
 }
 
-/* The System tab: designs listed by type beside the chosen one. */
+/* The Diagrams tab: designs listed by type beside the chosen one. */
 .system-pane {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);

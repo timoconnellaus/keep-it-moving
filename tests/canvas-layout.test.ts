@@ -46,11 +46,10 @@ const question = (
 
 describe("the canvas layout", () => {
   const artifacts = [
-    artifact("plan", "plan", "Plan"),
+    artifact("s", "mockup", "Sketch"),
     artifact("a", "mockup", "Layout A"),
     artifact("b", "mockup", "Layout B"),
     artifact("m", "mockup", "Layout A · Mobile"),
-    artifact("notes", "document", "Notes"),
   ];
   const questions = [
     question("q1", {}),
@@ -63,36 +62,27 @@ describe("the canvas layout", () => {
     question("q4", { artifactId: "m", type: "text" }),
   ];
 
-  it("puts loose artifacts first, the plan leading, then a row per question that names new ones", () => {
-    const { rows, frames } = layoutCanvas({ artifacts, questions }, {}, {});
+  it("puts mockups tied to no question first, then a row per question that names new ones", () => {
+    const { rows, frames } = layoutCanvas({ artifacts, questions }, {});
     expect(rows.map((row) => [row.title, row.note, row.y])).toEqual([
-      ["Plan", "and items not tied to a question", 0],
-      ["Question 2", "Prompt q2", 1460],
-      ["Question 4", "Prompt q4", 1460 + 800 + 700],
+      ["Not tied to a question", "", 0],
+      ["Question 2", "Prompt q2", 1500],
+      ["Question 4", "Prompt q4", 1500 + 800 + 700],
     ]);
-    expect(frames.map((frame) => [frame.id, frame.x, frame.y])).toEqual([
-      ["plan", 0, 0],
-      ["notes", 740, 0],
-      ["a", 0, 1460],
-      ["b", 1400, 1460],
-      ["m", 0, 2960],
+    expect(
+      frames.map((frame) => [frame.id, frame.x, frame.y, frame.h]),
+    ).toEqual([
+      ["s", 0, 0, 800],
+      ["a", 0, 1500, 800],
+      ["b", 1400, 1500, 800],
+      ["m", 0, 3000, 844],
     ]);
-  });
-
-  it("makes room for a document's measured height", () => {
-    const { rows } = layoutCanvas(
-      { artifacts, questions },
-      {},
-      { notes: 1500 },
-    );
-    expect(rows[1]!.y).toBe(1500 + 700);
   });
 
   it("keeps a moved frame where it was put without moving the others", () => {
     const { frames } = layoutCanvas(
       { artifacts, questions },
       { a: { x: -50, y: 4000 } },
-      {},
     );
     expect(frames.find((frame) => frame.id === "a")).toMatchObject({
       x: -50,
@@ -100,7 +90,7 @@ describe("the canvas layout", () => {
     });
     expect(frames.find((frame) => frame.id === "b")).toMatchObject({
       x: 1400,
-      y: 1460,
+      y: 1500,
     });
   });
 
@@ -116,13 +106,12 @@ describe("the canvas layout", () => {
     const { rows, copies } = layoutCanvas(
       { artifacts, questions: [...questions, font] },
       {},
-      {},
       { question: font, artifact: artifacts[1]! },
     );
     expect(rows.at(-1)).toMatchObject({
       title: "Question 5",
       note: "Comparing options on Layout A",
-      y: 2960 + 844 + 700,
+      y: 3000 + 844 + 700,
     });
     expect(copies.map((copy) => [copy.option, copy.x])).toEqual([
       ["Inter", 0],
@@ -131,7 +120,10 @@ describe("the canvas layout", () => {
   });
 
   it("sizes frames by kind, and phones and tablets by name", () => {
-    expect(frameSize(artifacts[0]!)).toEqual({ w: 620, h: null });
+    expect(frameSize(artifact("plan", "plan", "Plan"))).toEqual({
+      w: 620,
+      h: null,
+    });
     expect(frameSize(artifacts[1]!)).toEqual({ w: 1280, h: 800 });
     expect(frameSize(artifacts[3]!)).toEqual({ w: 390, h: 844 });
     expect(frameSize(artifact("t", "mockup", "Board", "On a tablet"))).toEqual({

@@ -46,7 +46,7 @@ export interface Finding {
   text?: string;
 }
 
-/** The frame a design is shown in on the System tab, less its padding. */
+/** The frame a design is shown in on the Diagrams tab, less its padding. */
 export const FRAME = { w: 1280 - 32, h: 800 - 32 };
 /** Below this, fitted text is hard to read on a laptop. */
 export const MIN_TEXT_PX = 7.5;
