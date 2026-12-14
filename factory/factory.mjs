@@ -160,6 +160,8 @@ const ROLE_COMMANDS = {
   design: ["event", "run", "browser", "scenarios", "status", "where"],
   "ci-fixer": ["event", "run", "browser", "status", "where"],
   retro: ["retro", "rework", "status", "measures", "where"],
+  // The repair of a factory hold (README.md, "Holds") reports by its events, and looks.
+  repair: ["event", "status", "where"],
   idle: ["status", "where"],
 };
 // The commands that only look: no cleanup, retro or push after them.

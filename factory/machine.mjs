@@ -137,7 +137,8 @@ export function holdsOf(item) {
         news: false,
       });
     else if (!out.length) continue;
-    else if (h.event === "reclass" && h.class) out.at(-1).class = h.class;
+    else if (["reclass", "escalate"].includes(h.event) && h.class)
+      out.at(-1).class = h.class;
     else {
       if (h.news) out.at(-1).news = true;
       // The entry that answered a product hold says how long the owner took (apply, answered).
@@ -325,6 +326,9 @@ export const ROLE_EVENTS = {
   verifier: ["verify-pass", "verify-fail", "scenarios-wrong", "blocked"],
   design: ["design-pass", "design-fail", "blocked"],
   "ci-fixer": ["fixed", "main-red", "scenarios-wrong", "blocked"],
+  // The repair of a factory hold (README.md, "Holds"): it clears the hold, reports that it
+  // couldn't, or hands it to the owner as a question.
+  repair: ["resolve", "repair-failed", "escalate"],
 };
 
 // What the item's station expects, for a refusal (#302): "at verify the factory expects
@@ -446,7 +450,15 @@ function answered(item, e, next) {
   const w = item.waiting;
   if (
     !w ||
-    ["reclass", "spec-waits", "off-feed", "on-feed"].includes(e.type) ||
+    [
+      "reclass",
+      "spec-waits",
+      "off-feed",
+      "on-feed",
+      "repair",
+      "repair-failed",
+      "escalate",
+    ].includes(e.type) ||
     next.waiting === w
   )
     return next;
@@ -978,13 +990,60 @@ function transition(item, e) {
         ...item,
         ...rounds,
         waiting: null,
+        history: log(item, "resolve", e.detail, item.station, {
+          ...(news ? { news: true } : {}),
+          ...(e.by ? { by: e.by } : {}),
+        }),
+      };
+    }
+
+    // A repair session starts on a factory hold (cmd-heartbeat.mjs, repairHolds): the item stays
+    // held; while the repair is open its workspace is the repair's (role()).
+    case "repair": {
+      if (item.waiting?.class !== "factory")
+        throw new TransitionError(
+          `${item.id} is not held as a factory problem`,
+        );
+      const r = repairState(item);
+      if (r.open)
+        throw new TransitionError(`${item.id}'s repair is already open`);
+      return {
+        ...item,
+        history: log(item, "repair", e.detail, item.station, {
+          try: r.count + 1,
+        }),
+      };
+    }
+
+    // The repair couldn't clear the hold: it stays (a factory problem), with the repair's report.
+    // The next beat launches the second repair; after two, the engine escalates (`escalate`).
+    case "repair-failed": {
+      if (!item.waiting) throw new TransitionError(`${item.id} is not waiting`);
+      if (!repairState(item).open)
+        throw new TransitionError(`${item.id} has no open repair`);
+      return {
+        ...item,
         history: log(
           item,
-          "resolve",
-          e.detail,
+          "repair-failed",
+          e.detail || "no report",
           item.station,
-          news ? { news: true } : {},
+          e.by ? { by: e.by } : {},
         ),
+      };
+    }
+
+    // A factory hold that is really the owner's question: reclassed product (the owner's gate
+    // opens), with the question, from the repair or from the engine after two failed repairs.
+    case "escalate": {
+      if (!item.waiting) throw new TransitionError(`${item.id} is not waiting`);
+      return {
+        ...item,
+        waiting: { ...item.waiting, class: "product" },
+        history: log(item, "escalate", e.detail, item.station, {
+          class: "product",
+          ...(e.by ? { by: e.by } : {}),
+        }),
       };
     }
 
@@ -1220,7 +1279,40 @@ const ROLES = {
 };
 export function role(item) {
   if (!item) return null;
+  if (item.waiting && repairState(item).open) return "repair";
   return ROLES[item.station] ?? "idle";
+}
+
+// The repairs of an item's factory holds (README.md, "Holds"), read from its history: `count`,
+// every repair launched on the item; `open`, the one launched and not yet reported (resolve,
+// repair-failed or escalate), { at, try, station }, or null; `failed`, the reports of the
+// repairs that failed on the item's current hold; `escalated`, whether that hold was escalated.
+// A new hold starts its failures afresh, and a move ends an open repair.
+const REPORTS = ["resolve", "repair-failed", "escalate"];
+export function repairState(item) {
+  let count = 0;
+  let open = null;
+  let failed = [];
+  let escalated = false;
+  for (const h of item?.history ?? []) {
+    if (h.hold) {
+      failed = [];
+      escalated = false;
+    }
+    if (h.event === "repair") {
+      count++;
+      open = { at: h.at, try: h.try ?? count, station: h.station };
+      continue;
+    }
+    if (h.event === "repair-failed") failed.push(h.detail ?? "no report");
+    if (h.event === "escalate") escalated = true;
+    if (
+      open &&
+      (REPORTS.includes(h.event) || h.hold || h.station !== open.station)
+    )
+      open = null;
+  }
+  return { count, open, failed, escalated };
 }
 
 // Each role's station: the verifier's is verify.

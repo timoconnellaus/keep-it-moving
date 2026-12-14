@@ -20,6 +20,11 @@ const git = (cwd, ...a) =>
 
 const SCREENS = `screens: { checks: { files: /e2e\\/factory-checks\\.ts/, note: "e2e/factory-checks.ts" } },`;
 
+const isRepair = (c) =>
+  (c.args[c.args.indexOf("--prompt") + 1] ?? "").startsWith(
+    "You are the repair",
+  );
+
 function project(station, opts = {}) {
   const p = itemAt(station, opts);
   // No git user in the workspace, as on CI.
@@ -46,8 +51,18 @@ function project(station, opts = {}) {
       .calls()
       .filter(
         (c) =>
-          c.tool === "orca" && c.args[0] === "agent" && c.args[1] === "launch",
+          c.tool === "orca" &&
+          c.args[0] === "agent" &&
+          c.args[1] === "launch" &&
+          !isRepair(c),
       ).length;
+  // A factory hold also gets a repair session (issue #270); the station's sessions are counted
+  // apart from it.
+  const repairs = () =>
+    p.fakes
+      .calls()
+      .filter((c) => c.tool === "orca" && c.args[1] === "launch" && isRepair(c))
+      .length;
   const contains = (a, b) => {
     try {
       git(p.work, "merge-base", "--is-ancestor", a, b);
@@ -79,6 +94,7 @@ function project(station, opts = {}) {
     moveMain,
     onBranch,
     launches,
+    repairs,
     contains,
     factoryHold,
     fixClosed,
@@ -146,6 +162,7 @@ test("Given a held item whose branch conflicts with main, when its fix issue clo
   p.beat();
   assert.equal(p.launches(), 0, "nor on the next beat");
   assert.equal(p.state().waiting?.class, "factory");
+  assert.equal(p.repairs(), 1, "the conflict is a repair's to take");
 });
 
 test("Given a ci item held on a factory fix, when the retry merges main, then the next reconcile sends it back to verify through head-moved", () => {

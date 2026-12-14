@@ -18,8 +18,13 @@ const who = ["-c", "user.email=factory@example.com", "-c", "user.name=f"];
 const git = (cwd, ...a) =>
   execFileSync("git", a, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
 
-// The fake orca's launch records the workspace's HEAD at the moment the session starts.
+// The fake orca's launch records the workspace's HEAD at the moment the session starts. A
+// factory hold also gets a repair session (issue #270): those aren't the station's, so they
+// aren't recorded here.
 const recordingLaunch = (args, { dir, require }) => {
+  const prompt = args[args.indexOf("--prompt") + 1] ?? "";
+  if (prompt.startsWith("You are the repair"))
+    return { launched: true, agent: "claude" };
   const { execFileSync } = require("node:child_process");
   const { appendFileSync } = require("node:fs");
   const { join } = require("node:path");

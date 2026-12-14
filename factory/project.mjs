@@ -49,6 +49,7 @@ export const ROLE_MODELS = {
   coordinator: "opus",
   judge: "opus",
   reverify: "sonnet",
+  repair: "sonnet",
 };
 
 // The commands a project names for its sessions (they go in every session's prompt). Any other

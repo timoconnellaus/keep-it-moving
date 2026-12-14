@@ -25,7 +25,14 @@ const RETURNS = {
 // Holds per station and class, and returns per station, over every item given (held items are
 // on the line, not merged), so later changes to the factory can be judged by them.
 export function holdCounts(items) {
-  const holds = { total: 0, byClass: {}, byStation: {} };
+  // How holds ended (README.md, "Holds"): resolved by the engine (a fix issue closed), by a
+  // repair session, or answered by the owner (a product hold's ending entry has answerMs).
+  const holds = {
+    total: 0,
+    byClass: {},
+    byStation: {},
+    repaired: { engine: 0, repair: 0, owner: 0 },
+  };
   const returns = { total: 0, byStation: {} };
   for (const i of items) {
     for (const h of holdsOf(i)) {
@@ -35,6 +42,12 @@ export function holdCounts(items) {
       holds.byStation[station] ??= {};
       holds.byStation[station][h.class] =
         (holds.byStation[station][h.class] ?? 0) + 1;
+    }
+    for (const h of i.history ?? []) {
+      if (h.event === "resolve" && h.by === "engine") holds.repaired.engine++;
+      else if (h.event === "resolve" && h.by === "repair")
+        holds.repaired.repair++;
+      else if (typeof h.answerMs === "number") holds.repaired.owner++;
     }
     for (const h of i.history ?? []) {
       const station = RETURNS[h.event];

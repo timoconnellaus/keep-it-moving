@@ -105,6 +105,9 @@ const EVENTS = {
   "retro-recorded": ["Retro recorded", "agent", "ok"],
   blocked: ["Blocked", "agent", "fail"],
   reclass: ["Hold reclassed", "agent"],
+  repair: ["A repair session started", "engine"],
+  "repair-failed": ["The repair couldn't clear it", "agent", "fail"],
+  escalate: ["Handed to the owner", "agent"],
   resolve: ["Dealt with", "owner"],
   drop: ["Dropped", "owner"],
   "spec-waits": ["Waits for a step its spec needs", "engine"],
@@ -159,6 +162,11 @@ function history(item, gates, repo) {
       !h.fix
     ) {
       title = "Dealt with by the coordinator";
+      actor = "engine";
+    }
+    // A repair session's resolve of a factory hold (README.md, "Holds").
+    if (h.event === "resolve" && h.by === "repair") {
+      title = "Dealt with by a repair";
       actor = "engine";
     }
     // The coordinator let it through without the project's checks (--skip-checks).
