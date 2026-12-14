@@ -39,7 +39,7 @@ export interface FrameLayout {
   x: number;
   y: number;
   w: number;
-  h: number | null;
+  h: number;
 }
 /** A copy of a bound artifact with one option of its question applied. */
 export interface CopyLayout {
@@ -48,20 +48,19 @@ export interface CopyLayout {
   x: number;
   y: number;
   w: number;
-  h: number | null;
+  h: number;
 }
 
 /**
- * Lays the workspace out in rows: the artifacts tied to no question first,
- * the plan leading, then a row per question for the artifacts it is the
+ * Lays the canvas out in rows: the mockups tied to no question first,
+ * then a row per question for the artifacts it is the
  * first to name. A frame the user moved stays where they put it, and keeps
- * its slot in the row, so nothing else moves. `heights` holds documents'
- * measured heights; `compare` adds a row of copies of one artifact.
+ * its slot in the row, so nothing else moves. `compare` adds a row of
+ * copies of one artifact.
  */
 export function layoutCanvas(
   session: Pick<SessionView, "artifacts" | "questions">,
   positions: Record<string, FramePosition>,
-  heights: Record<string, number>,
   compare?: { question: QuestionView; artifact: ArtifactView } | null,
 ): { rows: RowLayout[]; frames: FrameLayout[]; copies: CopyLayout[] } {
   const byId = new Map(
@@ -84,19 +83,13 @@ export function layoutCanvas(
   const loose = session.artifacts.filter(
     (artifact) => !placed.has(artifact.id),
   );
-  if (loose.length) {
-    const plan = loose[0]!.kind === "plan";
+  if (loose.length)
     groups.push({
       id: "row:loose",
-      title: plan ? "Plan" : "Not tied to a question",
-      note: plan
-        ? loose.length > 1
-          ? "and items not tied to a question"
-          : "kept by the agent"
-        : "",
+      title: "Not tied to a question",
+      note: "",
       ids: loose.map((artifact) => artifact.id),
     });
-  }
   session.questions.forEach((question, index) => {
     if (owned[index]!.length)
       groups.push({
@@ -107,8 +100,8 @@ export function layoutCanvas(
       });
   });
 
-  const heightOf = (id: string, size: FrameSize) =>
-    size.h ?? Math.max(PAGE_HEIGHT, heights[id] ?? 0);
+  // Only pages are laid out here; a document has no fixed height and no frame.
+  const heightOf = (size: FrameSize) => size.h ?? PAGE_HEIGHT;
   const rows: RowLayout[] = [];
   const frames: FrameLayout[] = [];
   let y = 0;
@@ -126,10 +119,10 @@ export function layoutCanvas(
         x: moved?.x ?? x,
         y: moved?.y ?? y,
         w: size.w,
-        h: size.h,
+        h: heightOf(size),
       });
       x += size.w + COL_GAP;
-      tallest = Math.max(tallest, heightOf(id, size));
+      tallest = Math.max(tallest, heightOf(size));
     }
     y += tallest + ROW_GAP;
   }
@@ -156,7 +149,7 @@ export function layoutCanvas(
         x: index * (size.w + COL_GAP),
         y,
         w: size.w,
-        h: size.h,
+        h: heightOf(size),
       }),
     );
   }

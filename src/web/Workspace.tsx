@@ -6,7 +6,7 @@ import type {
   PinView,
   SessionView,
 } from "../shared/schema.js";
-import { artifactViewUrl, frameSize } from "../shared/workspace.js";
+import { frameSize } from "../shared/workspace.js";
 import {
   Canvas,
   type Comparison,
@@ -15,35 +15,37 @@ import {
   type PlacedPin,
 } from "./Canvas.js";
 import { useFrameEscape } from "./frames.js";
-import { DEVICES, deviceFor, Preview, type Device } from "./Preview.js";
-import { browserApi } from "./embed.js";
+import { PagePreview } from "./PagePreview.js";
+import { deviceFor, type Device } from "./Preview.js";
 
 /**
- * The workspace's tabs: the plan and documents to read, html pages to use
- * at a device's width, the design canvas of every visual artifact, and
- * the system designs (data models, architecture, flows, APIs).
+ * The workspace's tabs, each holding one kind of thing: the canvas of
+ * mockups, the diagrams (system designs and drawn ones), the plan and
+ * documents to read, and the design system once the interview changes it.
  */
 export const TABS = {
+  canvas: { label: "Canvas" },
+  diagrams: { label: "Diagrams" },
   document: { label: "Document" },
-  html: { label: "HTML" },
-  design: { label: "Design" },
-  system: { label: "System" },
+  tokens: { label: "Design system" },
 } as const;
 export type Tab = keyof typeof TABS;
 
 /**
- * The tab that shows an artifact by itself: documents are only on the
- * Document tab; html pages are on HTML and the Design canvas, diagrams only
- * on the canvas, and system designs only on System.
+ * The one tab that holds an artifact. Only mockups are on the canvas: a
+ * diagram, a document and the design system each have a tab of their own.
  */
 export function tabFor(artifact: ArtifactView): Tab {
-  if (artifact.kind === "design") return "system";
-  if (artifact.kind === "diagram" || artifact.kind === "tokens")
-    return "design";
-  if (artifact.format === "html") return "html";
-  if (artifact.format === "markdown" || artifact.format === "text")
+  if (artifact.kind === "design" || artifact.kind === "diagram")
+    return "diagrams";
+  if (artifact.kind === "tokens") return "tokens";
+  if (
+    artifact.kind === "plan" ||
+    artifact.kind === "document" ||
+    artifact.format !== "html"
+  )
     return "document";
-  return "design";
+  return "canvas";
 }
 
 const TAB_KEY = "kim.workspaceTab";
@@ -94,22 +96,14 @@ export function Workspace({
       artifact.repo.changed,
   );
   const inTab = (tab: Tab) =>
-    visible.filter((artifact) =>
-      tab === "design"
-        ? tabFor(artifact) === "design" || tabFor(artifact) === "html"
-        : tabFor(artifact) === tab,
-    );
+    visible.filter((artifact) => tabFor(artifact) === tab);
   const tabs = (Object.keys(TABS) as Tab[]).filter(
     (tab) => inTab(tab).length > 0,
   );
   const [chosenTab, setChosenTab] = useState<Tab>(
-    () => rememberedTab() ?? "design",
+    () => rememberedTab() ?? "canvas",
   );
-  const tab = tabs.includes(chosenTab)
-    ? chosenTab
-    : tabs.includes("design")
-      ? "design"
-      : tabs[0]!;
+  const tab = tabs.includes(chosenTab) ? chosenTab : tabs[0]!;
   const chooseTab = (next: Tab) => {
     setChosenTab(next);
     rememberTab(next);
@@ -134,30 +128,27 @@ export function Workspace({
   useEffect(() => {
     if (!fit || fit.key === lastFit.current) return;
     lastFit.current = fit.key;
-    if (fit.reveal === "design") return setChosenTab("design");
+    if (fit.reveal === "canvas") return setChosenTab("canvas");
     const owner = (id: string) => {
       const artifact = session.artifacts.find((item) => item.id === id);
       return artifact ? tabFor(artifact) : null;
     };
     // The canvas fits whatever it holds; the other tabs show one at a time.
-    if (
-      tab === "design" &&
-      fit.ids.some((id) => ["design", "html"].includes(owner(id) ?? ""))
-    )
+    if (tab === "canvas" && fit.ids.some((id) => owner(id) === "canvas"))
       return;
     const here =
-      tab === "design" ? undefined : fit.ids.find((id) => owner(id) === tab);
+      tab === "canvas" ? undefined : fit.ids.find((id) => owner(id) === tab);
     if (here) return setChosen((current) => ({ ...current, [tab]: here }));
     if (fit.reveal !== "best") return;
     const first = fit.ids.find((id) => owner(id));
     if (!first) return;
     const target = owner(first)!;
     setChosenTab(target);
-    if (target !== "design")
+    if (target !== "canvas")
       setChosen((current) => ({ ...current, [target]: first }));
   }, [fit?.key]);
 
-  const shown = tab === "design" ? undefined : shownIn(tab);
+  const shown = tab === "canvas" ? undefined : shownIn(tab);
   return (
     <section className="stage-tabs" aria-label="Workspace">
       <div className="tabs" role="tablist" aria-label="Workspace views">
@@ -183,10 +174,10 @@ export function Workspace({
         role="tabpanel"
         aria-labelledby={`tab-${tab}`}
       >
-        {tab === "design" ? (
+        {tab === "canvas" ? (
           <Canvas
             token={token}
-            session={{ ...session, artifacts: inTab("design") }}
+            session={{ ...session, artifacts: inTab("canvas") }}
             valuesFor={valuesFor}
             highlight={highlight}
             compare={compare}
@@ -195,14 +186,14 @@ export function Workspace({
             fit={fit}
             onComment={onComment}
           />
-        ) : tab === "system" ? (
+        ) : tab === "diagrams" ? (
           shown && (
-            <SystemPane
+            <DiagramsPane
               token={token}
               artifact={shown}
-              designs={inTab("system")}
+              designs={inTab("diagrams")}
               onChoose={(id) =>
-                setChosen((current) => ({ ...current, system: id }))
+                setChosen((current) => ({ ...current, diagrams: id }))
               }
               pins={pins.filter((pin) => pin.artifactId === shown.id)}
               onComment={onComment}
@@ -229,7 +220,7 @@ export function Workspace({
   );
 }
 
-/** Each design type's heading in the System tab's list, in list order. */
+/** Each design type's heading in the Diagrams tab's list, in list order. */
 export const DESIGN_TYPE_LABELS: Record<DesignType, string> = {
   "data-model": "Data model",
   architecture: "Architecture",
@@ -279,10 +270,11 @@ export function RepoBadges({ artifact }: { artifact: ArtifactView }) {
 }
 
 /**
- * The System tab: the interview's designs listed by type, and the chosen
- * one drawn by the design viewer, compared with its repo copy.
+ * The Diagrams tab: the interview's designs listed by type, then the
+ * diagrams drawn as a picture or a page, and the chosen one. A system
+ * design is drawn by the design viewer and compared with its repo copy.
  */
-function SystemPane({
+function DiagramsPane({
   token,
   artifact,
   designs,
@@ -340,12 +332,18 @@ function SystemPane({
   };
   const counts = changes?.key === key ? changes.counts : null;
   const total = counts ? counts.added + counts.changed + counts.removed : 0;
-  const groups = (Object.keys(DESIGN_TYPE_LABELS) as DesignType[])
-    .map((type) => ({
-      type,
+  const groups = [
+    ...(Object.keys(DESIGN_TYPE_LABELS) as DesignType[]).map((type) => ({
+      type: type as string,
+      label: DESIGN_TYPE_LABELS[type],
       items: designs.filter((design) => design.designType === type),
-    }))
-    .filter((group) => group.items.length);
+    })),
+    {
+      type: "diagram",
+      label: "Diagram",
+      items: designs.filter((design) => !design.designType),
+    },
+  ].filter((group) => group.items.length);
 
   const tools = artifact.repo?.pulled && (
     <>
@@ -371,7 +369,7 @@ function SystemPane({
       <nav className="design-list" aria-label="Designs">
         {groups.map((group) => (
           <section key={group.type}>
-            <h3>{DESIGN_TYPE_LABELS[group.type]}</h3>
+            <h3>{group.label}</h3>
             {group.items.map((design) => (
               <button
                 key={design.id}
@@ -429,18 +427,15 @@ function ArtifactPane({
   const html = artifact.format === "html";
   // A phone mockup opens on a phone; the user's pick holds until another artifact.
   const natural = deviceFor(frameSize(artifact).w);
-  const [view, setView] = useState<{
-    id: string;
-    device: Device;
-    landscape: boolean;
-  }>({ id: artifact.id, device: natural, landscape: false });
-  const { device, landscape } =
-    view.id === artifact.id ? view : { device: natural, landscape: false };
+  const [view, setView] = useState<{ id: string; device: Device }>({
+    id: artifact.id,
+    device: natural,
+  });
+  const device = view.id === artifact.id ? view.device : natural;
   const setDevice = (next: Device) =>
-    setView({ id: artifact.id, device: next, landscape: false });
+    setView({ id: artifact.id, device: next });
   const [full, setFull] = useState(false);
   const [commenting, setCommenting] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
 
   // Esc backs out one level: comment mode, then full screen.
   const escape = useRef<() => boolean>(() => false);
@@ -489,84 +484,8 @@ function ArtifactPane({
         ))}
       </select>
     ) : undefined;
-  const rotatable = html && DEVICES[device].h > 0;
-  const tools = html && (
-    <>
-      {extraTools}
-      {rotatable && (
-        <button
-          type="button"
-          className={`pbtn${landscape ? " on" : ""}`}
-          aria-pressed={landscape}
-          title="Rotate"
-          onClick={() =>
-            setView({ id: artifact.id, device, landscape: !landscape })
-          }
-        >
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-            <rect
-              x="1.5"
-              y="5.5"
-              width="11"
-              height="7"
-              rx="1.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-            />
-            <path
-              d="M3 3.5A4 4 0 0 1 9.5 2.2M9.6.6v1.9H7.7"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span className="ptext">Rotate</span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="pbtn"
-        title="Reload"
-        aria-label="Reload"
-        onClick={() => setReloadKey((key) => key + 1)}
-      >
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-          <path
-            d="M12 7a5 5 0 1 1-1.5-3.6M12 1.5v3h-3"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      <a
-        className="pbtn"
-        href={artifactViewUrl(browserApi(token), artifact)}
-        target="_blank"
-        rel="noreferrer"
-        title="Open in a new tab"
-        aria-label="Open in a new tab"
-      >
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-          <path
-            d="M8 1.5h4.5V6M12.5 1.5 6.5 7.5M11 9v3.5H1.5V3H5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </a>
-    </>
-  );
   return (
-    <Preview
+    <PagePreview
       token={token}
       artifact={artifact}
       title={artifact.title}
@@ -586,9 +505,7 @@ function ArtifactPane({
       }}
       embedded
       picker={picker}
-      tools={tools || undefined}
-      landscape={landscape}
-      reloadKey={reloadKey}
+      extraTools={extraTools}
     />
   );
 }

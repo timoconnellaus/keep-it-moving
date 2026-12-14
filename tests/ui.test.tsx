@@ -1150,14 +1150,14 @@ describe("questionnaire UI seam", () => {
       const tab = (name: RegExp) => screen.getByRole("tab", { name });
       const panel = () => screen.getByRole("tabpanel");
 
-      it("offers Document, HTML and Design, and remembers the one chosen", async () => {
+      it("offers the canvas and the document, and remembers the one chosen", async () => {
         serve(layoutQuestion(workspace()));
         render(<App />);
         await vi.waitFor(() => expect(frame("Layout A")).toBeDefined());
         expect(
           screen.getAllByRole("tab").map((item) => item.textContent),
-        ).toEqual(["Document1", "HTML2", "Design2"]);
-        expect(tab(/Design/)).toHaveAttribute("aria-selected", "true");
+        ).toEqual(["Canvas2", "Document1"]);
+        expect(tab(/Canvas/)).toHaveAttribute("aria-selected", "true");
 
         fireEvent.click(tab(/Document/));
         expect(within(panel()).getByText("Area").tagName).toBe("TH");
@@ -1168,25 +1168,25 @@ describe("questionnaire UI seam", () => {
       it("hides a tab with nothing in it", async () => {
         serve(withoutPlan(workspace()));
         render(<App />);
-        await screen.findByRole("tab", { name: /HTML/ });
-        expect(screen.queryByRole("tab", { name: /Document/ })).toBeNull();
+        await screen.findByRole("tab", { name: /Canvas/ });
+        expect(screen.getAllByRole("tab")).toHaveLength(1);
       });
 
-      it("shows a page at a device's width, rotated, reloaded or on its own", async () => {
+      it("opens a frame at a device's width, rotated, reloaded or on its own", async () => {
         serve(layoutQuestion(workspace()));
         render(<App />);
-        fireEvent.click(await screen.findByRole("tab", { name: /HTML/ }));
-        const page = within(panel());
-        // What's in hand first: the default option's mockup.
-        const picker = page.getByRole("combobox", { name: "Page" });
-        expect(picker).toHaveValue("a");
-        expect(panel().querySelector("iframe")!.getAttribute("src")).toMatch(
-          /\/artifacts\/a\/view\?/,
+        await vi.waitFor(() => expect(frame("Layout B")).toBeDefined());
+        fireEvent.click(
+          frame("Layout B")!.querySelector('[aria-label="Preview Layout B"]')!,
         );
-        fireEvent.change(picker, { target: { value: "b" } });
-        expect(panel().querySelector("iframe")!.getAttribute("src")).toMatch(
-          /\/artifacts\/b\/view\?/,
+        const page = within(
+          await screen.findByRole("dialog", { name: "Preview of Layout B" }),
         );
+        const iframe = () =>
+          screen
+            .getByRole("dialog", { name: "Preview of Layout B" })
+            .querySelector("iframe");
+        expect(iframe()!.getAttribute("src")).toMatch(/\/artifacts\/b\/view\?/);
         expect(page.queryByRole("button", { name: /Rotate/ })).toBeNull();
         fireEvent.click(page.getByRole("button", { name: /Mobile/ }));
         fireEvent.click(page.getByRole("button", { name: /Rotate/ }));
@@ -1194,19 +1194,52 @@ describe("questionnaire UI seam", () => {
           "aria-pressed",
           "true",
         );
-        const before = panel().querySelector("iframe");
+        const before = iframe();
         fireEvent.click(page.getByRole("button", { name: "Reload" }));
-        expect(panel().querySelector("iframe")).not.toBe(before);
+        expect(iframe()).not.toBe(before);
         expect(
           page.getByRole("link", { name: "Open in a new tab" }),
         ).toHaveAttribute(
           "href",
           expect.stringMatching(/\/artifacts\/b\/view\?/),
         );
-        // The tab is the page: nothing to close.
+      });
+
+      it("keeps drawn diagrams off the canvas, listed with the system designs", async () => {
+        const session = workspace();
+        session.artifacts.push(
+          artifact({
+            id: "d1",
+            kind: "design",
+            format: "html",
+            designType: "architecture",
+            title: "How it fits",
+            content: "",
+          }),
+          artifact({
+            id: "g",
+            kind: "diagram",
+            format: "svg",
+            title: "Rollout",
+            content: "<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+          }),
+        );
+        serve(session);
+        render(<App />);
+        await vi.waitFor(() => expect(frame("Layout A")).toBeDefined());
+        expect(frame("Rollout")).toBeUndefined();
         expect(
-          page.queryByRole("button", { name: "Close preview" }),
-        ).toBeNull();
+          screen.getAllByRole("tab").map((item) => item.textContent),
+        ).toEqual(["Canvas2", "Diagrams2", "Document1"]);
+        fireEvent.click(tab(/Diagrams/));
+        const list = within(
+          screen.getByRole("navigation", { name: "Designs" }),
+        );
+        expect(
+          list.getAllByRole("heading").map((item) => item.textContent),
+        ).toEqual(["Architecture", "Diagram"]);
+        fireEvent.click(list.getByRole("button", { name: /Rollout/ }));
+        expect(panel().querySelector(".diagram img")).not.toBeNull();
       });
 
       it("lists system designs by type on their own tab, off the canvas", async () => {
@@ -1238,9 +1271,9 @@ describe("questionnaire UI seam", () => {
         );
         serve(session);
         render(<App />);
-        fireEvent.click(await screen.findByRole("tab", { name: /System/ }));
-        expect(tab(/System/)).toHaveTextContent("System2");
-        expect(tab(/Design/)).toHaveTextContent("Design2");
+        fireEvent.click(await screen.findByRole("tab", { name: /Diagrams/ }));
+        expect(tab(/Diagrams/)).toHaveTextContent("Diagrams2");
+        expect(tab(/Canvas/)).toHaveTextContent("Canvas2");
         const list = within(
           screen.getByRole("navigation", { name: "Designs" }),
         );
@@ -1302,7 +1335,7 @@ describe("questionnaire UI seam", () => {
         ).toBeNull();
       });
 
-      it("shows the design system on the canvas only once the interview changes it", async () => {
+      it("shows the design system on a tab of its own, only once the interview changes it", async () => {
         const session = workspace();
         const tokens = artifact({
           id: "t",
@@ -1321,14 +1354,20 @@ describe("questionnaire UI seam", () => {
         serve(session);
         const { unmount } = render(<App />);
         await vi.waitFor(() => expect(frame("Layout A")).toBeDefined());
-        expect(frame("Design system")).toBeUndefined();
-        expect(tab(/Design/)).toHaveTextContent("Design2");
+        expect(screen.queryByRole("tab", { name: /Design system/ })).toBeNull();
         unmount();
 
         tokens.repo!.changed = true;
         serve(session);
         render(<App />);
-        await vi.waitFor(() => expect(frame("Design system")).toBeDefined());
+        await vi.waitFor(() => expect(frame("Layout A")).toBeDefined());
+        // Not a mockup: it stays off the canvas.
+        expect(frame("Design system")).toBeUndefined();
+        expect(tab(/Canvas/)).toHaveTextContent("Canvas2");
+        fireEvent.click(tab(/Design system/));
+        expect(panel().querySelector("iframe")!.getAttribute("src")).toMatch(
+          /\/artifacts\/t\/view\?/,
+        );
       });
 
       it("goes to the tab that holds what a question shows", async () => {
@@ -1339,22 +1378,32 @@ describe("questionnaire UI seam", () => {
           screen.getByRole("button", { name: "View Board on the canvas" }),
         );
         await vi.waitFor(() =>
-          expect(tab(/HTML/)).toHaveAttribute("aria-selected", "true"),
+          expect(tab(/Canvas/)).toHaveAttribute("aria-selected", "true"),
         );
-        expect(within(panel()).getByRole("combobox")).toHaveValue("b");
+        expect(frame("Layout B")).toBeDefined();
       });
 
-      it("pins a comment to a page in its tab", async () => {
-        serve(layoutQuestion(workspace()));
+      it("pins a comment to a diagram in its tab", async () => {
+        const session = workspace();
+        session.artifacts.push(
+          artifact({
+            id: "g",
+            kind: "diagram",
+            format: "html",
+            title: "Rollout",
+            content: "<main>Steps</main>",
+          }),
+        );
+        serve(session);
         render(<App />);
-        fireEvent.click(await screen.findByRole("tab", { name: /HTML/ }));
+        fireEvent.click(await screen.findByRole("tab", { name: /Diagrams/ }));
         fireEvent.click(
           within(panel()).getByRole("button", { name: /Comment/ }),
         );
         fireEvent.click(panel().querySelector(".catcher")!);
         expect(
           await screen.findByText(
-            "Pin 1 · page · Layout A",
+            "Pin 1 · page · Rollout",
             {},
             { timeout: 2000 },
           ),

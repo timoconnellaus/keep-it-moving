@@ -36,11 +36,9 @@ import type {
   SessionView,
 } from "../shared/schema.js";
 import { plainText } from "./inline.js";
-import { labelSpace, layoutCanvas, PAGE_HEIGHT } from "./canvasLayout.js";
+import { labelSpace, layoutCanvas } from "./canvasLayout.js";
 import {
-  ArtifactDocument,
   pickIn,
-  spotInDocument,
   useFrameEscape,
   useFrameSource,
   useFrameValues,
@@ -51,10 +49,10 @@ import {
   deviceFor,
   FitIcon,
   PinMark,
-  Preview,
   type Device,
   type Placed,
 } from "./Preview.js";
+import { PagePreview } from "./PagePreview.js";
 import { browserApi } from "./embed.js";
 
 const reduceMotion = () =>
@@ -137,7 +135,7 @@ interface FrameData extends Record<string, unknown> {
   artifact: ArtifactView;
   title: string;
   w: number;
-  h: number | null;
+  h: number;
   /** On a comparison's copy: the option it shows. */
   option?: string;
   /** Room for the label, up to the next frame on the right; null for no limit. */
@@ -164,12 +162,8 @@ interface Live {
   comment(target: {
     data: FrameData;
     win: Window | null;
-    page: HTMLElement | null;
-    clientX: number;
-    clientY: number;
     x: number;
     y: number;
-    scale: number;
   }): void;
 }
 const LiveContext = createContext<Live | null>(null);
@@ -212,7 +206,6 @@ function FrameNode({
 }: NodeProps<FrameNodeType>) {
   const live = useContext(LiveContext)!;
   const { artifact, w, h, option } = data;
-  const html = artifact.format === "html";
   const mounted = useStore(
     useCallback(
       (s: ReactFlowState) => {
@@ -224,7 +217,7 @@ function FrameNode({
           left < s.width + VIEW_MARGIN &&
           left + w * zoom > -VIEW_MARGIN &&
           top < s.height + VIEW_MARGIN &&
-          top + (h ?? PAGE_HEIGHT) * zoom > -VIEW_MARGIN
+          top + h * zoom > -VIEW_MARGIN
         );
       },
       [x, y, w, h],
@@ -245,18 +238,10 @@ function FrameNode({
       [data.space],
     ),
   );
-  const height = useStore(
-    (s: ReactFlowState) => s.nodeLookup.get(id)?.measured.height,
-  );
   const copy = option !== undefined && live.compare ? live.compare : null;
-  const values = copy
-    ? copy.valuesFor(option!)
-    : html
-      ? live.valuesFor(artifact.id)
-      : undefined;
+  const values = copy ? copy.valuesFor(option!) : live.valuesFor(artifact.id);
   const frame = useFrameValues(values);
   const source = useFrameSource(live.token, artifact);
-  const pageRef = useRef<HTMLDivElement>(null);
 
   const highlight: FrameHighlight = copy
     ? {
@@ -273,7 +258,7 @@ function FrameNode({
         (pin) =>
           pin.artifactId === artifact.id &&
           Math.abs(pin.width - w) <= 1 &&
-          (h === null || pin.y <= h),
+          pin.y <= h,
       );
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (live.mode !== "comment") return;
@@ -283,16 +268,12 @@ function FrameNode({
     live.comment({
       data,
       win: frame.ref.current?.contentWindow ?? null,
-      page: pageRef.current,
-      clientX: event.clientX,
-      clientY: event.clientY,
       x: (event.clientX - box.left) / scale,
       y: (event.clientY - box.top) / scale,
-      scale,
     });
   };
 
-  const size = `${w} × ${Math.round(h ?? height ?? PAGE_HEIGHT)}`;
+  const size = `${w} × ${Math.round(h)}`;
   const parts = labelParts(room, data.title, {
     ...(copy && !copy.selected.includes(option!)
       ? { use: `Use ${plainText(option!)}` }
@@ -353,18 +334,10 @@ function FrameNode({
       </div>
       <div
         className="frame-body"
-        style={
-          h === null
-            ? { width: w, minHeight: PAGE_HEIGHT }
-            : { width: w, height: h }
-        }
+        style={{ width: w, height: h }}
         onClick={onClick}
       >
-        {!html ? (
-          <div className="page" ref={pageRef}>
-            <ArtifactDocument artifact={artifact} />
-          </div>
-        ) : mounted ? (
+        {mounted ? (
           <iframe
             ref={frame.ref}
             onLoad={frame.onLoad}
@@ -396,9 +369,9 @@ export interface FitRequest {
   key: number;
   /**
    * Showing them on purpose: "best" goes to the workspace tab that holds
-   * the first, "design" to the canvas. Otherwise the tab stays put.
+   * the first, "canvas" to the canvas. Otherwise the tab stays put.
    */
-  reveal?: "best" | "design" | undefined;
+  reveal?: "best" | "canvas" | undefined;
 }
 
 export interface CanvasProps {
@@ -451,12 +424,6 @@ function Board({
   // Frames this page moved, until the hub's copy says the same.
   const [moved, setMoved] = useState<Record<string, FramePosition>>({});
 
-  const heights = Object.fromEntries(
-    nodes
-      .filter((node) => node.type === "frame" && node.measured?.height)
-      .map((node) => [node.id, Math.round(node.measured!.height!)]),
-  );
-  const heightsKey = JSON.stringify(heights);
   const positions = { ...session.positions, ...moved };
   const positionsKey = JSON.stringify(positions);
   useEffect(() => {
@@ -476,14 +443,12 @@ function Board({
       layoutCanvas(
         session,
         positions,
-        heights,
         compare && { question: compare.question, artifact: compare.artifact },
       ),
     [
       session.artifacts,
       session.questions,
       positionsKey,
-      heightsKey,
       compare?.question.id,
       compare?.artifact,
     ],
@@ -495,7 +460,7 @@ function Board({
         x: frame.x,
         y: frame.y,
         w: frame.w,
-        h: frame.h ?? heights[frame.id] ?? PAGE_HEIGHT,
+        h: frame.h,
       }),
     );
     const space = labelSpace(boxes);
@@ -684,11 +649,9 @@ function Board({
     highlight,
     select: setSelected,
     openPreview,
-    comment: ({ data, win, page, clientX, clientY, x, y, scale }) =>
+    comment: ({ data, win, x, y }) =>
       void (async () => {
-        let spot: Spot | null = null;
-        if (win) spot = await pickIn(win, x, y);
-        else if (page) spot = spotInDocument(page, clientX, clientY, scale);
+        const spot: Spot | null = win ? await pickIn(win, x, y) : null;
         place(data, {
           ...(spot ?? { element: "page", selector: null, fx: 0, fy: 0, x, y }),
           width: data.w,
@@ -755,11 +718,7 @@ function Board({
             zoomable
             ariaLabel="Canvas overview"
             nodeColor={(node) =>
-              node.type === "row"
-                ? "transparent"
-                : node.data.artifact.format === "html"
-                  ? "#d9dee6"
-                  : "#ffffff"
+              node.type === "row" ? "transparent" : "#d9dee6"
             }
             nodeStrokeColor={(node) =>
               node.type === "row" ? "transparent" : "#b7bec9"
@@ -825,16 +784,14 @@ function Board({
           )}
         </ReactFlow>
         {run && previewed && (
-          <Preview
+          <PagePreview
             token={token}
             artifact={previewed.artifact}
             title={previewed.title}
             values={
-              previewed.artifact.format !== "html"
-                ? undefined
-                : previewCopy
-                  ? previewCopy.valuesFor(previewed.option!)
-                  : valuesFor(previewed.artifact.id)
+              previewCopy
+                ? previewCopy.valuesFor(previewed.option!)
+                : valuesFor(previewed.artifact.id)
             }
             pins={
               previewCopy

@@ -410,7 +410,7 @@ export function App() {
       question?.type === "yes-no" ? ["Yes", "No"] : (question?.options ?? []);
     showOnCanvas(
       [...framesFor(questionId), ...options.map((_, index) => `copy:${index}`)],
-      "design",
+      "canvas",
     );
   };
   // How each frame stands out for the question in hand.
