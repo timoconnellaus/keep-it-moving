@@ -1,5 +1,5 @@
 scripts:
-  # New worktrees (factory items' too: `orca worktree create --setup run`) install with bun, which
+  # New worktrees install with bun, which
   # clones from its one global cache rather than downloading (issue #219), and get the root
   # checkout's local secrets (.dev.vars), which git doesn't track.
   setup: |

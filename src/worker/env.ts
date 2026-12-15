@@ -53,11 +53,6 @@ export interface Env {
    * Any site when unset.
    */
   EMBED_FRAME_ANCESTORS?: string;
-  /**
-   * Factories' files (walkthrough videos, mockups), end-to-end encrypted
-   * like the rest when the account is. Without it they can't be uploaded.
-   */
-  BLOBS?: R2Bucket;
   /** Local development only: skips Google and signs in as this address on localhost. */
   DEV_EMAIL?: string;
 }

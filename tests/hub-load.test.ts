@@ -1,12 +1,9 @@
-import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHANGE_DEBOUNCE_MS } from "../src/server/factoryRoutes.js";
 import type { Sql } from "../src/server/sql.js";
-import { FactorySnapshotSchema } from "../src/shared/factory.js";
 import { hubHarness } from "./helpers/harness.js";
 
 // Work the owner's one Durable Object does on every event: it must not grow
-// with a session's length or a factory's size (issue #66).
+// with a session's length (issue #66).
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -14,22 +11,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   while (cleanups.length) cleanups.pop()?.();
 });
-
-const EXAMPLE = FactorySnapshotSchema.parse(
-  JSON.parse(
-    readFileSync(
-      new URL("../docs/factory/example-state.json", import.meta.url),
-      "utf8",
-    ),
-  ),
-);
-// Without its files: these tests are about what a change costs.
-const STATE = {
-  ...EXAMPLE,
-  gates: [],
-  items: EXAMPLE.items.map((item) => ({ ...item, waiting: null })),
-};
-const SESSION = "0d6f5f2e-6c1b-4a8e-9d43-2f0c3a1b7e55";
 
 function setup() {
   const pages: Array<[string, string]> = [];
@@ -43,17 +24,7 @@ function setup() {
   cleanups.push(() => harness.sql.close());
   const call = (method: string, url: string, payload?: unknown) =>
     harness.app.inject({ method, url, payload });
-  const create = async () => {
-    const id = (
-      await call("POST", "/api/sessions/factories", { title: "Kim" })
-    ).json().id as string;
-    expect(
-      (await call("PUT", `/api/sessions/factories/${id}/state`, STATE))
-        .statusCode,
-    ).toBe(200);
-    return id;
-  };
-  return { ...harness, call, create, pages, overviews };
+  return { ...harness, call, pages, overviews };
 }
 
 // Counts rows.
@@ -148,116 +119,5 @@ describe("the home list's query", () => {
     const { sql } = setup();
     const kid = planOf(sql, "SELECT 1 FROM sessions WHERE kid = ?", "x");
     expect(kid.join(" ")).toContain("INDEX sessions_kid");
-    const delivery = planOf(
-      sql,
-      "SELECT 1 FROM factory_events WHERE factory_id = ? AND delivery = ?",
-      "x",
-      "y",
-    );
-    expect(delivery.join(" ")).toContain("INDEX factory_events_delivery");
-  });
-});
-
-describe("a factory's pages", () => {
-  it("hear a burst of changes once, as a version to refetch at", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    const s = setup();
-    const id = await s.create();
-    await vi.advanceTimersByTimeAsync(CHANGE_DEBOUNCE_MS);
-    const path = "/api/browser/factories/" + id;
-    const before = (await s.call("GET", path)).json().version as number;
-    s.pages.length = 0;
-    for (let count = 0; count < 10; count++)
-      await s.call("POST", path + "/ranking", {
-        stages: count % 2 ? ["91", "89"] : ["89", "91"],
-      });
-    expect(s.pages).toEqual([]);
-    await vi.advanceTimersByTimeAsync(CHANGE_DEBOUNCE_MS);
-    expect(s.pages).toHaveLength(1);
-    const sent = s.pages.at(0);
-    expect(sent).toBeDefined();
-    const tag = String(sent && sent.at(0));
-    const data = String(sent && sent.at(1));
-    expect(tag).toBe("factory-page:" + id);
-    const message = JSON.parse(data) as { version: number };
-    expect(message).toEqual({ type: "factory", id, version: before + 1 });
-    // Small: the page fetches the view itself, only when it is behind.
-    expect(data.length).toBeLessThan(200);
-    const view = (await s.call("GET", path)).json();
-    expect(view.version).toBe(message.version);
-  });
-
-  it("cost one parse of a push's state", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    const s = setup();
-    const id = await s.create();
-    await vi.advanceTimersByTimeAsync(CHANGE_DEBOUNCE_MS);
-    const body = JSON.stringify(STATE);
-    const parse = vi.spyOn(JSON, "parse");
-    const pushed = await s.app.fetch(
-      new Request("https://hub/api/sessions/factories/" + id + "/state", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body,
-      }),
-    );
-    expect(pushed.status).toBe(200);
-    await vi.advanceTimersByTimeAsync(CHANGE_DEBOUNCE_MS);
-    // The page refetches, and the engine reads its ranking.
-    await s.call("GET", "/api/browser/factories/" + id);
-    await s.call("GET", "/api/sessions/factories/" + id + "/ranking");
-    const big = parse.mock.calls.filter(
-      (call) => String(call.at(0)).length > body.length / 2,
-    );
-    expect(big.length).toBe(1);
-  });
-});
-
-describe("the home list", () => {
-  it("isn't told to refetch for a change it doesn't show", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    const s = setup();
-    const id = await s.create();
-    const relay = await s.app.fetch(
-      new Request(
-        "https://hub/api/sessions/factories/" +
-          id +
-          "/sessions/" +
-          SESSION +
-          "/relay",
-        { headers: { upgrade: "websocket" } },
-      ),
-    );
-    expect(relay.status).toBe(200);
-    const says = (event: Record<string, unknown>) =>
-      s.hub.relayMessage(
-        id,
-        SESSION,
-        JSON.stringify({
-          type: "event",
-          event: { session: SESSION, at: new Date().toISOString(), ...event },
-        }),
-      );
-    says({
-      type: "session.started",
-      item: "F-112",
-      role: "builder",
-      title: "Build the quote screen",
-    });
-    await vi.advanceTimersByTimeAsync(5_000);
-    s.overviews.length = 0;
-    s.pages.length = 0;
-    says({ type: "session.running" });
-    says({ type: "session.stopped", subtype: "success", lastMessage: "Done" });
-    await vi.advanceTimersByTimeAsync(5_000);
-    // The factory's pages hear it; the home list doesn't.
-    expect(s.pages).toHaveLength(1);
-    expect(s.overviews).toEqual([]);
-    // A change it shows still tells it.
-    await s.call("POST", "/api/browser/factories/" + id + "/line", {
-      state: "stopped",
-    });
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(s.overviews).toEqual([JSON.stringify({ type: "overview" })]);
   });
 });

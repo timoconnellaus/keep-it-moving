@@ -7,9 +7,8 @@ import type { Env } from "./env.js";
  * Linked accounts: Google accounts one person has proved they own, so an
  * interview sent to any of them opens for all of them. A group is
  * symmetric and transitive, and each email still has its own workspace:
- * links are consulted only by browser requests for one interview or
- * factory (and the home page's factories), never by `hubFor` or the agent
- * API.
+ * links are consulted only by browser requests for one interview (and the
+ * home page's overview), never by `hubFor` or the agent API.
  *
  * In KV, `link:<email>` names the email's group and `links:<group>` lists
  * its members. Access checks read only the `link:` keys, so two emails are

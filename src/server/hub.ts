@@ -33,12 +33,6 @@ import {
   type Activity,
   type WakeTarget,
 } from "./embeds.js";
-import { FactoryStore } from "./factories.js";
-import {
-  factoryRoutes,
-  FACTORY_WATCH,
-  type BlobStore,
-} from "./factoryRoutes.js";
 import { agentKeys, VIA_KEY_HEADER } from "./keys.js";
 import {
   ASSIGN_ROUTE,
@@ -94,11 +88,8 @@ export interface BrowserSockets {
  */
 export interface AgentWatch {
   sessionId: string;
-  /**
-   * wait: one batch; attach: every event; next: the next event; factory:
-   * an engine's `kim factory wait` (sessionId is `factory:<id>`).
-   */
-  mode: "wait" | "attach" | "next" | "factory";
+  /** wait: one batch; attach: every event; next: the next event. */
+  mode: "wait" | "attach" | "next";
   /** wait: how long the user pauses before the batch goes. */
   idle: number;
   /** When a wait or next gives up, in ms since the epoch. */
@@ -144,7 +135,7 @@ export interface HubOptions {
   /**
    * Pushes the devices of the accounts linked to this one, past those in
    * `skip` (this hub's own): one person's phone hears about their linked
-   * accounts' interviews and factories too. Links are read at send time.
+   * accounts' interviews too. Links are read at send time.
    */
   pushLinked?: ((skip: string[]) => Promise<void>) | undefined;
   /** This user's agents waiting in `kim inbox wait`, on interviews sent to them. */
@@ -161,35 +152,6 @@ export interface HubOptions {
    * are one account, so they share one connection, whichever saved it.
    */
   linkedMultica?: LinkedMultica | undefined;
-  /** Where factories' files go: an R2 bucket; without it they can't be uploaded. */
-  blobs?: BlobStore | undefined;
-  /** Factory sessions' relays and pages; without them sessions only report over HTTP. */
-  sessionSockets?: SessionSockets | undefined;
-}
-
-/**
- * A factory's session sockets: each relay's (`kim factory relay`), and the
- * session pages open on it. Hibernating in production, so an idle relay
- * costs nothing; tagged by factory and session.
- */
-export interface SessionSockets {
-  /** Accepts a relay's upgrade; the response completes it. */
-  acceptRelay(factory: string, session: string): Response;
-  relayOpen(factory: string, session: string): boolean;
-  /** Sends to the session's relay; false when none is connected. */
-  sendRelay(factory: string, session: string, data: string): boolean;
-  /** Ends the session's relays (a newer one took over), after `data`. */
-  closeRelays(
-    factory: string,
-    session: string,
-    data: string,
-    code: number,
-  ): void;
-  /** Session pages open now. */
-  viewers(factory: string, session: string): number;
-  sendViewers(factory: string, session: string, data: string): void;
-  /** A deleted factory ends its relays' and pages' sockets. */
-  closeFactory(factory: string): void;
 }
 
 export interface LinkedMultica {
@@ -256,7 +218,6 @@ export function createHub(options: HubOptions) {
       .then((found) => (found ? { ...found, workspaceId: null } : null))
       .catch(() => null)) ??
     null;
-  const factories = new FactoryStore(options.sql, store);
   // `kim wait` runs once per batch, so an agent counts as watching for a
   // moment after its wait ends; the chat says whether anyone will read.
   const watchedUntil = new Map<string, number>();
@@ -275,9 +236,7 @@ export function createHub(options: HubOptions) {
   const liveBesides = (id: string): LiveInterview[] => {
     const now = Date.now();
     const live = new Set([
-      ...(agentSockets?.list() ?? [])
-        .filter((socket) => socket.watch.mode !== "factory")
-        .map((socket) => socket.watch.sessionId),
+      ...(agentSockets?.list() ?? []).map((socket) => socket.watch.sessionId),
       ...[...watchedUntil]
         .filter(([, until]) => until > now)
         .map(([sessionId]) => sessionId),
@@ -400,7 +359,6 @@ export function createHub(options: HubOptions) {
    */
   const review = (socket: AgentSocket, now: number): number | null => {
     const { sessionId: id, mode, idle, deadline } = socket.watch;
-    if (mode === "factory") return factoryHub.review(socket, now);
     // Its interview went while it waited, and a timer found it first.
     if (!store.hasSession(id)) {
       endSocket(socket, DELETED, AGENT_CLOSE.deleted);
@@ -476,7 +434,7 @@ export function createHub(options: HubOptions) {
   };
   /** The host saw an agent socket close. */
   const agentSocketClosed = (sessionId: string) => {
-    if (!sessionId.startsWith(FACTORY_WATCH)) unwatched(sessionId);
+    unwatched(sessionId);
     wake();
   };
   const app = new Hono();
@@ -757,18 +715,15 @@ export function createHub(options: HubOptions) {
       keys: key ? [{ fp: key.fingerprint, publicKey: key.publicKey }] : [],
     };
   };
-  /** The grants to one key for these key ids (`?kid=…&fp=…`): interviews' and factories'. */
+  /** The grants to one key for these key ids (`?kid=…&fp=…`): interviews'. */
   const grantsByKid = (c: Context) => {
     const fp = c.req.query("fp") ?? "";
     const kids = c.req.queries("kid") ?? [];
     const wanted = kids.length ? kids.slice(0, 200) : null;
     return {
-      grants: [
-        ...store
-          .grantsTo(fp, wanted)
-          .map(({ kid, wrapped }) => ({ kid, wrapped })),
-        ...factories.grantsTo(fp, wanted),
-      ],
+      grants: store
+        .grantsTo(fp, wanted)
+        .map(({ kid, wrapped }) => ({ kid, wrapped })),
     };
   };
   /** An interview's key id, its grant to `?fp=`, and who holds one. */
@@ -797,21 +752,6 @@ export function createHub(options: HubOptions) {
   app.get("/api/sessions/kim/pubkeys", (c) => c.json(ownPublicKeys()));
   app.get("/api/sessions/kim/grants", (c) => c.json(grantsByKid(c)));
   app.route("/api/sessions/kim", keys.agentRoutes);
-
-  // Factories, before /api/sessions/:id would take their paths.
-  const factoryHub = factoryRoutes({
-    app,
-    factories,
-    baseUrl,
-    sockets,
-    agentSockets,
-    blobs: options.blobs,
-    sessionSockets: options.sessionSockets,
-    notify,
-    pingOverview,
-    endSocket,
-    wake,
-  });
 
   // Agent routes. Fixed paths go before /api/sessions/:id.
   app.get("/api/sessions/projects", (c) => c.json(store.listProjects()));
@@ -1170,10 +1110,7 @@ export function createHub(options: HubOptions) {
   // Browser routes. The Worker sends only this workspace's signed-in user
   // here, so the interview list needs no session token.
   app.get("/api/browser/overview", (c) =>
-    c.json({
-      sessions: store.summaries(),
-      factories: factories.summaries(baseUrl),
-    }),
+    c.json({ sessions: store.summaries() }),
   );
   app.get("/api/browser/push/key", (c) =>
     c.json({ publicKey: options.push?.publicKey ?? null }),
@@ -1212,9 +1149,7 @@ export function createHub(options: HubOptions) {
     return c.json(store.accountKey());
   });
   app.post("/api/browser/account/reset", (c) => {
-    const old = store.accountKey()?.fingerprint;
     store.resetAccountKey();
-    if (old) factories.dropGrants(old);
     return c.json({ ok: true });
   });
   // The Multica connection wake targets reply with: a server and a
@@ -1623,15 +1558,6 @@ export function createHub(options: HubOptions) {
       const id = store.sessionIdForToken(token);
       return Boolean(id) && (await embeds.opens(id!, embed));
     },
-    /** A factory page's state message, and whether the factory exists. */
-    factoryMessage: factoryHub.message,
-    hasFactory: factoryHub.has,
-    /** A factory session's relay and pages: what they said, and their comings and goings. */
-    relayMessage: factoryHub.relayMessage,
-    relayClosed: factoryHub.relayClosed,
-    viewerOpened: factoryHub.viewerOpened,
-    viewerClosed: factoryHub.viewerClosed,
-    hasSession: factoryHub.hasSession,
     /** The alarm went off: settle agent sockets whose time has come. */
     wake,
     agentSocketClosed,
@@ -2116,24 +2042,6 @@ const ID = "[^/]+";
  */
 const KEY_ALLOWED: Array<[method: string, path: RegExp]> = [
   ["GET", /^\/api\/sessions(\/projects)?$/],
-  // A factory's engine: everything but deleting it and its webhook's secret.
-  [
-    "GET",
-    new RegExp(
-      `^/api/sessions/factories(/${ID}(/(grant|ranking|events|socket|sessions/${ID}/relay))?)?$`,
-    ),
-  ],
-  ["POST", /^\/api\/sessions\/factories$/],
-  [
-    "POST",
-    new RegExp(`^/api/sessions/factories/${ID}/(blobs/missing|line|ack|chat)$`),
-  ],
-  [
-    "PUT",
-    new RegExp(
-      `^/api/sessions/factories/${ID}/(state|gates/${ID}|blobs/${ID})$`,
-    ),
-  ],
   // Encryption: a cloud environment holds the content key, so it reads grants.
   ["GET", /^\/api\/sessions\/kim\/(account|pubkeys|grants)$/],
   [
