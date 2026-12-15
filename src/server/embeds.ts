@@ -68,9 +68,22 @@ const fromBase64url = (text: string) =>
     char.charCodeAt(0),
   );
 
-/** 24 random bytes: 32 URL-safe characters, like a browser token. */
-export const newEmbedToken = () =>
-  base64url(crypto.getRandomValues(new Uint8Array(24)));
+/**
+ * 24 random bytes as 32 URL-safe characters: the secret part of a link.
+ * It begins and ends with a letter or a digit, and a draw that wouldn't is
+ * drawn again. A leading "-" reads as a flag on a command line, and a chat
+ * or a terminal that turns the address into a link leaves a trailing "-"
+ * or "_" out of it, so the link opens some other address.
+ */
+export function newLinkToken(): string {
+  for (;;) {
+    const token = base64url(crypto.getRandomValues(new Uint8Array(24)));
+    if (/^[A-Za-z0-9].*[A-Za-z0-9]$/.test(token)) return token;
+  }
+}
+
+/** An embed link's token, like a browser token. */
+export const newEmbedToken = newLinkToken;
 
 export const EMBED_TOKEN = /^[A-Za-z0-9_-]{32}$/;
 

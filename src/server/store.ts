@@ -41,6 +41,7 @@ import {
   type SessionView,
 } from "../shared/schema.js";
 import { boundControls } from "../shared/bindings.js";
+import { newLinkToken } from "./embeds.js";
 import { kidsIn, type PublicKey, type Unlock } from "../shared/crypto.js";
 import {
   bindingWarnings,
@@ -161,18 +162,7 @@ export const LIMITS = {
 export const LIMIT_REACHED = "Limit reached";
 
 /** 192 random bits, URL-safe: the secret part of a session's browser URL. */
-function sessionToken(): string {
-  // Never starting with "-", so a command line can't read it as a flag: a
-  // draw that would is drawn again.
-  for (;;) {
-    const bytes = crypto.getRandomValues(new Uint8Array(24));
-    const token = btoa(String.fromCharCode(...bytes))
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
-    if (!token.startsWith("-")) return token;
-  }
-}
+const sessionToken = newLinkToken;
 
 /** What the assignee's agent hasn't been given yet; see inboxChanges. */
 export interface InboxChanges {

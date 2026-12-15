@@ -33,9 +33,9 @@ describe("a session's token", () => {
   });
 
   it("keeps an ordinary draw exactly as encoded", () => {
-    const spy = draws([0xff, 0xff, 0x80]);
+    const spy = draws([0x03, 0xff, 0xbe]);
     const token = create();
-    expect(token).toBe("__-" + "A".repeat(29));
+    expect(token).toBe("A_--" + "A".repeat(28));
     expect(token).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(spy).toHaveBeenCalledTimes(1);
   });
