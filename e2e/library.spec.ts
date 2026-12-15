@@ -72,6 +72,21 @@ test("a project's library", async ({ page }) => {
         .evaluate((image: HTMLImageElement) => image.naturalWidth),
     ).toBe(390);
   });
+  await test.step("zoomed out a frame is its picture, zoomed in the live page", async () => {
+    for (let step = 0; step < 4; step += 1)
+      await page.getByRole("button", { name: "Zoom Out" }).click();
+    await expect(page.locator(".library-frame iframe")).toHaveCount(0);
+    await page.getByRole("button", { name: "Fit all" }).click();
+    await expect(
+      page
+        .frameLocator(".library-frame iframe.loaded")
+        .first()
+        .getByRole("heading"),
+    ).toBeVisible();
+    // The picture is still under it, so nothing is blank in between.
+    await expect(page.locator(".library-frame img")).toHaveCount(2);
+  });
+
   await test.step("searching narrows it", async () => {
     await page.getByPlaceholder("Search mockups").fill("timetable");
     await expect(page.locator(".frame-name")).toHaveText(["Timetable"]);
@@ -82,13 +97,15 @@ test("a project's library", async ({ page }) => {
   await test.step("a mockup opens as the live page, with the shared stylesheet", async () => {
     await page.getByRole("button", { name: "Open Book a class" }).click();
     const heading = page
-      .frameLocator('iframe[title="Book a class"]')
+      .frameLocator('.library-opened iframe[title="Book a class"]')
       .getByRole("heading");
     await expect(heading).toHaveText("Pick a time");
     await expect(heading).toHaveCSS("color", "rgb(200, 0, 0)");
     await page.keyboard.press("ArrowRight");
     await expect(
-      page.frameLocator('iframe[title="Timetable"]').getByRole("heading"),
+      page
+        .frameLocator('.library-opened iframe[title="Timetable"]')
+        .getByRole("heading"),
     ).toHaveText("This week");
     await page.keyboard.press("Escape");
     await expect(page.locator(".library-opened")).toHaveCount(0);
@@ -108,5 +125,19 @@ test("a project's library", async ({ page }) => {
       "Timetable by day",
       "Waitlist",
     ]);
+  });
+
+  await test.step("a change is sent by itself when the agent's turn ends", async () => {
+    write("mockups/gym/timetable.html", mockup("Timetable by week", "Week 12"));
+    // The Stop hook, as the agent runs it: it leaves the sending to a kim of its own.
+    execFileSync("node", [CLI, "hook", "stop"], {
+      env: { ...kimEnv(), KIM_BROWSER: browser },
+      cwd: repo,
+      input: "{}",
+    });
+    await expect(page.locator(".frame-name")).toHaveText(
+      ["Book a class", "Timetable by week", "Waitlist"],
+      { timeout: 30_000 },
+    );
   });
 });

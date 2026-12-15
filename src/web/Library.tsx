@@ -10,10 +10,12 @@ import {
   useStore,
   type Node,
   type NodeProps,
+  type ReactFlowState,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -163,6 +165,7 @@ type LibraryNode = FrameNodeType | RowNodeType;
 
 interface Shown {
   token: string;
+  syncId: string;
   selected: string | null;
   select(path: string): void;
   open(path: string): void;
@@ -182,13 +185,45 @@ function RowNode({ data }: NodeProps<RowNodeType>) {
   );
 }
 
+/** From this zoom in, a frame in view is the live page, not its picture. */
+export const LIVE_ZOOM = 0.45;
+
+/** How long after a page loads before it takes its picture's place. */
+const PAINT_MS = 180;
+
 /** A frame narrower than this on screen has no room for its name. */
 const LABEL_ROOM = 84;
 
 /** One mockup on the canvas: its picture under its name. */
-function FrameNode({ data }: NodeProps<FrameNodeType>) {
+function FrameNode({
+  data,
+  positionAbsoluteX: x,
+  positionAbsoluteY: y,
+}: NodeProps<FrameNodeType>) {
   const shown = useContext(ShownContext)!;
   const { page, w, h } = data.frame;
+  // Zoomed in far enough to read, and in view, a frame is the page itself;
+  // further out it is its picture, so hundreds of frames cost nothing.
+  const live = useStore(
+    useCallback(
+      (s: ReactFlowState) => {
+        const [tx, ty, zoom] = s.transform;
+        const left = x * zoom + tx;
+        const top = y * zoom + ty;
+        return (
+          zoom >= LIVE_ZOOM &&
+          left < s.width &&
+          left + w * zoom > 0 &&
+          top < s.height &&
+          top + h * zoom > 0
+        );
+      },
+      [x, y, w, h],
+    ),
+  );
+  const address = `${shown.syncId}:${page.path}`;
+  // The picture stays until the page has drawn, so nothing flashes white.
+  const [loaded, setLoaded] = useState<string | null>(null);
   // The label's room on screen is the frame's own width: zoomed far out,
   // names would pile on each other, so only the pictures show.
   const room = useStore((s) => Math.round(w * s.transform[2]));
@@ -222,6 +257,19 @@ function FrameNode({ data }: NodeProps<FrameNodeType>) {
         </div>
       )}
       <div className="frame-body" style={{ width: w, height: h }}>
+        {live && (
+          <iframe
+            key={address}
+            className={loaded === address ? "loaded" : ""}
+            title={page.title}
+            sandbox="allow-scripts"
+            tabIndex={-1}
+            src={libraryFileUrl(shown.token, shown.syncId, page.path)}
+            style={{ width: w, height: h }}
+            // Loaded isn't painted: give its fonts and styles a moment first.
+            onLoad={() => setTimeout(() => setLoaded(address), PAINT_MS)}
+          />
+        )}
         {page.picture ? (
           <img
             src={libraryPictureUrl(shown.token, page.picture.hash)}
@@ -476,6 +524,7 @@ function LibraryCanvas({
 
   const shown: Shown = {
     token: library.token,
+    syncId: library.syncId,
     selected,
     select: setSelected,
     open: setOpened,

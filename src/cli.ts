@@ -1024,6 +1024,86 @@ function libraryOrigin(args: string[]) {
   };
 }
 
+/** What each repo's library was last sent from, so a hook can tell it changed. */
+const libraryStateFile = (root: string) =>
+  configFile(
+    join(
+      "library",
+      `${createHash("sha256").update(root).digest("hex").slice(0, 16)}.json`,
+    ),
+  );
+
+/** The newest change under the library's folders, and how many files: cheap to read. */
+function libraryStamp(root: string): string {
+  let newest = 0;
+  let count = 0;
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) {
+        count += 1;
+        newest = Math.max(newest, statSync(path).mtimeMs);
+      }
+    }
+  };
+  for (const folder of LIBRARY_ROOTS) {
+    const path = join(root, KIM_DIR, folder);
+    if (existsSync(path)) walk(path);
+  }
+  return `${count}:${Math.round(newest)}`;
+}
+
+/** `project`: the name it was sent under with --project, which a later send repeats. */
+function noteLibrarySent(root: string, stamp: string, project?: string) {
+  const file = libraryStateFile(root);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    JSON.stringify({ root, stamp, ...(project ? { project } : {}) }),
+  );
+}
+
+/**
+ * From the Stop hook, at the end of an agent's turn: when this repo has a
+ * library and its mockups changed since they were last sent, a detached
+ * kim sends them, so the library and its pictures never trail the files by
+ * more than a turn. A repo that never ran `kim library` is left alone.
+ */
+function sendChangedLibrary() {
+  try {
+    const root = repoRoot(process.cwd());
+    if (!root || !existsSync(libraryStateFile(root))) return;
+    const { stamp, project } = JSON.parse(
+      readFileSync(libraryStateFile(root), "utf8"),
+    ) as { stamp?: string; project?: string };
+    const now = libraryStamp(root);
+    if (stamp === now) return;
+    // Stamped first, so the next turn's hook doesn't start a second one.
+    noteLibrarySent(root, now, project);
+    const log = configFile("library.log");
+    const fd = openSync(log, "a");
+    try {
+      const args = project ? ["--project", project] : [];
+      spawn(
+        process.execPath,
+        [fileURLToPath(import.meta.url), "library", ...args],
+        {
+          cwd: root,
+          detached: true,
+          stdio: ["ignore", fd, fd],
+          windowsHide: true,
+        },
+      ).unref();
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    /* a hook never fails the agent's turn */
+  }
+}
+
 const libraryApi = (path: string, body: unknown) =>
   rawApi(path, { method: "POST", body: JSON.stringify(body) });
 
@@ -1035,8 +1115,11 @@ const libraryApi = (path: string, body: unknown) =>
 async function libraryCommand(args: string[]) {
   const action = positionals(args)[0] ?? "sync";
   const { root, commit, origin } = libraryOrigin(args);
-  if (action === "remove")
+  if (action === "remove") {
+    // No longer sent from here, so the hook stops sending it too.
+    rmSync(libraryStateFile(root), { force: true });
     return output(await libraryApi("/api/sessions/library/remove", { origin }));
+  }
   if (action !== "sync") throw new Error(`Unknown library action: ${action}`);
   const run = () =>
     syncLibrary({
@@ -1047,7 +1130,9 @@ async function libraryCommand(args: string[]) {
       pictures: !args.includes("--no-pictures"),
       progress: (message) => process.stderr.write(`${message}\n`),
     });
+  const stamp = libraryStamp(root);
   const first = await run();
+  noteLibrarySent(root, stamp, flag(args, "--project"));
   if (args.includes("--open")) openBrowser(first.url);
   if (!args.includes("--watch")) return output(first);
   process.stdout.write(`${JSON.stringify(first)}\n`);
@@ -3136,6 +3221,7 @@ const WAITER_CHECK_MS = 2_000;
  * answers back as `decision: block`. Anything going wrong lets it stop.
  */
 async function stopHookCommand(hold: boolean) {
+  sendChangedLibrary();
   let text: string | null = null;
   try {
     const payload = JSON.parse(
