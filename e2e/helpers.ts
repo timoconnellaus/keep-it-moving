@@ -1,5 +1,5 @@
 // What the journeys share: the real `kim` CLI, signed in to the local Worker by global-setup.ts
-// under a HOME of its own, and what global-setup put there (seed.json).
+// under a HOME of its own, and where global-setup said the Worker is (seed.json).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,8 +14,6 @@ export const CLI = join(REPO, "dist/cli.js");
 export interface Seed {
   /** The local Worker, e.g. http://localhost:5199. */
   base: string;
-  /** The example factory (docs/factory/example-state.json), pushed as it is. */
-  factory: { id: string };
 }
 
 export const seed = (): Seed => JSON.parse(readFileSync(SEED, "utf8"));
@@ -66,5 +64,3 @@ export function interview(title: string, questions: object[]) {
     path: new URL(session.url as string).pathname,
   };
 }
-
-export const factoryPath = (rest = "") => `/f/${seed().factory.id}${rest}`;

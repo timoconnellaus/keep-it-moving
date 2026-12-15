@@ -37,7 +37,7 @@ describe("lint on e2e specs", () => {
 
   it("leaves files that aren't e2e specs alone, and a spec without a system font", async () => {
     const code = 'export const css = "font: 16px system-ui, sans-serif";\n';
-    expect(await lint(code, "e2e/factory-scene.ts")).toEqual([]);
+    expect(await lint(code, "e2e/helpers.ts")).toEqual([]);
     expect(await lint(code, "tests/x.test.ts")).toEqual([]);
     expect(
       await lint('export const css = "font-size: 16px";\n', "e2e/x.spec.ts"),

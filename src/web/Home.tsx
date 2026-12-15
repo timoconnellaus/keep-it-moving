@@ -12,10 +12,9 @@ import {
   Progress,
   relativeTime,
   sessionState,
-  useOverviewAll,
+  useOverview,
   waitingOn,
 } from "./overview.js";
-import { FactoryRows } from "./factory/HomeFactories.js";
 
 /** An interview someone else assigned to the signed-in user to answer. */
 interface SharedInterview {
@@ -27,20 +26,17 @@ interface SharedInterview {
 }
 
 /**
- * The site root: the factories and what each needs from you, then every
- * interview and what's left to do on it, those waiting on you first, plus
- * the ones others have shared with you. The badge says who each waits on,
+ * The site root: every interview and what's left to do on it, those
+ * waiting on you first, plus the ones others have shared with you. The badge says who each waits on,
  * or that it's stopped.
  */
 export function Home() {
   const [version, setVersion] = useState(0);
   const keys = useEncryption();
   // Unlocking opens what was locked: load again.
-  const overview = useOverviewAll(
+  const sessions = useOverview(
     version * 4 + ["loading", "off", "locked", "unlocked"].indexOf(keys.status),
   );
-  const sessions = overview?.sessions ?? null;
-  const factories = overview?.factories ?? [];
   const [shared, setShared] = useState<SharedInterview[]>([]);
   const [live, setLive] = useState("");
 
@@ -76,12 +72,7 @@ export function Home() {
   const active = (sessions ?? []).filter(
     (item) => item.status === "active",
   ).length;
-  const waiting =
-    count("you") +
-    factories.reduce((sum, factory) => sum + factory.waiting.length, 0);
-  const running = factories.filter(
-    (factory) => factory.line?.state === "running",
-  ).length;
+  const waiting = count("you");
 
   return (
     <div className="home-page">
@@ -104,25 +95,12 @@ export function Home() {
           <h1>Home</h1>
           {sessions && (
             <span className="home-summary">
-              {[
-                `${waiting} waiting on you`,
-                factories.length > 0 &&
-                  `${running} ${running === 1 ? "factory" : "factories"} running`,
-                `${active} ${active === 1 ? "interview" : "interviews"} active`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {`${waiting} waiting on you · ${active} ${active === 1 ? "interview" : "interviews"} active`}
             </span>
           )}
         </div>
         <EncryptionBanner />
         <GetStarted />
-        {factories.length > 0 && (
-          <section className="home-list" aria-label="Factories">
-            <h2>Factories</h2>
-            <FactoryRows factories={factories} />
-          </section>
-        )}
         {shared.length > 0 && (
           <section className="home-list" aria-label="Shared with you">
             <h2>Shared with you</h2>
@@ -156,15 +134,7 @@ export function Home() {
         )}
         {sessions !== null && sessions.length > 0 && (
           <section className="home-list" aria-label="Your interviews">
-            {(shared.length > 0 || factories.length > 0) && (
-              <h2>
-                {shared.length === 0
-                  ? "Interviews"
-                  : factories.length > 0
-                    ? "Your interviews"
-                    : "Yours"}
-              </h2>
-            )}
+            {shared.length > 0 && <h2>Yours</h2>}
             {homeOrder(sessions).map((item) => {
               const state = sessionState(item);
               return (

@@ -285,7 +285,7 @@ async function inBrowser<T>(
       "--use-mock-keychain",
       "--password-store=basic",
       // Chrome refuses its sandbox as root, as in most containers, and
-      // can't set it up inside another macOS sandbox (the factory's checks).
+      // can't set it up inside another macOS sandbox.
       ...(process.getuid?.() === 0 || inMacSandbox() ? ["--no-sandbox"] : []),
       "about:blank",
     ],

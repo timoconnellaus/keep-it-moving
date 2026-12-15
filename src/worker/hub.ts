@@ -8,7 +8,6 @@ import {
   type SharedMultica,
 } from "../server/hub.js";
 import { EMBED_HEADER } from "../server/embeds.js";
-import { factoryPageTag, type BlobStore } from "../server/factoryRoutes.js";
 import { durableObjectSql } from "../server/sql.js";
 import { InterviewStore } from "../server/store.js";
 import type { Env } from "./env.js";
@@ -74,7 +73,6 @@ export class InterviewHub extends DurableObject<Env> {
         fetch: (input, init) => fetch(input, init),
         waitUntil: (promise) => ctx.waitUntil(promise),
       },
-      blobs: env.BLOBS ? r2Blobs(env.BLOBS, ctx.id.toString()) : undefined,
       inboxSockets: {
         accept: () => {
           const [client, server] = Object.values(new WebSocketPair()) as [
@@ -150,8 +148,6 @@ export class InterviewHub extends DurableObject<Env> {
                     tag.startsWith("respondent:") ||
                     tag.startsWith(EMBED) ||
                     tag.startsWith(AGENT) ||
-                    tag.startsWith(RELAY) ||
-                    tag.startsWith(VIEWER) ||
                     tag === INBOX,
                 )
             )
@@ -174,64 +170,6 @@ export class InterviewHub extends DurableObject<Env> {
             for (const socket of ctx.getWebSockets(tag))
               try {
                 socket.close(4404, "Interview deleted");
-              } catch {
-                /* closing */
-              }
-        },
-      },
-      sessionSockets: {
-        acceptRelay: (factory, session) => {
-          const [client, server] = Object.values(new WebSocketPair()) as [
-            WebSocket,
-            WebSocket,
-          ];
-          ctx.acceptWebSocket(server, [
-            relayTag(factory, session),
-            `${RELAYS}${factory}`,
-          ]);
-          return new Response(null, { status: 101, webSocket: client });
-        },
-        relayOpen: (factory, session) =>
-          open(ctx.getWebSockets(relayTag(factory, session))).length > 0,
-        sendRelay: (factory, session, data) => {
-          let sent = false;
-          for (const socket of open(
-            ctx.getWebSockets(relayTag(factory, session)),
-          ))
-            try {
-              socket.send(data);
-              sent = true;
-            } catch {
-              /* closing */
-            }
-          return sent;
-        },
-        closeRelays: (factory, session, data, code) => {
-          for (const socket of ctx.getWebSockets(relayTag(factory, session)))
-            try {
-              socket.send(data);
-              socket.close(code, "Replaced");
-            } catch {
-              /* closing */
-            }
-        },
-        viewers: (factory, session) =>
-          open(ctx.getWebSockets(viewerTag(factory, session))).length,
-        sendViewers: (factory, session, data) => {
-          for (const socket of open(
-            ctx.getWebSockets(viewerTag(factory, session)),
-          ))
-            try {
-              socket.send(data);
-            } catch {
-              /* closing */
-            }
-        },
-        closeFactory: (factory) => {
-          for (const tag of [`${RELAYS}${factory}`, `${VIEWERS}${factory}`])
-            for (const socket of ctx.getWebSockets(tag))
-              try {
-                socket.close(4404, "Factory deleted");
               } catch {
                 /* closing */
               }
@@ -281,19 +219,6 @@ export class InterviewHub extends DurableObject<Env> {
       this.workspace = workspace;
       await this.ctx.storage.put(WORKSPACE_KEY, workspace);
     }
-    const factory = new URL(request.url).pathname.match(
-      /^\/ws\/factories\/([^/]+)$/,
-    );
-    if (factory) return this.factorySocket(request, factory[1]!);
-    const viewed = new URL(request.url).pathname.match(
-      /^\/ws\/factories\/([^/]+)\/sessions\/([^/]+)$/,
-    );
-    if (viewed)
-      return this.sessionSocket(
-        request,
-        viewed[1]!,
-        decodeURIComponent(viewed[2]!),
-      );
     const socket = new URL(request.url).pathname.match(/^\/ws\/([^/]+)$/);
     if (!socket) return this.hub.app.fetch(request);
     // WebSockets skip CORS, so check the page opening one is our own. An
@@ -342,77 +267,13 @@ export class InterviewHub extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** A factory's page listens for its state; only the owner's pages. */
-  private factorySocket(request: Request, id: string): Response {
-    if (!sameSite(request))
-      return new Response("Cross-site socket refused", { status: 403 });
-    if (request.headers.get("upgrade") !== "websocket")
-      return new Response("Expected a WebSocket", { status: 426 });
-    if (request.headers.get(RESPONDENT_HEADER) !== null)
-      return new Response("Not shared with you", { status: 403 });
-    if (!this.hub.hasFactory(id))
-      return new Response("Factory not found", { status: 404 });
-    const tag = factoryPageTag(id);
-    if (
-      this.ctx.getWebSockets(tag).length >= SOCKETS_PER_PAGE ||
-      this.ctx.getWebSockets().length >= SOCKETS_PER_HUB
-    )
-      return new Response("Too many open pages", { status: 429 });
-    const [client, server] = Object.values(new WebSocketPair()) as [
-      WebSocket,
-      WebSocket,
-    ];
-    this.ctx.acceptWebSocket(server, [tag]);
-    server.send(this.hub.factoryMessage(id));
-    return new Response(null, { status: 101, webSocket: client });
-  }
-
-  /**
-   * A session page streams the session live while it is open: the first
-   * page turns its relay's streaming on, and the last to close turns it off.
-   */
-  private sessionSocket(
-    request: Request,
-    factory: string,
-    session: string,
-  ): Response {
-    if (!sameSite(request))
-      return new Response("Cross-site socket refused", { status: 403 });
-    if (request.headers.get("upgrade") !== "websocket")
-      return new Response("Expected a WebSocket", { status: 426 });
-    if (request.headers.get(RESPONDENT_HEADER) !== null)
-      return new Response("Not shared with you", { status: 403 });
-    if (!this.hub.hasSession(factory, session))
-      return new Response("Session not found", { status: 404 });
-    const tag = viewerTag(factory, session);
-    if (
-      this.ctx.getWebSockets(tag).length >= SOCKETS_PER_PAGE ||
-      this.ctx.getWebSockets().length >= SOCKETS_PER_HUB
-    )
-      return new Response("Too many open pages", { status: 429 });
-    const [client, server] = Object.values(new WebSocketPair()) as [
-      WebSocket,
-      WebSocket,
-    ];
-    this.ctx.acceptWebSocket(server, [tag, `${VIEWERS}${factory}`]);
-    this.hub.viewerOpened(factory, session);
-    return new Response(null, { status: 101, webSocket: client });
-  }
-
   /** A waiting agent's batch or timeout is due. */
   override async alarm(): Promise<void> {
     this.hub.wake();
   }
 
-  override webSocketMessage(
-    socket: WebSocket,
-    message: string | ArrayBuffer,
-  ): void {
-    // Pages and agents only listen; they write through the HTTP API. A
-    // session's relay talks: its key events, and live lines while watched.
-    const relay = sessionOf(this.ctx.getTags(socket), RELAY);
-    if (relay && typeof message === "string")
-      this.hub.relayMessage(relay.factory, relay.session, message);
+  override webSocketMessage(): void {
+    // Pages and agents only listen; they write through the HTTP API.
   }
 
   override webSocketError(socket: WebSocket): void {
@@ -429,10 +290,6 @@ export class InterviewHub extends DurableObject<Env> {
     const tags = this.ctx.getTags(socket);
     const agent = tags.find((tag) => tag.startsWith(AGENT));
     if (agent) this.hub.agentSocketClosed(agent.slice(AGENT.length));
-    const relay = sessionOf(tags, RELAY);
-    if (relay) this.hub.relayClosed(relay.factory, relay.session);
-    const viewer = sessionOf(tags, VIEWER);
-    if (viewer) this.hub.viewerClosed(viewer.factory, viewer.session);
   }
 }
 
@@ -452,51 +309,6 @@ const embedTag = (sessionId: string) => `${EMBED}${sessionId}`;
 const INBOX = "inbox";
 const AGENT = "agent:";
 const agentTag = (sessionId: string) => `${AGENT}${sessionId}`;
-/** A factory session's relay, and the pages open on it; by factory too, to end them all. */
-const RELAY = "relay:";
-const RELAYS = "relays:";
-const VIEWER = "session-view:";
-const VIEWERS = "session-views:";
-const relayTag = (factory: string, session: string) =>
-  `${RELAY}${factory}:${session}`;
-const viewerTag = (factory: string, session: string) =>
-  `${VIEWER}${factory}:${session}`;
-/** The factory (a UUID, without colons) and session a tag names. */
-function sessionOf(
-  tags: string[],
-  prefix: string,
-): { factory: string; session: string } | null {
-  const tag = tags.find((known) => known.startsWith(prefix));
-  if (!tag) return null;
-  const rest = tag.slice(prefix.length);
-  const cut = rest.indexOf(":");
-  return cut < 0
-    ? null
-    : { factory: rest.slice(0, cut), session: rest.slice(cut + 1) };
-}
-const open = (sockets: WebSocket[]) =>
-  sockets.filter((socket) => socket.readyState === WebSocket.OPEN);
-
-/**
- * Factories' files in R2, under this workspace's Durable Object id, so no
- * two workspaces' keys meet.
- */
-function r2Blobs(bucket: R2Bucket, workspace: string): BlobStore {
-  const key = (name: string) => `${workspace}/${name}`;
-  return {
-    async put(name, bytes, contentType) {
-      await bucket.put(key(name), bytes, { httpMetadata: { contentType } });
-    },
-    async get(name) {
-      const found = await bucket.get(key(name));
-      return found ? found.body : null;
-    },
-    async delete(names) {
-      for (let start = 0; start < names.length; start += 1_000)
-        await bucket.delete(names.slice(start, start + 1_000).map(key));
-    },
-  };
-}
 
 const agentSocket = (socket: WebSocket): AgentSocket => ({
   watch: socket.deserializeAttachment() as AgentWatch,

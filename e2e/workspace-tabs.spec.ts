@@ -2,7 +2,6 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { scene } from "./factory-scene.js";
 import { interview, kim } from "./helpers.js";
 
 // The workspace keeps each kind of thing on a tab of its own: the agent adds a plan, two
@@ -73,7 +72,7 @@ test("the workspace's tabs", async ({ page }) => {
   const tabs = page.getByRole("tablist", { name: "Workspace views" });
   const panel = page.getByRole("tabpanel");
 
-  await scene(page, "The canvas holds the two mockups", async () => {
+  await test.step("The canvas holds the two mockups", async () => {
     await page.goto(asked.path);
     await expect(tabs.getByRole("tab")).toHaveText([
       "Canvas2",
@@ -90,7 +89,7 @@ test("the workspace's tabs", async ({ page }) => {
     ]);
   });
 
-  await scene(page, "Diagrams lists the design and the diagram", async () => {
+  await test.step("Diagrams lists the design and the diagram", async () => {
     await tabs.getByRole("tab", { name: /Diagrams/ }).click();
     const list = page.getByRole("navigation", { name: "Designs" });
     await expect(list.getByRole("heading")).toHaveText([
@@ -101,7 +100,7 @@ test("the workspace's tabs", async ({ page }) => {
     await expect(panel.locator(".diagram img")).toBeVisible();
   });
 
-  await scene(page, "Document shows the plan", async () => {
+  await test.step("Document shows the plan", async () => {
     await tabs.getByRole("tab", { name: /Document/ }).click();
     await expect(
       panel.getByText("Sign up with an email address."),

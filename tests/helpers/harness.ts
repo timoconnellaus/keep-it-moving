@@ -28,13 +28,10 @@ export function hubHarness(
     linkedMultica?: LinkedMultica;
   } = {},
 ) {
-  /** Factories' files, as the R2 bucket would hold them. */
-  const blobs = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const sql = nodeSql(options.path);
   const store = new InterviewStore(sql);
   const agents = fakeAgentSockets(() => hub);
   const inbox = fakeInboxSockets();
-  const sessions = fakeSessionSockets(() => hub);
   /** Who the hub told that an interview sent to them changed. */
   const pings: Array<{ assignee: string; token: string }> = [];
   const hub = createHub({
@@ -45,15 +42,8 @@ export function hubHarness(
     wake: options.wake,
     pushLinked: options.pushLinked,
     linkedMultica: options.linkedMultica,
-    blobs: {
-      put: async (key, bytes, contentType) =>
-        void blobs.set(key, { bytes, contentType }),
-      get: async (key) => blobs.get(key)?.bytes ?? null,
-      delete: async (keys) => keys.forEach((key) => blobs.delete(key)),
-    },
     agentSockets: agents,
     inboxSockets: inbox,
-    sessionSockets: sessions,
     // One hub stands in for the assignee's too: the ping reaches its own sockets.
     pingInbox: (assignee, token) => {
       pings.push({ assignee, token });
@@ -126,9 +116,7 @@ export function hubHarness(
     hub,
     agents,
     inbox,
-    factorySessions: sessions,
     pings,
-    blobs,
   };
 }
 
@@ -156,109 +144,6 @@ export function socketResult(socket: FakeAgentSocket): Promise<Injected> {
       },
     });
   });
-}
-
-/** A factory session's socket in memory: a relay's or a page's. */
-export interface FakeSessionSocket {
-  id: number;
-  factory: string;
-  session: string;
-  sent: string[];
-  closed: number | null;
-  peer: { send(data: string): void; close(code: number): void } | null;
-  messages(): any[]; // eslint-disable-line @typescript-eslint/no-explicit-any
-}
-
-/**
- * Relays' and session pages' sockets without a network, standing in for
- * the Durable Object's hibernating ones. A test speaks as the relay with
- * `relaySays`, and opens and closes pages with `openViewer`.
- */
-function fakeSessionSockets(hub: () => ReturnType<typeof createHub>) {
-  const relays: FakeSessionSocket[] = [];
-  const viewers: FakeSessionSocket[] = [];
-  let ids = 2_000;
-  const make = (factory: string, session: string): FakeSessionSocket => {
-    const socket: FakeSessionSocket = {
-      id: ++ids,
-      factory,
-      session,
-      sent: [],
-      closed: null,
-      peer: null,
-      messages: () =>
-        socket.sent.map((data) => JSON.parse(data) as Record<string, unknown>),
-    };
-    return socket;
-  };
-  const live = (list: FakeSessionSocket[], factory: string, session: string) =>
-    list.filter(
-      (socket) =>
-        socket.closed === null &&
-        socket.factory === factory &&
-        socket.session === session,
-    );
-  const send = (socket: FakeSessionSocket, data: string) => {
-    socket.sent.push(data);
-    socket.peer?.send(data);
-  };
-  return {
-    relays,
-    pages: viewers,
-    acceptRelay(factory: string, session: string) {
-      const socket = make(factory, session);
-      relays.push(socket);
-      return new Response(null, {
-        headers: { [ACCEPTED_SOCKET]: String(socket.id) },
-      });
-    },
-    relayOpen: (factory: string, session: string) =>
-      live(relays, factory, session).length > 0,
-    sendRelay(factory: string, session: string, data: string) {
-      const open = live(relays, factory, session);
-      for (const socket of open) send(socket, data);
-      return open.length > 0;
-    },
-    closeRelays(factory: string, session: string, data: string, code: number) {
-      for (const socket of live(relays, factory, session)) {
-        send(socket, data);
-        socket.closed = code;
-        socket.peer?.close(code);
-      }
-    },
-    viewers: (factory: string, session: string) =>
-      live(viewers, factory, session).length,
-    sendViewers(factory: string, session: string, data: string) {
-      for (const socket of live(viewers, factory, session)) send(socket, data);
-    },
-    closeFactory(factory: string) {
-      for (const socket of [...relays, ...viewers])
-        if (socket.factory === factory && socket.closed === null) {
-          socket.closed = 4404;
-          socket.peer?.close(4404);
-        }
-    },
-    /** The relay's socket went away (closed by the relay or the network). */
-    dropRelay(socket: FakeSessionSocket) {
-      if (socket.closed !== null) return;
-      socket.closed = 1006;
-      hub().relayClosed(socket.factory, socket.session);
-    },
-    /** A session page opens, as the Durable Object accepts one. */
-    openViewer(factory: string, session: string) {
-      const socket = make(factory, session);
-      viewers.push(socket);
-      hub().viewerOpened(factory, session);
-      return {
-        socket,
-        close() {
-          if (socket.closed !== null) return;
-          socket.closed = 1000;
-          hub().viewerClosed(factory, session);
-        },
-      };
-    },
-  };
 }
 
 /** An agent socket in memory: what the hub sent it, and whether it closed. */

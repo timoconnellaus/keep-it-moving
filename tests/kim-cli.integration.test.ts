@@ -364,7 +364,6 @@ describe("the CLI package", () => {
       "package/dist/designSync.js",
       "package/dist/hook.js",
       "package/dist/hooks.js",
-      "package/dist/relay.js",
       "package/dist/render.js",
       "package/dist/review.js",
       "package/dist/reviewPage.js",
@@ -379,8 +378,6 @@ describe("the CLI package", () => {
       "package/dist/shared/bindings.js",
       "package/dist/shared/crypto.js",
       "package/dist/shared/designs.js",
-      "package/dist/shared/factory.js",
-      "package/dist/shared/factorySessions.js",
       "package/dist/shared/questions.js",
       "package/dist/shared/remote.js",
       "package/dist/shared/schema.js",
@@ -751,7 +748,7 @@ describe("the inbox, as the assignee's agent", () => {
   }, 20_000);
 });
 
-// Each step starts the CLI, which starts git a few times: on a loaded Mac, or in the factory's
+// Each step starts the CLI, which starts git a few times: on a loaded Mac, or in a
 // checks sandbox, a process takes most of a second to start, and a test here takes over a minute.
 describe("design", { timeout: 120_000 }, () => {
   /** A repo with a data model in .kim/, and kim run from inside it. */
