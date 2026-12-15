@@ -449,6 +449,8 @@ describe("the library's canvas", () => {
       "Design system",
     ]);
     expect(rows[1]!.count).toBe(2);
+    // Two desktop frames and the gap between them.
+    expect(rows[1]!.w).toBe(2680);
     const gym = frames.filter((frame) => frame.page.path.includes("gym"));
     expect(gym.map((frame) => frame.page.path)).toEqual([
       "mockups/gym/a.html",

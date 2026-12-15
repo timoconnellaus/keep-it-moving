@@ -3531,3 +3531,14 @@ html.previewing-full body {
 .library-stage .react-flow__node-frame {
   pointer-events: all !important;
 }
+.library-row-label {
+  overflow: hidden;
+}
+.library-row-label b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library-row-label span {
+  flex: none;
+}

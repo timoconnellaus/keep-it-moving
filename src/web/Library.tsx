@@ -170,9 +170,11 @@ interface Shown {
 const ShownContext = createContext<Shown | null>(null);
 
 function RowNode({ data }: NodeProps<RowNodeType>) {
+  // The name keeps its size on screen, so it is cut to its block's width there.
+  const room = useStore((s) => Math.round(data.row.w * s.transform[2]));
   return (
     <div className="row-node">
-      <div className="row-label">
+      <div className="row-label library-row-label" style={{ maxWidth: room }}>
         <b>{data.row.title}</b>
         <span>{data.row.count}</span>
       </div>

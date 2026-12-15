@@ -32,6 +32,8 @@ export interface LibraryRow {
   count: number;
   x: number;
   y: number;
+  /** Its block's width, which its name has to fit in. */
+  w: number;
 }
 
 /** A page's height on the canvas: its whole picture, at the frame's width. */
@@ -125,6 +127,7 @@ export function layoutLibrary(pages: LibraryView["pages"]): {
       count: block.placed.length,
       x,
       y,
+      w: block.w,
     });
     for (const frame of block.placed)
       frames.push({
