@@ -29,10 +29,17 @@ test("a project's library", async ({ page }) => {
   );
   write("mockups/gym/timetable.html", mockup("Timetable", "This week"));
   // The CLI draws each page's picture in a browser on this machine: the one the tests run in.
+  // A CI runner doesn't let Chrome set up its own sandbox, so there it starts without one.
+  const browser = join(repo, "browser.sh");
+  writeFileSync(
+    browser,
+    `#!/bin/sh\nexec "${chromium.executablePath()}"${process.env.CI ? " --no-sandbox" : ""} "$@"\n`,
+    { mode: 0o755 },
+  );
   const library = (...args: string[]) =>
     JSON.parse(
       execFileSync("node", [CLI, "library", "--project", "E2E", ...args], {
-        env: { ...kimEnv(), KIM_BROWSER: chromium.executablePath() },
+        env: { ...kimEnv(), KIM_BROWSER: browser },
         cwd: repo,
         encoding: "utf8",
       }),
