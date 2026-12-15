@@ -28,6 +28,7 @@ import {
   renderDesignSvg,
   renderLiveShot,
   renderScreenshot,
+  renderStates,
   viewerFiles,
 } from "./render.js";
 import { encodeContentKey, Encryption } from "./sealedApi.js";
@@ -103,10 +104,17 @@ import {
 import { checkDesign, DesignCheckError, type Finding } from "./designCheck.js";
 import { designTypeOf, parseDesignType } from "./designFiles.js";
 import type { DesignType } from "./shared/designs.js";
-import type { ArtifactView } from "./shared/schema.js";
+import {
+  artifactValues,
+  isBound,
+  questionStates,
+  sameLookingStates,
+  splitChoice,
+} from "./shared/bindings.js";
+import type { ArtifactView, QuestionView } from "./shared/schema.js";
 import { frameSize } from "./shared/workspace.js";
 import { DESIGN_VIEWER_PATH } from "./server/designPage.js";
-import { COMMENTS_SOURCE } from "./server/artifactView.js";
+import { COMMENTS_SOURCE, renderArtifact } from "./server/artifactView.js";
 import {
   locateSource,
   mapSource,
@@ -436,6 +444,124 @@ async function deleteSessions(args: string[]) {
 }
 
 /**
+ * A saved question's response with, for each question in it that sets
+ * controls, a picture of its artifact in every state the question can put
+ * it in, and what the pictures show to be wrong: states that look the same.
+ * The question was saved either way. Drawn in a browser on this machine;
+ * without one, or with `--no-preview`, the response is as it came.
+ */
+async function withPreviews(
+  sessionId: string,
+  args: string[],
+  response: unknown,
+): Promise<unknown> {
+  if (
+    args.includes("--no-preview") ||
+    typeof response !== "object" ||
+    !response
+  )
+    return response;
+  const saved = (
+    Array.isArray((response as { questions?: unknown }).questions)
+      ? (response as { questions: unknown[] }).questions
+      : [response]
+  ).filter(
+    (question): question is QuestionView =>
+      !!question &&
+      typeof question === "object" &&
+      typeof (question as QuestionView).id === "string" &&
+      !!(question as QuestionView).optionValues &&
+      isBound(question as QuestionView),
+  );
+  if (!saved.length) return response;
+  const previews: unknown[] = [];
+  try {
+    const session = (await api(`/api/sessions/${sessionId}`)) as {
+      questions: QuestionView[];
+      artifacts: ArtifactView[];
+    };
+    const folder = join(tmpdir(), "kim-screenshots");
+    for (const question of saved) {
+      const artifact = session.artifacts.find(
+        (item) => item.id === question.artifactId,
+      );
+      const states = questionStates(question);
+      if (!artifact || artifact.format !== "html" || states.length < 2)
+        continue;
+      const warnings: string[] = [];
+      const choice = splitChoice(session.questions, question);
+      if (choice)
+        warnings.push(
+          `"${artifact.title}" is one option of "${choice.prompt}", and this question previews on it alone: when the user picks another option there, these answers still show on the one they passed over. Ask this once that choice is made, on the artifact chosen`,
+        );
+      const page = (await api(
+        `/api/sessions/${sessionId}/artifacts/${artifact.id}/page`,
+      )) as { content?: string };
+      if (!page.content) continue;
+      const frame = frameSize(artifact);
+      const shots = await renderStates(
+        {
+          format: "html",
+          // As its frame serves it: with the script that applies values.
+          content: renderArtifact(page.content, {}),
+          width: frame.w,
+          height: frame.h ?? 800,
+        },
+        states.map(({ values }) =>
+          artifactValues(session.questions, artifact.id, {
+            [question.id]: values,
+          }),
+        ),
+      );
+      mkdirSync(folder, { recursive: true });
+      const name = `${artifact.id.replace(/[^A-Za-z0-9_-]+/g, "-")}-r${artifact.revision}-${question.id.slice(0, 8)}`;
+      const pictures = states.map(({ label }, index) => {
+        const file = join(folder, `${name}-${index + 1}.png`);
+        writeFileSync(file, shots[index]!.png);
+        return { option: label, file };
+      });
+      for (const labels of sameLookingStates(
+        states.map(({ label }, index) => ({
+          label,
+          picture: shots[index]!.png,
+        })),
+        (a, b) => a.equals(b),
+      ))
+        warnings.push(
+          `${labels.map((label) => `"${label}"`).join(" and ")} draw the same picture of "${artifact.title}" at ${frame.w}px, so the user sees no change between them. Check that each has its own rule, that the attribute's default is on <html>, and that what changes is on screen without a click`,
+        );
+      previews.push({
+        questionId: question.id,
+        artifactId: artifact.id,
+        width: frame.w,
+        states: pictures,
+        ...(warnings.length ? { warnings } : {}),
+      });
+    }
+  } catch (error) {
+    // The question is saved; the pictures are a check on top of it.
+    if (!previews.length)
+      return {
+        ...response,
+        preview: {
+          skipped:
+            error instanceof NoBrowser
+              ? `${error.message}, so the options weren't drawn`
+              : `The options weren't drawn: ${(error as Error).message}`,
+        },
+      };
+  }
+  if (!previews.length) return response;
+  return {
+    ...response,
+    preview: {
+      questions: previews,
+      note: "Saved. Each state is the artifact with that option chosen: open the files and look before the user does, and fix any warning by updating the artifact.",
+    },
+  };
+}
+
+/**
  * Hands an interview to someone else to answer, or takes it back with null.
  * They sign in with Google as that email at the returned URL.
  */
@@ -451,20 +577,28 @@ async function questionCommand(action: string | undefined, args: string[]) {
     const supplied = await jsonInput(args);
     const input = supplied ?? questionFromFlags(args);
     return output(
-      await api(`/api/sessions/${sessionId}/questions`, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
+      await withPreviews(
+        sessionId,
+        args,
+        await api(`/api/sessions/${sessionId}/questions`, {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+      ),
     );
   }
   const questionId = positional(args, 1);
   if (action === "update") {
     const input = (await jsonInput(args)) ?? questionFromFlags(args);
     return output(
-      await api(`/api/sessions/${sessionId}/questions/${questionId}`, {
-        method: "PATCH",
-        body: JSON.stringify(input),
-      }),
+      await withPreviews(
+        sessionId,
+        args,
+        await api(`/api/sessions/${sessionId}/questions/${questionId}`, {
+          method: "PATCH",
+          body: JSON.stringify(input),
+        }),
+      ),
     );
   }
   if (action === "delete")
@@ -3750,6 +3884,8 @@ Commands:
     controls in the --artifact (html): choosing an option sets values, the page applies them live
     [--set '<option>=<control>=<value>']   repeatable; controls are --css-var, @attr (data-kim-attr), #slot (data-kim-text)
     [--bind <--css-var> --unit px --min N --max N]   a number question's slider; [--bind <#slot>] a text question
+    a bound question answers with "preview": a picture of the artifact per option, and a warning
+    when two options look the same; [--no-preview] skips the drawing
   question add|update <session> [question] --json '<object>'  (use --json - for stdin)
   question delete|focus|reorder <session> <question> [--position N]
   ask --title <text> --json <questions|-> | --prompt <text> … [--idle MS] [--timeout MS]
