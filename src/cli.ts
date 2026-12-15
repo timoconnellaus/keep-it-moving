@@ -14,11 +14,14 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  watch,
 } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { syncLibrary } from "./librarySync.js";
+import { LIBRARY_ROOTS } from "./shared/library.js";
 import envPaths from "env-paths";
 import { checkbox } from "./checkbox.js";
 import { normalizeRemote, projectName } from "./shared/remote.js";
@@ -132,6 +135,7 @@ import {
   type AgentPin,
 } from "./reviewStore.js";
 import {
+  KIM_DIR,
   applyWrites,
   defaultPath,
   keepRefusal,
@@ -194,6 +198,10 @@ async function main(args: string[]): Promise<void> {
   if (group === "question") return questionCommand(action, rest);
   if (group === "artifact") return artifactCommand(action, rest);
   if (group === "design") return designCommand(action, rest);
+  if (group === "library")
+    return libraryCommand(
+      [action, ...rest].filter((value): value is string => Boolean(value)),
+    );
   if (group === "stage") return stageCommand(action, rest);
   if (group === "chat") return chatCommand(action, rest);
   if (group === "project") return projectCommand(action);
@@ -302,6 +310,30 @@ async function sessionCommand(action: string | undefined, args: string[]) {
     if (!write) return output(result);
     const wrote: Record<string, unknown> = { ...write };
     delete wrote.conflicts;
+    // A mockup written to the repo goes to the project's library too.
+    const touched = (write.written ?? []).some((step: { path: string }) =>
+      LIBRARY_ROOTS.some((folder) =>
+        step.path.startsWith(`${KIM_DIR}/${folder}/`),
+      ),
+    );
+    if (touched)
+      try {
+        const { root, commit, origin } = libraryOrigin([]);
+        const synced = await syncLibrary({
+          root,
+          origin,
+          commit,
+          api: libraryApi,
+          pictures: true,
+        });
+        wrote.library = {
+          url: synced.url,
+          sent: synced.sent,
+          drawn: synced.drawn,
+        };
+      } catch (error) {
+        wrote.libraryNote = `The library wasn't updated (${error instanceof Error ? error.message : String(error)}); \`kim library\` sends it`;
+      }
     return output({ ...result, ...wrote });
   }
   if (action === "assign") {
@@ -963,6 +995,94 @@ async function designCommand(action: string | undefined, args: string[]) {
     );
   }
   throw new Error(`Unknown design action: ${action ?? ""}`);
+}
+
+/** Where the library's sync is told from: the repo, its project and branch. */
+function libraryOrigin(args: string[]) {
+  const root = repoRoot(process.cwd());
+  if (!root)
+    throw new Error("Run `kim library` inside the repo whose .kim/ it sends");
+  const repo = repoOrigin(root);
+  // symbolic-ref names the branch of a repo with no commits yet, too.
+  const branch =
+    flag(args, "--branch") ??
+    git(root, "symbolic-ref", "--short", "HEAD") ??
+    repo.branch;
+  if (!branch || branch === "HEAD")
+    throw new Error(
+      "This checkout isn't on a branch; pass --branch <name> for the library to file it under",
+    );
+  const project = flag(args, "--project");
+  return {
+    root,
+    commit: git(root, "rev-parse", "HEAD"),
+    origin: {
+      ...(repo.projectKey ? { projectKey: repo.projectKey } : {}),
+      ...(project ? { project } : {}),
+      branch,
+    },
+  };
+}
+
+const libraryApi = (path: string, body: unknown) =>
+  rawApi(path, { method: "POST", body: JSON.stringify(body) });
+
+/**
+ * `kim library`: the repo's mockups, sent to the project's library. With
+ * --watch it stays and sends again whenever .kim/ changes, one line of
+ * JSON a sync.
+ */
+async function libraryCommand(args: string[]) {
+  const action = positionals(args)[0] ?? "sync";
+  const { root, commit, origin } = libraryOrigin(args);
+  if (action === "remove")
+    return output(await libraryApi("/api/sessions/library/remove", { origin }));
+  if (action !== "sync") throw new Error(`Unknown library action: ${action}`);
+  const run = () =>
+    syncLibrary({
+      root,
+      origin,
+      commit: git(root, "rev-parse", "HEAD") ?? commit,
+      api: libraryApi,
+      pictures: !args.includes("--no-pictures"),
+      progress: (message) => process.stderr.write(`${message}\n`),
+    });
+  const first = await run();
+  if (args.includes("--open")) openBrowser(first.url);
+  if (!args.includes("--watch")) return output(first);
+  process.stdout.write(`${JSON.stringify(first)}\n`);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  let again = false;
+  const sync = async () => {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      process.stdout.write(`${JSON.stringify(await run())}\n`);
+    } catch (error) {
+      process.stdout.write(
+        `${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`,
+      );
+    }
+    running = false;
+    if (again) {
+      again = false;
+      void sync();
+    }
+  };
+  const folder = join(root, KIM_DIR);
+  watch(folder, { recursive: true }, (_event, file) => {
+    const path = String(file ?? "")
+      .split(sep)
+      .join("/");
+    if (!LIBRARY_ROOTS.some((each) => path.startsWith(`${each}/`))) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => void sync(), 800);
+  });
+  await new Promise(() => undefined);
 }
 
 async function artifactCommand(action: string | undefined, args: string[]) {
@@ -3929,6 +4049,9 @@ Comments pinned to an interview's mockups:
   pin list <session>   every pinned comment, with its state
 
 The repo's .kim/ folder (designs, mockups, design system, plans; run these inside the repo):
+  library [--watch] [--no-pictures] [--open] [--branch B]   send .kim/mockups and .kim/design-system to the project's library, a page that shows
+    every mockup on one canvas; only files that changed go up, and a page's picture is drawn again only when it or a shared file changed;
+    --watch stays and sends on every change. Prints the library's url. \`library remove\` takes this branch out of it
   design list   what .kim/ holds, to pull what the conversation needs
   design pull <session> <.kim/ file>… [--keep] [--show] [--title T]   a copy, compared with the repo as it changes
   design keep|drop <session> <artifact>   write it to .kim/ when the interview stops, or not (a badge shows it)

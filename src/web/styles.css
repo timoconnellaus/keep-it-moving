@@ -3358,3 +3358,176 @@ html.previewing-full body {
     display: none;
   }
 }
+
+/* The library: every mockup of a project's branch on one canvas */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.library-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--canvas);
+}
+.library-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--topbar);
+  padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px
+    max(16px, env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.library-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font: 600 16px var(--display);
+  white-space: nowrap;
+}
+.library-project b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.library-field select,
+.library-field input {
+  height: 34px;
+  max-width: 220px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--ink);
+  font: 500 13px var(--body);
+}
+.library-search input {
+  width: 220px;
+}
+.library-meta {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.library-stage {
+  flex: 1;
+}
+.library-frame .frame-label {
+  cursor: pointer;
+}
+.library-frame .frame-body {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.library-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.library-undrawn {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 8%;
+  color: var(--faint);
+  font: 600 clamp(28px, 5cqw, 64px) var(--display);
+  text-align: center;
+}
+.library-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font: 600 16px var(--display);
+  pointer-events: none;
+}
+.library-none.standalone {
+  position: static;
+  flex: 1;
+}
+.library-position {
+  margin-left: 10px;
+  color: var(--faint);
+  font: 500 12px var(--mono);
+}
+.library-path {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.library-path code {
+  overflow: hidden;
+  color: var(--ink);
+  font: 500 12px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-path:hover {
+  border-color: var(--line-strong);
+}
+.library-opened-body {
+  overflow: auto;
+  place-items: start center;
+  padding: 24px;
+}
+.library-live {
+  position: relative;
+  overflow: hidden;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px rgb(14 15 17 / 0.08),
+    0 30px 60px -30px rgb(14 15 17 / 0.35);
+}
+.library-live iframe {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+}
+.top-bar-link {
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.top-bar-link:hover {
+  background: var(--panel);
+}
+@media (max-width: 760px) {
+  .library-bar {
+    flex-wrap: wrap;
+  }
+  .library-meta,
+  .library-path,
+  .library-opened .seg-num {
+    display: none;
+  }
+  .library-search input {
+    width: 150px;
+  }
+}
+/* Nothing here drags or selects, so React Flow would let clicks fall through to the pane. */
+.library-stage .react-flow__node-frame {
+  pointer-events: all !important;
+}

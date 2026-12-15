@@ -34,6 +34,7 @@ import {
   type WakeTarget,
 } from "./embeds.js";
 import { agentKeys, VIA_KEY_HEADER } from "./keys.js";
+import { libraryRoutes } from "./library.js";
 import {
   ASSIGN_ROUTE,
   assignRefusal,
@@ -752,6 +753,15 @@ export function createHub(options: HubOptions) {
   app.get("/api/sessions/kim/pubkeys", (c) => c.json(ownPublicKeys()));
   app.get("/api/sessions/kim/grants", (c) => c.json(grantsByKid(c)));
   app.route("/api/sessions/kim", keys.agentRoutes);
+
+  // The project libraries, before the routes whose :id and :token would take their paths.
+  libraryRoutes(app, {
+    sql: options.sql,
+    store,
+    baseUrl,
+    changed: (projectId) =>
+      sockets.sendAll(JSON.stringify({ type: "library", projectId })),
+  });
 
   // Agent routes. Fixed paths go before /api/sessions/:id.
   app.get("/api/sessions/projects", (c) => c.json(store.listProjects()));

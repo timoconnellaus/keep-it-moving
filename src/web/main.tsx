@@ -4,6 +4,7 @@ import { App } from "./App.js";
 import { CliKey } from "./Encryption.js";
 import { embedToken } from "./embed.js";
 import { Home } from "./Home.js";
+import { Libraries, Library } from "./Library.js";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -14,6 +15,10 @@ createRoot(root).render(
       <App />
     ) : window.location.pathname === "/cli-key" ? (
       <CliKey />
+    ) : window.location.pathname === "/library" ? (
+      <Libraries />
+    ) : window.location.pathname.startsWith("/library/") ? (
+      <Library />
     ) : (
       <Home />
     )}

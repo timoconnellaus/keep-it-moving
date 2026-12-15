@@ -82,6 +82,9 @@ export function Home() {
           Keep it moving
         </a>
         <span className="spacer" />
+        <a className="top-bar-link" href="/library">
+          Libraries
+        </a>
         <NotifyToggle />
         <Account />
       </header>

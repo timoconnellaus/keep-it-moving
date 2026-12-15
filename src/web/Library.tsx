@@ -1,0 +1,686 @@
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  Panel,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  useStore,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  libraryFileUrl,
+  libraryPictureUrl,
+  type LibrarySummary,
+  type LibraryView,
+} from "../shared/library.js";
+import { Account } from "./Account.js";
+import {
+  layoutLibrary,
+  matches,
+  type LibraryFrame,
+  type LibraryItem,
+  type LibraryRow,
+} from "./libraryLayout.js";
+import { liveSocket, probeStatus } from "./liveSocket.js";
+import { Logo } from "./Logo.js";
+import { ProjectChip, relativeTime } from "./overview.js";
+import { DEVICES, FitIcon, type Device } from "./Preview.js";
+
+const reduceMotion = () =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const fitMs = () => (reduceMotion() ? 0 : 520);
+
+/** Refetches when the server says a library changed. */
+function useLibraryPing(onChange: (projectId: string | null) => void) {
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  useEffect(() => {
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    return liveSocket({
+      url: `${protocol}//${location.host}/ws/overview`,
+      probe: probeStatus("/api/browser/me"),
+      onMessage: (data) => {
+        try {
+          const message = JSON.parse(data) as {
+            type?: string;
+            projectId?: string;
+          };
+          if (message.type === "library")
+            latest.current(message.projectId ?? null);
+        } catch {
+          /* not for this page */
+        }
+      },
+      onStop: () => undefined,
+    });
+  }, []);
+}
+
+const count = (pages: number) =>
+  `${pages} ${pages === 1 ? "mockup" : "mockups"}`;
+
+/** `/library`: every project that has one. */
+export function Libraries() {
+  const [libraries, setLibraries] = useState<LibrarySummary[] | null>(null);
+  const [version, setVersion] = useState(0);
+  useLibraryPing(() => setVersion((value) => value + 1));
+  useEffect(() => {
+    void fetch("/api/browser/library")
+      .then((response) =>
+        response.ok
+          ? (response.json() as Promise<{ libraries: LibrarySummary[] }>)
+          : null,
+      )
+      .then((body) => setLibraries(body?.libraries ?? []))
+      .catch(() => setLibraries([]));
+  }, [version]);
+  return (
+    <div className="home-page">
+      <header className="top-bar">
+        <a href="/" className="top-bar-brand">
+          <Logo />
+          Keep it moving
+        </a>
+        <span className="spacer" />
+        <Account />
+      </header>
+      <main className="home">
+        <div className="home-head">
+          <h1>Libraries</h1>
+        </div>
+        {libraries === null && <p className="home-empty">Loading…</p>}
+        {libraries !== null && !libraries.length && (
+          <div className="empty">
+            <h2>No libraries yet</h2>
+            <p>
+              A project's mockups appear here when <code>kim library</code> runs
+              in its repo.
+            </p>
+          </div>
+        )}
+        {libraries !== null && libraries.length > 0 && (
+          <section className="home-list" aria-label="Libraries">
+            {libraries.map(({ project, branches }) => {
+              const latest = branches[0];
+              return (
+                <a
+                  key={project.id}
+                  className="home-row"
+                  href={`/library/${project.id}`}
+                >
+                  <span className="home-row-main">
+                    <span className="home-row-title">{project.name}</span>
+                    <span className="home-row-meta">
+                      <span className="home-row-project">
+                        <ProjectChip
+                          project={{ ...project, key: "" }}
+                          size={16}
+                        />
+                        {latest ? count(latest.pages) : "Empty"}
+                      </span>
+                      {latest && <span>{latest.branch}</span>}
+                      {branches.length > 1 && (
+                        <span>{branches.length} branches</span>
+                      )}
+                      {latest && (
+                        <span>Sent {relativeTime(latest.syncedAt)}</span>
+                      )}
+                    </span>
+                  </span>
+                </a>
+              );
+            })}
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+interface FrameData extends Record<string, unknown> {
+  frame: LibraryFrame;
+}
+interface RowData extends Record<string, unknown> {
+  row: LibraryRow;
+}
+type FrameNodeType = Node<FrameData, "frame">;
+type RowNodeType = Node<RowData, "row">;
+type LibraryNode = FrameNodeType | RowNodeType;
+
+interface Shown {
+  token: string;
+  selected: string | null;
+  select(path: string): void;
+  open(path: string): void;
+}
+const ShownContext = createContext<Shown | null>(null);
+
+function RowNode({ data }: NodeProps<RowNodeType>) {
+  return (
+    <div className="row-node">
+      <div className="row-label">
+        <b>{data.row.title}</b>
+        <span>{data.row.count}</span>
+      </div>
+    </div>
+  );
+}
+
+/** A frame narrower than this on screen has no room for its name. */
+const LABEL_ROOM = 84;
+
+/** One mockup on the canvas: its picture under its name. */
+function FrameNode({ data }: NodeProps<FrameNodeType>) {
+  const shown = useContext(ShownContext)!;
+  const { page, w, h } = data.frame;
+  // The label's room on screen is the frame's own width: zoomed far out,
+  // names would pile on each other, so only the pictures show.
+  const room = useStore((s) => Math.round(w * s.transform[2]));
+  return (
+    <div
+      className={`frame library-frame${shown.selected === page.path ? " selected" : ""}`}
+      onClick={() => shown.select(page.path)}
+      onDoubleClick={() => shown.open(page.path)}
+    >
+      {room >= LABEL_ROOM && (
+        <div
+          className="frame-label"
+          style={{ maxWidth: room }}
+          title="Double-click to open"
+        >
+          <button
+            className="frame-play nodrag"
+            type="button"
+            aria-label={`Open ${page.title}`}
+            title="Open"
+            onClick={(event) => {
+              event.stopPropagation();
+              shown.open(page.path);
+            }}
+          >
+            <svg width="9" height="10" viewBox="0 0 9 10" aria-hidden="true">
+              <path d="M1 1.2v7.6L8 5z" fill="currentColor" />
+            </svg>
+          </button>
+          <span className="frame-name">{page.title}</span>
+        </div>
+      )}
+      <div className="frame-body" style={{ width: w, height: h }}>
+        {page.picture ? (
+          <img
+            src={libraryPictureUrl(shown.token, page.picture.hash)}
+            alt=""
+            width={w}
+            height={h}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+          />
+        ) : (
+          <div className="library-undrawn">{page.title}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const NODE_TYPES = { frame: FrameNode, row: RowNode };
+
+function InvZoom({ stage }: { stage: React.RefObject<HTMLElement | null> }) {
+  const zoom = useStore((s) => s.transform[2]);
+  useLayoutEffect(() => {
+    stage.current?.style.setProperty("--inv", String(1 / zoom));
+  }, [zoom, stage]);
+  return null;
+}
+
+function ZoomReadout() {
+  const zoom = useStore((s) => Math.round(s.transform[2] * 100));
+  return <span className="zoom-readout">{zoom}%</span>;
+}
+
+const SIZES: Array<{ id: "own" | Device; label: string }> = [
+  { id: "own", label: "Its size" },
+  { id: "desktop", label: "Desktop" },
+  { id: "tablet", label: "Tablet" },
+  { id: "mobile", label: "Mobile" },
+];
+
+/** A mockup at full size, live: the page itself, at its own width or a device's. */
+function Opened({
+  library,
+  page,
+  position,
+  onClose,
+  onStep,
+}: {
+  library: LibraryView;
+  page: LibraryItem;
+  /** "3 of 12" among the pages shown. */
+  position: string;
+  onClose(): void;
+  onStep(by: number): void;
+}) {
+  const [size, setSize] = useState<"own" | Device>("own");
+  const [copied, setCopied] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (!element) return;
+    const measure = () =>
+      setBox({ w: element.clientWidth, h: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if (event.key === "ArrowRight") onStep(1);
+      if (event.key === "ArrowLeft") onStep(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, onStep]);
+  useEffect(() => setCopied(false), [page.path]);
+
+  const width = size === "own" ? page.w : DEVICES[size].w;
+  const pad = 24;
+  const scale = box ? Math.min(1, (box.w - pad * 2) / width) : 1;
+  const height = box ? Math.max(200, (box.h - pad * 2) / scale) : page.h;
+  const file = `.kim/${page.path}`;
+  return (
+    <div
+      className="preview full library-opened"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="preview-bar">
+        <span className="preview-name">
+          {page.title}
+          <span className="library-position">{position}</span>
+        </span>
+        <button
+          type="button"
+          className="library-path"
+          title="Copy the file's path"
+          onClick={() =>
+            void navigator.clipboard
+              ?.writeText(file)
+              .then(() => setCopied(true))
+              .catch(() => undefined)
+          }
+        >
+          <code>{file}</code>
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </button>
+        <div className="seg" role="group" aria-label="Width">
+          {SIZES.map((each) => (
+            <button
+              key={each.id}
+              type="button"
+              className={size === each.id ? "on" : ""}
+              aria-pressed={size === each.id}
+              onClick={() => setSize(each.id)}
+            >
+              {each.label}
+              <span className="seg-num">
+                {each.id === "own" ? page.w : DEVICES[each.id].w}
+              </span>
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="pbtn"
+          title="Previous (←)"
+          aria-label="Previous mockup"
+          onClick={() => onStep(-1)}
+        >
+          ‹
+        </button>
+        <button
+          type="button"
+          className="pbtn"
+          title="Next (→)"
+          aria-label="Next mockup"
+          onClick={() => onStep(1)}
+        >
+          ›
+        </button>
+        <button
+          type="button"
+          className="pbtn close"
+          title="Close (Esc)"
+          aria-label="Close"
+          onClick={onClose}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path
+              d="M2 2l8 8M10 2l-8 8"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+            />
+          </svg>
+          <span className="ptext">Close</span>
+        </button>
+      </div>
+      <div className="preview-body library-opened-body" ref={body}>
+        {box && (
+          <div
+            className="library-live"
+            style={{ width: width * scale, height: height * scale }}
+          >
+            <iframe
+              key={`${library.syncId}:${page.path}`}
+              title={page.title}
+              // The server's CSP sandboxes it too; this holds if a proxy drops the header.
+              sandbox="allow-scripts"
+              src={libraryFileUrl(library.token, library.syncId, page.path)}
+              style={{
+                width,
+                height,
+                transform: `scale(${scale})`,
+              }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function LibraryCanvas({
+  library,
+  query,
+  jump,
+}: {
+  library: LibraryView;
+  query: string;
+  /** A row to bring into view, and a counter so the same row can be asked twice. */
+  jump: { id: string; n: number } | null;
+}) {
+  const stage = useRef<HTMLElement>(null);
+  const flow = useReactFlow<LibraryNode>();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const pages = useMemo(
+    () => library.pages.filter((page) => matches(page, query)),
+    [library.pages, query],
+  );
+  const { rows, frames } = useMemo(() => layoutLibrary(pages), [pages]);
+  const nodes = useMemo<LibraryNode[]>(
+    () => [
+      ...rows.map((row): RowNodeType => ({
+        id: `row:${row.id}`,
+        type: "row",
+        position: { x: row.x, y: row.y },
+        data: { row },
+        draggable: false,
+        selectable: false,
+      })),
+      ...frames.map((frame): FrameNodeType => ({
+        id: frame.page.path,
+        type: "frame",
+        position: { x: frame.x, y: frame.y },
+        data: { frame },
+        width: frame.w,
+        height: frame.h,
+        draggable: false,
+        selectable: false,
+      })),
+    ],
+    [rows, frames],
+  );
+
+  // What is shown changed (a search, another branch): bring it all into view.
+  const shape = `${library.branch}\n${query}`;
+  useEffect(() => {
+    const timer = setTimeout(
+      () => void flow.fitView({ padding: 0.1, duration: 0 }),
+      30,
+    );
+    return () => clearTimeout(timer);
+  }, [shape, flow]);
+  useEffect(() => {
+    if (!jump) return;
+    const row = rows.find((each) => each.id === jump.id);
+    if (!row) return;
+    const inRow = frames.filter((frame) => frame.row === row.id);
+    void flow.fitView({
+      nodes: inRow.map((frame) => ({ id: frame.page.path })),
+      padding: 0.18,
+      duration: fitMs(),
+    });
+    // Only when asked: a relayout doesn't move the view.
+  }, [jump]);
+
+  const shown: Shown = {
+    token: library.token,
+    selected,
+    select: setSelected,
+    open: setOpened,
+  };
+  const order = frames.map((frame) => frame.page);
+  const openedIndex = order.findIndex((page) => page.path === opened);
+  const openedPage = openedIndex >= 0 ? order[openedIndex]! : null;
+  return (
+    <ShownContext.Provider value={shown}>
+      <section className="stage library-stage" ref={stage} aria-label="Library">
+        <ReactFlow<LibraryNode>
+          nodes={nodes}
+          nodeTypes={NODE_TYPES}
+          minZoom={0.02}
+          maxZoom={2}
+          panOnScroll
+          onlyRenderVisibleElements
+          nodesDraggable={false}
+          elementsSelectable={false}
+          nodesConnectable={false}
+          selectionKeyCode={null}
+          multiSelectionKeyCode={null}
+          deleteKeyCode={null}
+          zoomOnDoubleClick={false}
+          onPaneClick={() => setSelected(null)}
+          attributionPosition="bottom-right"
+        >
+          <InvZoom stage={stage} />
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={24}
+            size={1.4}
+            color="#c4c9d1"
+          />
+          <Controls
+            position="bottom-left"
+            showInteractive={false}
+            fitViewOptions={{ padding: 0.1, duration: fitMs() }}
+          />
+          <MiniMap<LibraryNode>
+            position="top-right"
+            style={{ width: 150, height: 100 }}
+            pannable
+            zoomable
+            ariaLabel="Library overview"
+            nodeColor={(node) =>
+              node.type === "row" ? "transparent" : "#d9dee6"
+            }
+            nodeStrokeColor={(node) =>
+              node.type === "row" ? "transparent" : "#b7bec9"
+            }
+            nodeBorderRadius={2}
+            maskColor="rgb(238 240 243 / 0.72)"
+          />
+          <Panel position="bottom-center" className="toolbar-panel">
+            <div className="toolbar" role="toolbar" aria-label="Library tools">
+              <button
+                type="button"
+                className="tool"
+                onClick={() =>
+                  void flow.fitView({ padding: 0.1, duration: fitMs() })
+                }
+                title="Fit all"
+              >
+                <FitIcon />
+                <span className="tool-text">Fit all</span>
+              </button>
+              <ZoomReadout />
+            </div>
+          </Panel>
+        </ReactFlow>
+        {!pages.length && (
+          <div className="library-none">
+            {library.pages.length ? "No mockups match" : "No mockups yet"}
+          </div>
+        )}
+      </section>
+      {openedPage && (
+        <Opened
+          library={library}
+          page={openedPage}
+          position={`${openedIndex + 1} of ${order.length}`}
+          onClose={() => setOpened(null)}
+          onStep={(by) => {
+            const next =
+              order[(openedIndex + by + order.length) % order.length]!;
+            setOpened(next.path);
+            setSelected(next.path);
+          }}
+        />
+      )}
+    </ShownContext.Provider>
+  );
+}
+
+/** `/library/<project>`: every mockup of one branch, on one canvas. */
+export function Library() {
+  const projectId = location.pathname.split("/")[2] ?? "";
+  const [branch, setBranch] = useState(
+    () => new URLSearchParams(location.search).get("branch") ?? "",
+  );
+  const [library, setLibrary] = useState<LibraryView | null>(null);
+  const [gone, setGone] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [query, setQuery] = useState("");
+  const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
+  useLibraryPing((changed) => {
+    if (!changed || changed === projectId) setVersion((value) => value + 1);
+  });
+  useEffect(() => {
+    let current = true;
+    const search = branch ? `?branch=${encodeURIComponent(branch)}` : "";
+    void fetch(`/api/browser/library/${encodeURIComponent(projectId)}${search}`)
+      .then(async (response) => {
+        if (!current) return;
+        if (response.status === 404) return setGone(true);
+        if (!response.ok) return;
+        setGone(false);
+        setLibrary((await response.json()) as LibraryView);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [projectId, branch, version]);
+  useEffect(() => {
+    if (library) document.title = `${library.project.name} library`;
+  }, [library]);
+
+  const rows = useMemo(
+    () => (library ? layoutLibrary(library.pages).rows : []),
+    [library],
+  );
+  const pickBranch = (next: string) => {
+    setBranch(next);
+    history.replaceState(null, "", `?branch=${encodeURIComponent(next)}`);
+  };
+  return (
+    <div className="library-page">
+      <header className="library-bar">
+        <a href="/library" className="top-bar-brand" aria-label="Libraries">
+          <Logo />
+        </a>
+        {library && (
+          <>
+            <span className="library-project">
+              <ProjectChip project={{ ...library.project, key: "" }} />
+              <b>{library.project.name}</b>
+            </span>
+            <label className="library-field">
+              <span className="sr-only">Branch</span>
+              <select
+                value={library.branch}
+                onChange={(event) => pickBranch(event.target.value)}
+              >
+                {library.branches.map((each) => (
+                  <option key={each.branch} value={each.branch}>
+                    {each.branch}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="library-field">
+              <span className="sr-only">Go to a folder</span>
+              <select
+                value=""
+                onChange={(event) =>
+                  event.target.value &&
+                  setJump({ id: event.target.value, n: (jump?.n ?? 0) + 1 })
+                }
+              >
+                <option value="">Go to…</option>
+                {rows.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.title} ({row.count})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="library-field library-search">
+              <span className="sr-only">Search mockups</span>
+              <input
+                type="search"
+                placeholder="Search mockups"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <span className="spacer" />
+            <span className="library-meta">
+              {count(library.pages.length)} · sent{" "}
+              {relativeTime(library.syncedAt)}
+            </span>
+          </>
+        )}
+        {!library && <span className="spacer" />}
+        <Account />
+      </header>
+      {library ? (
+        <ReactFlowProvider>
+          <LibraryCanvas library={library} query={query} jump={jump} />
+        </ReactFlowProvider>
+      ) : (
+        <div className="library-none standalone">
+          {gone ? "This library isn't here" : "Loading…"}
+        </div>
+      )}
+    </div>
+  );
+}
