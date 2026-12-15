@@ -13,6 +13,8 @@ import {
   type ReactFlowState,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { CopyButton } from "./Copy.js";
+import { shootFrame } from "./frames.js";
 import {
   createContext,
   useCallback,
@@ -328,6 +330,7 @@ function Opened({
   const [size, setSize] = useState<"own" | Device>("own");
   const [copied, setCopied] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   useLayoutEffect(() => {
     const element = body.current;
@@ -396,6 +399,15 @@ function Opened({
             </button>
           ))}
         </div>
+        <CopyButton
+          name={page.title}
+          picture={() => {
+            const win = frame.current?.contentWindow;
+            return win
+              ? shootFrame(win)
+              : Promise.reject(new Error("Not loaded"));
+          }}
+        />
         <button
           type="button"
           className="pbtn"
@@ -439,6 +451,7 @@ function Opened({
             style={{ width: width * scale, height: height * scale }}
           >
             <iframe
+              ref={frame}
               key={`${library.syncId}:${page.path}`}
               title={page.title}
               // The server's CSP sandboxes it too; this holds if a proxy drops the header.

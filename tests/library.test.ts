@@ -355,7 +355,9 @@ describe("the library's routes", () => {
       headers: { "sec-fetch-dest": "iframe" },
     });
     expect(framed.statusCode).toBe(200);
-    expect(framed.body).toBe(page);
+    // The stored page, with the script that answers Copy picture ahead of it.
+    expect(framed.body.endsWith(page)).toBe(true);
+    expect(framed.body).toContain("kim-shot");
     expect(framed.headers["content-security-policy"]).toContain(
       "sandbox allow-scripts",
     );

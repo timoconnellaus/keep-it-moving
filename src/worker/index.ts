@@ -29,6 +29,7 @@ import {
 import type { Env } from "./env.js";
 import { LIBRARY_FILES_PATH } from "../shared/library.js";
 import { libraryOwner, recordLibrary } from "./library.js";
+import { proxiedPicture } from "./pictures.js";
 import { ttlCache } from "./cache.js";
 import { pubkeys, trackAccountKey } from "./directory.js";
 import { hubFor } from "./hubs.js";
@@ -380,6 +381,8 @@ const site: ExportedHandler<Env> = {
         user.name ?? user.email,
         forwardable(request),
       );
+    if (url.pathname === "/api/browser/picture" && request.method === "GET")
+      return proxiedPicture(request);
     // A library may be in a linked account's workspace: they are one person.
     if (request.method === "GET" && LIBRARY_API.test(url.pathname))
       return linkedLibraries(request, env, user.email);

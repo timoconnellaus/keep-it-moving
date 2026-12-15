@@ -2349,7 +2349,8 @@ async function screenshotArtifact(
   const fullPage = args.includes("--full-page");
   const name = `${artifact.id.replace(/[^A-Za-z0-9_-]+/g, "-")}-r${artifact.revision}-${width}${fullPage ? "-full" : ""}`;
   const folder = join(tmpdir(), "kim-screenshots");
-  const design = artifact.content.includes(DESIGN_VIEWER_PATH);
+  // The viewer's own script: every page names the path, for Copy picture.
+  const design = artifact.content.includes(`${DESIGN_VIEWER_PATH}viewer.js`);
   let shot: { png: Buffer; height: number };
   try {
     shot = await renderScreenshot({

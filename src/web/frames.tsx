@@ -150,6 +150,100 @@ function listen() {
     }
     if (data.type === "kim-key" && data.key === "Escape")
       escapes.forEach((escape) => escape());
+    const shot = typeof data.req === "string" ? shots.get(data.req) : null;
+    if (!shot || shot.win !== event.source) return;
+    const said = data as {
+      blob?: unknown;
+      error?: unknown;
+      id?: unknown;
+      url?: unknown;
+    };
+    if (data.type === "kim-shot-done") {
+      shots.delete(data.req as string);
+      if (said.blob instanceof Blob) shot.resolve(said.blob);
+      else shot.reject(new Error(String(said.error ?? "No picture")));
+    }
+    if (data.type === "kim-shot-fetch" && typeof said.url === "string")
+      void outside(shot, said.url).then((found) =>
+        shot.win.postMessage(
+          { type: "kim-shot-fetched", id: said.id, data: found },
+          "*",
+        ),
+      );
+  });
+}
+
+interface Shot {
+  win: Window;
+  /** How many pictures it may still ask this page to fetch for it. */
+  fetches: number;
+  resolve(blob: Blob): void;
+  reject(error: Error): void;
+}
+const shots = new Map<string, Shot>();
+
+/**
+ * A picture or font the frame can't read itself (its host sends no CORS
+ * header), fetched through the Worker as a data URL. False when it isn't
+ * one, or the viewer isn't signed in.
+ */
+async function outside(shot: Shot, url: string): Promise<string | false> {
+  if (!/^https:/i.test(url) || shot.fetches-- <= 0) return false;
+  try {
+    const response = await fetch(
+      `/api/browser/picture?url=${encodeURIComponent(url)}`,
+    );
+    if (!response.ok) return false;
+    const blob = await response.blob();
+    return await new Promise<string | false>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => resolve(false);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The whole page inside an html frame as a PNG, at the width it is shown
+ * at. Rejects when the frame doesn't answer, such as a page served before
+ * Copy picture existed.
+ */
+export function shootFrame(win: Window): Promise<Blob> {
+  listen();
+  const req = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    shots.set(req, { win, fetches: 80, resolve, reject });
+    win.postMessage({ type: "kim-shot", req }, "*");
+    setTimeout(() => {
+      if (shots.delete(req)) reject(new Error("The page didn't answer"));
+    }, 45_000);
+  });
+}
+
+/** An SVG diagram as a PNG, twice its size so it stays sharp. */
+export function svgPicture(svg: string): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const scale = Math.min(2, 8_000 / Math.max(image.width, image.height, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) return reject(new Error("No canvas"));
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error("No picture"))),
+        "image/png",
+      );
+    };
+    image.onerror = () => reject(new Error("The diagram didn't draw"));
+    image.src = svgImageUrl(svg);
   });
 }
 const clamp = (value: number) =>

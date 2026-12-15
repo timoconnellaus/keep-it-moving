@@ -13,7 +13,11 @@ import {
   type LibrarySummary,
   type LibraryView,
 } from "../shared/library.js";
-import { ARTIFACT_VIEW_HEADERS, opensAsPage } from "./artifactView.js";
+import {
+  ARTIFACT_VIEW_HEADERS,
+  opensAsPage,
+  withShot,
+} from "./artifactView.js";
 import { newLinkToken } from "./embeds.js";
 import { first, type Sql } from "./sql.js";
 import type { InterviewStore } from "./store.js";
@@ -424,10 +428,15 @@ export function libraryRoutes(
     const hash = type ? library.hashAt(token, syncId, path) : null;
     const body = hash ? library.file(hash) : null;
     if (!type || !body) return c.text("Not found", 404);
-    return new Response(body as Uint8Array<ArrayBuffer>, {
+    const page = isPage(path);
+    // A page answers Copy picture; every other file goes out as stored.
+    const served = page
+      ? withShot(new TextDecoder().decode(body))
+      : (body as Uint8Array<ArrayBuffer>);
+    return new Response(served, {
       headers: {
         ...FILE_HEADERS,
-        ...(isPage(path) ? ARTIFACT_VIEW_HEADERS : {}),
+        ...(page ? ARTIFACT_VIEW_HEADERS : {}),
         "content-type": type,
         "cache-control": "private, max-age=31536000, immutable",
       },
