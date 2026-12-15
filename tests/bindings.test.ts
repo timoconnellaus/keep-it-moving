@@ -5,9 +5,16 @@ import {
   answerValues,
   artifactValues,
   declaresControl,
+  misplacedAttribute,
   missingControls,
+  questionStates,
+  sameLookingStates,
+  sameValueOptions,
+  splitChoice,
+  unansweredValues,
   type ControlValues,
 } from "../src/shared/bindings.js";
+import { checkBinding, controlFaults } from "../src/shared/questions.js";
 import type { QuestionView } from "../src/shared/schema.js";
 
 const question = (overrides: Partial<QuestionView>): QuestionView => ({
@@ -220,5 +227,216 @@ describe("the applier", () => {
     expect(links).toEqual([
       "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap",
     ]);
+  });
+});
+
+describe("controls that would change nothing the user sees", () => {
+  const page = (root: string, body: string, css: string) =>
+    `<!doctype html><html lang="en"${root}><head><style>${css}</style></head><body${body}><a class="cta">Join</a></body></html>`;
+
+  it("names the element, other than <html>, that carries a control's attribute", () => {
+    expect(
+      misplacedAttribute(page("", ' data-kim-goal="waitlist"', ""), "@goal"),
+    ).toBe("body");
+    expect(
+      misplacedAttribute(page(' data-kim-goal="waitlist"', "", ""), "@goal"),
+    ).toBeNull();
+    // A selector in the page's styles or a script is not an element.
+    expect(
+      misplacedAttribute(
+        page("", "", '[data-kim-goal="call"] .cta{color:red}') +
+          `<script>const html = '<div data-kim-goal="x">';</script>`,
+        "@goal",
+      ),
+    ).toBeNull();
+    // Text slots sit on the elements they fill.
+    expect(
+      misplacedAttribute(
+        '<html><body><h1 data-kim-text="headline">Hi</h1></body></html>',
+        "#headline",
+      ),
+    ).toBeNull();
+  });
+
+  it("finds values no rule answers, past the one the page stands as", () => {
+    const css = '[data-kim-voice="bars"] .orb{display:none}';
+    const html = page(' data-kim-voice="orb"', "", css);
+    // "orb" is the page as it stands, though only the default names it.
+    expect(unansweredValues(html, "@voice", ["orb", "bars"])).toEqual([]);
+    // "ring" has no rule either, so it would look like "orb".
+    expect(unansweredValues(html, "@voice", ["orb", "bars", "ring"])).toEqual([
+      "orb",
+      "ring",
+    ]);
+    expect(unansweredValues(html, "--accent", ["red", "blue"])).toEqual([]);
+  });
+
+  it("trusts a page whose script or presence selector reads the attribute", () => {
+    for (const reader of [
+      "<script>const v = document.documentElement.dataset.kimNavStyle;</script>",
+      `<script>root.getAttribute("data-kim-nav-style")</script>`,
+      "<style>[data-kim-nav-style] .side{display:none}</style>",
+    ])
+      expect(
+        unansweredValues(
+          `<html><head>${reader}</head><body></body></html>`,
+          "@nav-style",
+          ["top", "side"],
+        ),
+      ).toEqual([]);
+  });
+
+  it("pairs options that set the same values", () => {
+    expect(
+      sameValueOptions({
+        Colour: { "@photo": "colour" },
+        Mono: { "@photo": "mono" },
+        "By kind": { "@photo": "mono" },
+        Unset: {},
+        "Also unset": {},
+      }),
+    ).toEqual([["Mono", "By kind"]]);
+    expect(
+      sameValueOptions({
+        A: { "@a": "1", "--b": "2" },
+        B: { "--b": "2", "@a": "1" },
+      }),
+    ).toEqual([["A", "B"]]);
+  });
+
+  it("says each fault in words an agent can act on", () => {
+    const options = {
+      optionValues: {
+        Waitlist: { "@goal": "waitlist" },
+        Install: { "@goal": "install" },
+        Call: { "@goal": "call" },
+      },
+      control: null,
+    };
+    const css = '[data-kim-goal="call"] .cta{}';
+    expect(
+      controlFaults(
+        "Site",
+        page("", ' data-kim-goal="waitlist"', css),
+        options,
+      ),
+    ).toEqual([expect.stringContaining("has data-kim-goal on <body>")]);
+    expect(
+      controlFaults(
+        "Site",
+        page(' data-kim-goal="waitlist"', "", css),
+        options,
+      ),
+    ).toEqual([
+      expect.stringContaining("answers none of @goal=waitlist, @goal=install"),
+    ]);
+  });
+
+  it("refuses a binding with a fault, and one whose options set the same values", () => {
+    const artifact = (content: string) => () => ({
+      id: "a",
+      title: "Site",
+      format: "html" as const,
+      content,
+    });
+    const bound = {
+      type: "single-choice" as const,
+      options: ["Waitlist", "Call"],
+      artifactId: "a",
+      optionValues: {
+        Waitlist: { "@goal": "waitlist" },
+        Call: { "@goal": "call" },
+      },
+      control: null,
+      unit: null,
+      min: null,
+      max: null,
+    };
+    const good = page(
+      ' data-kim-goal="waitlist"',
+      "",
+      '[data-kim-goal="call"] .cta{color:red}',
+    );
+    expect(() => checkBinding(artifact(good), bound)).not.toThrow();
+    expect(() =>
+      checkBinding(artifact(page("", ' data-kim-goal="waitlist"', "")), bound),
+    ).toThrow("on <body>");
+    expect(() =>
+      checkBinding(artifact(good), {
+        ...bound,
+        optionValues: {
+          Waitlist: { "@goal": "call" },
+          Call: { "@goal": "call" },
+        },
+      }),
+    ).toThrow('Options "Waitlist" and "Call" set the same values');
+  });
+
+  it("lists the states to draw: each option, or a number's two ends", () => {
+    expect(
+      questionStates(
+        question({
+          options: ["Top", "Side", "As it is"],
+          optionValues: { Top: { "@nav": "top" }, Side: { "@nav": "side" } },
+        }),
+      ),
+    ).toEqual([
+      { label: "Top", values: { "@nav": "top" } },
+      { label: "Side", values: { "@nav": "side" } },
+      { label: "As it is", values: {} },
+    ]);
+    expect(
+      questionStates(
+        question({
+          type: "number",
+          control: "--radius",
+          unit: "px",
+          min: 0,
+          max: 24,
+        }),
+      ),
+    ).toEqual([
+      { label: "0", values: { "--radius": "0px" } },
+      { label: "24", values: { "--radius": "24px" } },
+    ]);
+    expect(
+      questionStates(question({ type: "text", control: "#headline" })),
+    ).toEqual([]);
+  });
+
+  it("groups the states whose pictures came out the same", () => {
+    expect(
+      sameLookingStates(
+        [
+          { label: "Orb", picture: "x" },
+          { label: "Bars", picture: "x" },
+          { label: "Ring", picture: "y" },
+        ],
+        (a, b) => a === b,
+      ),
+    ).toEqual([["Orb", "Bars"]]);
+  });
+
+  it("finds the choice between artifacts a bound artifact is one option of", () => {
+    const accent = question({
+      id: "accent",
+      artifactId: "magazine",
+      options: ["Red", "Green"],
+      optionValues: { Red: { "--accent": "red" } },
+    });
+    const layout = question({
+      id: "layout",
+      artifactId: null,
+      options: ["Magazine", "Finder"],
+      optionArtifacts: { Magazine: "magazine", Finder: "finder" },
+    });
+    expect(splitChoice([layout, accent], accent)).toBe(layout);
+    expect(splitChoice([accent], accent)).toBeNull();
+    expect(
+      splitChoice(
+        [{ ...layout, optionArtifacts: { Magazine: "magazine" } }, accent],
+        accent,
+      ),
+    ).toBeNull();
   });
 });

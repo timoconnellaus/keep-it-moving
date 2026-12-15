@@ -544,6 +544,14 @@ Creating or updating a question checks that the artifact is html and declares ev
 
 From the CLI: `--set 'Fraunces=--font-display=Fraunces, serif'` (repeat it), or `--bind --radius --unit px --min 0 --max 24` for a number.
 
+A binding is refused when its answers could not show (`controlFaults` and `sameValueOptions` in `src/shared`):
+
+- an `@name` attribute written on an element other than `<html>`. Answers set it on the root only, so the other one stays and both states apply;
+- two or more values of an `@name` control that no selector names and no script reads, which would look the same;
+- two options that set exactly the same values.
+
+The same faults come back as `warnings` when `artifact update` introduces them. After saving a bound question, the CLI also draws the artifact once per option in a browser on this machine (`renderStates` in `src/render.ts`, animations stilled) and adds `preview` to the response: the pictures' files, and a warning for options whose pictures are identical, or when the artifact is one option of another question's `optionArtifacts`. `--no-preview` skips it; with no browser it says so and carries on.
+
 The view URL serves the artifact with a small script in its head (`APPLIER_SOURCE` in `src/server/artifactView.ts`). The script applies the values of saved answers before first paint (text slots holding plain text are filled on the server), so a reload, thumbnails and later questions show the decided state. It then follows `{ type: "kim-set", values }` messages, accepted only from the framing page. Each message carries the whole state, and a control it leaves out returns to the artifact's own value. In the page, hovering or focusing an option previews it in the artifact's frames and preview, choosing keeps the preview until it's saved or cancelled, and sliders and text update them as the user drags or types. Option cards show a thumbnail with each option applied, and **Compare side by side** adds a row of copies of the artifact to the canvas, one per option, each with a "Use …" button; hiding the comparison removes them. The same script answers comment picks, draws pins and passes Esc up (`COMMENTS_SOURCE`). Previews never leave the browser. When a variable whose name contains `font` is set to a family that isn't a system font, the script loads it from Google Fonts. The CSP sandbox has no fetch directives, so `fonts.googleapis.com` and `fonts.gstatic.com` load. Bound answers in the agent's batch carry `applied: { artifactId, values }`.
 
 ## Embedding in Multica and other trackers

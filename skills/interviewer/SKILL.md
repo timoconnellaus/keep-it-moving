@@ -109,6 +109,15 @@ kim artifact show <session-id> <artifact-id>     # put it on screen
 
 - **Controls inside one mockup:** for fonts, colours, spacing, copy and small variants, let answers change one mockup live instead of drawing a mockup per option. Keep separate artifacts with `optionArtifacts` for different layouts. Mark what can change in the HTML: a CSS variable (`--accent`, used through `var(--accent)`), a variant attribute (`@nav` is `data-kim-nav`, styled with `[data-kim-nav="top"] …`), or a text slot (`#headline` is `data-kim-text="headline"` on an element holding only text). Point the question's `artifactId` at the mockup. A choice maps options to values with `optionValues` (or `--set '<option>=<control>=<value>'`, repeated). A number sets one variable with a unit and needs `min` and `max` (`--bind --radius --unit px --min 0 --max 24`), and shows a slider. A text question sets one slot (`--bind '#headline'`). Hovering an option previews it in the mockup, a font variable set to a Google Fonts family loads it, and a saved answer stays applied when the mockup is viewed again. Each bound answer in a batch carries `applied: { artifactId, values }`: write those values into the mockup's defaults when you next revise it. An undeclared control is rejected; an `artifact update` that drops one returns `warnings`.
 
+  For a choice between variants of structure (a sidebar or a top bar, rows or counts), every option needs a state the user can see:
+  - Keep every variant's markup in the page and switch it with CSS on the root attribute: `[data-kim-nav="top"] .sidebar { display: none }`. Don't switch it with a script that runs once, or with buttons of the mockup's own: the question is the switch.
+  - Write the default on `<html>` (`<html data-kim-nav="side">`), never on `<body>` or a wrapper. Answers set the attribute on `<html>` only, so a default anywhere else stays and both variants show.
+  - Give each option its own value and its own rule. Two options with the same values, or two values with no rule, are refused. When you add an option during the interview, add its state to the mockup first.
+  - What changes must be on screen as the mockup loads, not behind a click (an open panel, a second step). Draw that state as the mockup's starting state, or as a mockup of its own.
+  - Don't put a control on a mockup that is one option of another question's `optionArtifacts`: it previews on that mockup alone. Ask it once the choice is made.
+
+  `question add` and `question update` answer with `preview`: a picture of the mockup for each option (`states`, each a PNG file) and `warnings` when two options drew the same picture. Open the files and look at every state before the user does. Fix a warning by updating the mockup, then update the question to draw it again.
+
   ```sh
   kim question add <session-id> --prompt "Display font?" --type single-choice --artifact <id> \
     --option Inter --option Fraunces --default Inter \

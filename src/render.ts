@@ -252,6 +252,68 @@ export function renderScreenshot(
   return inBrowser(input, browser, (send) => capture(send, input));
 }
 
+/** Sets the page's controls as its frame does, then lets it settle. */
+const applyState = (values: Record<string, string>) => `(async () => {
+  window.postMessage({ type: "kim-set", values: ${JSON.stringify(values).replace(/</g, "\\u003c")} }, "*");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  if (document.fonts) await document.fonts.ready;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  return Math.ceil(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+})()`;
+
+/**
+ * One picture of the page for each state of its controls, in one browser:
+ * the page as its frame serves it (so it carries the script that applies
+ * `kim-set`), each state the whole set of values, as tall as the page so a
+ * change below the fold shows.
+ */
+export function renderStates(
+  input: Omit<RenderInput, "fullPage">,
+  states: Array<Record<string, string>>,
+  browser = findBrowser(),
+): Promise<Array<{ png: Buffer; height: number }>> {
+  return inBrowser({ ...input, fullPage: true }, browser, async (send) => {
+    await send("Runtime.evaluate", {
+      expression: SETTLE_AND_MEASURE,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    // Still pictures: a running animation would make two states that are
+    // the same look different, by the moment each was taken.
+    await send("Runtime.evaluate", {
+      expression: `(() => {
+        const still = document.createElement("style");
+        still.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}";
+        (document.head || document.documentElement).appendChild(still);
+      })()`,
+    });
+    const shots: Array<{ png: Buffer; height: number }> = [];
+    for (const values of states) {
+      const measured = (await send("Runtime.evaluate", {
+        expression: applyState(values),
+        awaitPromise: true,
+        returnByValue: true,
+      })) as { result?: { value?: unknown } };
+      const full = Number(measured.result?.value);
+      const height = Number.isFinite(full)
+        ? Math.min(Math.max(input.height, full), MAX_HEIGHT)
+        : input.height;
+      await send("Emulation.setDeviceMetricsOverride", {
+        width: input.width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      const { data } = (await send("Page.captureScreenshot", {
+        format: "png",
+      })) as { data: string };
+      shots.push({ png: Buffer.from(data, "base64"), height });
+    }
+    return shots;
+  });
+}
+
 /** The DevTools protocol, for one page. */
 type Send = (
   method: string,

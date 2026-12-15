@@ -3,9 +3,12 @@ import {
   boundControls,
   controlKind,
   isBound,
+  misplacedAttribute,
   missingControls,
+  sameValueOptions,
   savedValues,
   type ControlValues,
+  unansweredValues,
 } from "./bindings.js";
 import type { ArtifactFormat, QuestionView } from "./schema.js";
 
@@ -28,6 +31,42 @@ export type FindArtifact = (id: string) => ArtifactRef | undefined;
 
 export const undeclared = (title: string, missing: string[]) =>
   `artifact "${title}" doesn't declare ${missing.join(", ")}. Define a variable (--accent: …), use data-kim-nav for @nav, or mark an element data-kim-text="headline" for #headline`;
+
+/**
+ * What stops a bound question's answers from showing in its artifact, though
+ * every control is declared: an attribute written on an element the answers
+ * never reach, or values nothing in the page answers.
+ */
+export function controlFaults(
+  title: string,
+  html: string,
+  question: {
+    optionValues: Record<string, Record<string, string>>;
+    control: string | null;
+  },
+): string[] {
+  const faults: string[] = [];
+  for (const control of boundControls(question)) {
+    const tag = misplacedAttribute(html, control);
+    const attribute = `data-kim-${control.slice(1)}`;
+    if (tag)
+      faults.push(
+        `artifact "${title}" has ${attribute} on <${tag}>. An answer sets it on <html> only, so the one on <${tag}> stays and both states show: write the default on <html>`,
+      );
+    const unanswered = unansweredValues(
+      html,
+      control,
+      Object.values(question.optionValues).flatMap((values) =>
+        control in values ? [values[control]!] : [],
+      ),
+    );
+    if (unanswered.length)
+      faults.push(
+        `artifact "${title}" answers none of ${unanswered.map((value) => `${control}=${value}`).join(", ")}, so those options look the same. Give each a rule such as [${attribute}="${unanswered[0]}"] …, and keep every state's markup in the page`,
+      );
+  }
+  return faults;
+}
 
 export function checkLinks(
   find: FindArtifact,
@@ -102,6 +141,11 @@ export function checkBinding(
           throw new Error(
             `optionValues names "${label}", which is not an option`,
           );
+    const [same] = sealed ? [] : sameValueOptions(question.optionValues);
+    if (same)
+      throw new Error(
+        `Options "${same[0]}" and "${same[1]}" set the same values, so they show the same thing. Give each its own state in the artifact, or leave one unset`,
+      );
   } else {
     if (Object.keys(question.optionValues).length)
       throw new Error("optionValues is for choice questions");
@@ -127,6 +171,8 @@ export function checkBinding(
   if (sealed || artifact.content === undefined) return;
   const missing = missingControls(artifact.content, controls);
   if (missing.length) throw new Error(undeclared(artifact.title, missing));
+  const [fault] = controlFaults(artifact.title, artifact.content, question);
+  if (fault) throw new Error(fault);
 }
 
 /** Bound questions an edited artifact no longer serves, as warnings. */
@@ -148,9 +194,10 @@ export function bindingWarnings(
         artifact.content,
         boundControls(question),
       );
-      return missing.length
-        ? [`${where}: ${undeclared(artifact.title, missing)}`]
-        : [];
+      return [
+        ...(missing.length ? [undeclared(artifact.title, missing)] : []),
+        ...controlFaults(artifact.title, artifact.content, question),
+      ].map((fault) => `${where}: ${fault}`);
     });
 }
 
