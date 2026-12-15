@@ -1,0 +1,112 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { chromium, expect, test } from "@playwright/test";
+import { CLI, kimEnv } from "./helpers.js";
+
+// A project's library: the agent sends a repo's mockups with `kim library`, and the person finds
+// every one on a canvas, a row per folder, drawn as a picture; opens one as the live page, with the
+// stylesheet the mockups share; and sees a change arrive when the agent sends again.
+test("a project's library", async ({ page }) => {
+  const repo = mkdtempSync(join(tmpdir(), "kim-library-e2e-"));
+  const write = (path: string, content: string) => {
+    const file = join(repo, ".kim", path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  };
+  const mockup = (title: string, words: string, head = "") =>
+    `<!doctype html><html><head><title>${title}</title>${head}<link rel="stylesheet" href="../shared/app.css"></head><body><h1>${words}</h1></body></html>`;
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+  write("mockups/shared/app.css", "h1 { color: rgb(200, 0, 0); margin: 40px }");
+  write(
+    "mockups/gym/book-a-class.html",
+    mockup(
+      "Book a class",
+      "Pick a time",
+      '<meta name="kim-frame" content="phone">',
+    ),
+  );
+  write("mockups/gym/timetable.html", mockup("Timetable", "This week"));
+  // The CLI draws each page's picture in a browser on this machine: the one the tests run in.
+  // A CI runner doesn't let Chrome set up its own sandbox, so there it starts without one.
+  const browser = join(repo, "browser.sh");
+  writeFileSync(
+    browser,
+    `#!/bin/sh\nexec "${chromium.executablePath()}"${process.env.CI ? " --no-sandbox" : ""} "$@"\n`,
+    { mode: 0o755 },
+  );
+  const library = (...args: string[]) =>
+    JSON.parse(
+      execFileSync("node", [CLI, "library", "--project", "E2E", ...args], {
+        env: { ...kimEnv(), KIM_BROWSER: browser },
+        cwd: repo,
+        encoding: "utf8",
+      }),
+    );
+
+  const sent = library();
+  expect(sent).toMatchObject({ files: 3, pages: 2, sent: 3, drawn: 2 });
+  expect(sent.undrawn).toEqual([]);
+  expect(sent.missing).toEqual([]);
+
+  await test.step("every mockup is on the canvas, in its folder's row", async () => {
+    await page.goto(new URL(sent.url).pathname + new URL(sent.url).search);
+    await expect(page.locator(".row-label b")).toHaveText(["Gym"]);
+    await expect(page.locator(".frame-name")).toHaveText([
+      "Book a class",
+      "Timetable",
+    ]);
+    const pictures = page.locator(".library-frame img");
+    await expect(pictures).toHaveCount(2);
+    for (const picture of await pictures.all())
+      await expect
+        .poll(() =>
+          picture.evaluate((image: HTMLImageElement) => image.naturalWidth),
+        )
+        .toBeGreaterThan(0);
+    // The phone page is drawn at a phone's width.
+    expect(
+      await pictures
+        .first()
+        .evaluate((image: HTMLImageElement) => image.naturalWidth),
+    ).toBe(390);
+  });
+  await test.step("searching narrows it", async () => {
+    await page.getByPlaceholder("Search mockups").fill("timetable");
+    await expect(page.locator(".frame-name")).toHaveText(["Timetable"]);
+    await page.getByPlaceholder("Search mockups").fill("");
+    await expect(page.locator(".frame-name")).toHaveCount(2);
+  });
+
+  await test.step("a mockup opens as the live page, with the shared stylesheet", async () => {
+    await page.getByRole("button", { name: "Open Book a class" }).click();
+    const heading = page
+      .frameLocator('iframe[title="Book a class"]')
+      .getByRole("heading");
+    await expect(heading).toHaveText("Pick a time");
+    await expect(heading).toHaveCSS("color", "rgb(200, 0, 0)");
+    await page.keyboard.press("ArrowRight");
+    await expect(
+      page.frameLocator('iframe[title="Timetable"]').getByRole("heading"),
+    ).toHaveText("This week");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".library-opened")).toHaveCount(0);
+  });
+
+  await test.step("a change arrives when the agent sends again", async () => {
+    write("mockups/gym/timetable.html", mockup("Timetable by day", "Monday"));
+    write("mockups/gym/waitlist.html", mockup("Waitlist", "You're third"));
+    const again = library();
+    // Only the changed page and the new one go up and are drawn.
+    expect(again).toMatchObject({ files: 4, pages: 3, sent: 2, drawn: 2 });
+    await expect(page.locator(".library-meta")).toContainText("3 mockups");
+    // The new page lands past the edge of the view; frames out of view aren't drawn.
+    await page.getByRole("button", { name: "Fit all" }).click();
+    await expect(page.locator(".frame-name")).toHaveText([
+      "Book a class",
+      "Timetable by day",
+      "Waitlist",
+    ]);
+  });
+});

@@ -330,6 +330,7 @@ async function inBrowser<T>(
   work: (send: Send) => Promise<T>,
   opener: (cdp: ReturnType<typeof devtools>) => Promise<Send> = (cdp) =>
     open(cdp, input!),
+  ms = RENDER_MS,
 ): Promise<T> {
   const profile = mkdtempSync(join(tmpdir(), "kim-browser-"));
   const child = spawn(
@@ -384,7 +385,7 @@ async function inBrowser<T>(
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error("The page took too long to render")),
-          RENDER_MS,
+          ms,
         );
       }),
     ]);
@@ -673,5 +674,180 @@ export function renderDesignSvg(
       if (!value?.svg) throw new Error(value?.error ?? "no SVG came back");
       return value.svg;
     },
+  );
+}
+
+/** A library page to draw: its path under .kim/, and the frame it is shown at. */
+export interface PictureJob {
+  path: string;
+  width: number;
+  height: number;
+}
+/** A library page's picture, and what it asked for that kim doesn't have. */
+export interface Picture {
+  jpeg: Buffer;
+  w: number;
+  h: number;
+  missing: string[];
+}
+
+/** A picture is at most this wide; a wider frame is scaled down to it. */
+const PICTURE_WIDTH = 800;
+/** A long page's picture stops here, in the page's own pixels. */
+const PICTURE_MAX_HEIGHT = 6_000;
+/** One page may take this long, load to capture. */
+const PICTURE_MS = 25_000;
+
+const STILL = `(() => {
+  const still = document.createElement("style");
+  still.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}";
+  (document.head || document.documentElement).appendChild(still);
+})()`;
+
+/**
+ * Pictures of many pages in one browser, a few at a time: each page is
+ * served from `files` at its own path, so what it links beside it loads
+ * as it will from the library, and is drawn at its frame's width, as tall
+ * as the page. `done` gets each picture, or why it couldn't be drawn, as
+ * it finishes.
+ */
+export function renderPictures(
+  jobs: PictureJob[],
+  files: (path: string) => Promise<ServedFile | null>,
+  done: (job: PictureJob, result: Picture | Error) => void | Promise<void>,
+  options: { browser?: string; concurrency?: number } = {},
+): Promise<void> {
+  if (!jobs.length) return Promise.resolve();
+  const browser = options.browser ?? findBrowser();
+  let pipe: ReturnType<typeof devtools>;
+  const draw = async (job: PictureJob): Promise<Picture> => {
+    const cdp = pipe;
+    const { targetId } = (await cdp.send("Target.createTarget", {
+      url: "about:blank",
+    })) as { targetId: string };
+    try {
+      const { sessionId } = (await cdp.send("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      })) as { sessionId: string };
+      const send = (method: string, params: Record<string, unknown> = {}) =>
+        cdp.send(method, params, sessionId);
+      const missing: string[] = [];
+      let loaded: () => void;
+      const load = new Promise<void>((resolve) => (loaded = resolve));
+      const fulfill = async (requestId: string, url: string) => {
+        let path = "";
+        try {
+          path = decodeURIComponent(new URL(url).pathname.slice(1));
+        } catch {
+          /* answered as missing */
+        }
+        const file = path ? await files(path).catch(() => null) : null;
+        // The browser asks for a favicon by itself; the page didn't.
+        if (!file && path !== "favicon.ico") missing.push(path || url);
+        const headers = file
+          ? {
+              "content-type": file.type,
+              "access-control-allow-origin": "*",
+              ...(/^text\/html/.test(file.type) ? SANDBOX_HEADERS : {}),
+            }
+          : {};
+        await send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: file ? 200 : 404,
+          responseHeaders: Object.entries(headers).map(([name, value]) => ({
+            name,
+            value,
+          })),
+          body: file ? file.body.toString("base64") : "",
+        });
+      };
+      cdp.on((message) => {
+        if (message.sessionId !== sessionId) return;
+        if (message.method === "Fetch.requestPaused")
+          void fulfill(
+            String(message.params!.requestId),
+            String((message.params!.request as { url: string }).url),
+          ).catch(() => undefined);
+        if (message.method === "Page.loadEventFired") loaded();
+      });
+      const viewport = (height: number) =>
+        send("Emulation.setDeviceMetricsOverride", {
+          width: job.width,
+          height,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+      await viewport(job.height);
+      await send("Fetch.enable", {
+        patterns: [{ urlPattern: `${PAGE_URL}*` }],
+      });
+      await send("Page.enable");
+      await send("Page.navigate", {
+        url: PAGE_URL + job.path.split("/").map(encodeURIComponent).join("/"),
+      });
+      await load;
+      const measured = (await send("Runtime.evaluate", {
+        expression: SETTLE_AND_MEASURE,
+        awaitPromise: true,
+        returnByValue: true,
+      })) as { result?: { value?: unknown } };
+      await send("Runtime.evaluate", { expression: STILL });
+      const full = Number(measured.result?.value);
+      const height = Number.isFinite(full)
+        ? Math.min(Math.max(job.height, full), PICTURE_MAX_HEIGHT)
+        : job.height;
+      if (height !== job.height) await viewport(height);
+      const scale = Math.min(1, PICTURE_WIDTH / job.width);
+      const { data } = (await send("Page.captureScreenshot", {
+        format: "jpeg",
+        quality: 82,
+        clip: { x: 0, y: 0, width: job.width, height, scale },
+      })) as { data: string };
+      return {
+        jpeg: Buffer.from(data, "base64"),
+        w: Math.round(job.width * scale),
+        h: Math.round(height * scale),
+        missing: [...new Set(missing)],
+      };
+    } finally {
+      await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
+    }
+  };
+  const one = async (job: PictureJob) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = await Promise.race([
+      draw(job),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("The page took too long to draw")),
+          PICTURE_MS,
+        );
+      }),
+    ]).catch((error: unknown) =>
+      error instanceof Error ? error : new Error(String(error)),
+    );
+    clearTimeout(timer);
+    await done(job, result);
+  };
+  const workers = Math.max(1, Math.min(options.concurrency ?? 4, jobs.length));
+  return inBrowser(
+    null,
+    browser,
+    async () => {
+      const queue = [...jobs];
+      await Promise.all(
+        Array.from({ length: workers }, async () => {
+          for (let job = queue.shift(); job; job = queue.shift())
+            await one(job);
+        }),
+      );
+    },
+    async (cdp) => {
+      pipe = cdp;
+      return (method, params = {}) => cdp.send(method, params);
+    },
+    // Every page has its own limit; this one only ends a browser that hangs.
+    Math.ceil(jobs.length / workers) * PICTURE_MS + 30_000,
   );
 }

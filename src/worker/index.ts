@@ -27,6 +27,8 @@ import {
   recordEmbed,
 } from "./embeds.js";
 import type { Env } from "./env.js";
+import { LIBRARY_FILES_PATH } from "../shared/library.js";
+import { libraryOwner, recordLibrary } from "./library.js";
 import { ttlCache } from "./cache.js";
 import { pubkeys, trackAccountKey } from "./directory.js";
 import { hubFor } from "./hubs.js";
@@ -209,6 +211,22 @@ const agentApi: ExportedHandler<Env> = {
       const gone = request.method === "POST" ? made.replacedHash : made.hash;
       if (gone && request.method !== "GET") await forgetEmbed(env, gone);
     }
+    // A new library's directory entry, so its files reach this workspace.
+    if (
+      request.method === "POST" &&
+      path === "/api/sessions/library/plan" &&
+      response.ok
+    ) {
+      const made = (await response.clone().json()) as {
+        token?: string;
+        created?: boolean;
+      };
+      if (
+        made.token &&
+        (made.created || !(await libraryOwner(env, made.token)))
+      )
+        await recordLibrary(env, made.token, email);
+    }
     // Remember whose it is, for a link opened from another account.
     if (request.method === "POST" && path === "/api/sessions" && response.ok) {
       const { token } = (await response.clone().json()) as { token?: string };
@@ -262,6 +280,18 @@ const site: ExportedHandler<Env> = {
     // another site can't sign in or keep our cookie.
     const embedded = EMBED_PATH.exec(url.pathname);
     if (embedded) return embed(request, env, embedded[1]!, embedded[2] ?? "");
+    // A library's files: the token in the address is the credential, since
+    // a mockup's sandboxed frame loads what it links with no cookie.
+    const libraryFile = LIBRARY_FILES_PATH.exec(url.pathname);
+    if (libraryFile) {
+      const owner =
+        request.method === "GET"
+          ? await libraryOwner(env, libraryFile[1]!)
+          : null;
+      return owner
+        ? toHub(env, owner, forwardable(request))
+        : new Response("Not found", { status: 404 });
+    }
     if (url.pathname === "/auth/google/start") return googleStart(request, env);
     if (url.pathname === "/auth/google/callback")
       return googleCallback(request, env);
@@ -368,6 +398,8 @@ const site: ExportedHandler<Env> = {
     if (
       url.pathname === "/" ||
       url.pathname === "/cli-key" ||
+      url.pathname === "/library" ||
+      url.pathname.startsWith("/library/") ||
       url.pathname.startsWith("/s/")
     )
       return env.ASSETS.fetch(new Request(new URL("/index.html", url)));
