@@ -1192,6 +1192,52 @@ describe("linked accounts", () => {
     return { ...s, link, linkedTo, assignTo };
   }
 
+  it("shows a linked account's library, and not a stranger's", async () => {
+    const { call, signIn, link, cliToken } = await linking();
+    const work = person("work");
+    const home = person("home");
+    const homeCookie = await signIn(home);
+    // Home's agent sends a library with nothing in it yet.
+    const token = await cliToken(homeCookie);
+    const agent = (path: string, body: unknown) =>
+      call(path, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    const origin = { projectKey: "github.com/acme/shop", branch: "main" };
+    await agent("/api/sessions/library/plan", { origin, hashes: [] });
+    const made = (await (
+      await agent("/api/sessions/library/commit", { origin, entries: [] })
+    ).json()) as { projectId: string };
+    const list = async (cookie: string) =>
+      (
+        (await (await call("/api/browser/library", { cookie })).json()) as {
+          libraries: Array<{ project: { id: string } }>;
+        }
+      ).libraries.map((each) => each.project.id);
+    const one = (cookie: string) =>
+      call(`/api/browser/library/${made.projectId}`, { cookie });
+
+    const workCookie = await signIn(work);
+    expect(await list(workCookie)).toEqual([]);
+    expect((await one(workCookie)).status).toBe(404);
+
+    await link(workCookie, { email: home, email_verified: true });
+    expect(await list(workCookie)).toEqual([made.projectId]);
+    const opened = await one(workCookie);
+    expect(opened.status).toBe(200);
+    expect(((await opened.json()) as { branch: string }).branch).toBe("main");
+    expect(await list(homeCookie)).toEqual([made.projectId]);
+
+    const stranger = await signIn(person("stranger"));
+    expect(await list(stranger)).toEqual([]);
+    expect((await one(stranger)).status).toBe(404);
+  });
+
   it("links a second Google account and stays signed in as the first", async () => {
     const { call, signIn, link, linkedTo, kv } = await linking();
     const work = person("work");

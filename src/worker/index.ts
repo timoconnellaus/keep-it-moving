@@ -380,6 +380,9 @@ const site: ExportedHandler<Env> = {
         user.name ?? user.email,
         forwardable(request),
       );
+    // A library may be in a linked account's workspace: they are one person.
+    if (request.method === "GET" && LIBRARY_API.test(url.pathname))
+      return linkedLibraries(request, env, user.email);
     if (
       url.pathname.startsWith("/api/browser/") ||
       url.pathname.startsWith("/ws/")
@@ -639,6 +642,46 @@ async function withLinked(
     }),
   );
   return Response.json({ ...overview, linkedSessions: theirs.flat() });
+}
+
+/** The libraries' reads: the list, and one project's library. */
+const LIBRARY_API = /^\/api\/browser\/library(\/[^/]+)?$/;
+
+/**
+ * A library read answered from the user's own workspace and every linked
+ * account's: the list is all of theirs together, and one project's library
+ * comes from whichever workspace has it, the user's own first.
+ */
+async function linkedLibraries(
+  request: Request,
+  env: Env,
+  email: string,
+): Promise<Response> {
+  const accounts = await linkedEmails(env, email);
+  const ask = (account: string) =>
+    toHub(env, account, forwardable(request)).catch(() => null);
+  if (new URL(request.url).pathname !== "/api/browser/library") {
+    let last: Response | null = null;
+    for (const account of accounts) {
+      const response = await ask(account);
+      if (response?.ok) return response;
+      last = response ?? last;
+    }
+    return (
+      last ?? Response.json({ error: "Library not found" }, { status: 404 })
+    );
+  }
+  const lists = await Promise.all(
+    accounts.map(async (account) => {
+      const response = await ask(account);
+      if (!response?.ok) return [];
+      const { libraries = [] } = (await response.json()) as {
+        libraries?: unknown[];
+      };
+      return libraries;
+    }),
+  );
+  return Response.json({ libraries: lists.flat() });
 }
 
 /**
