@@ -3542,3 +3542,23 @@ html.previewing-full body {
 .library-row-label span {
   flex: none;
 }
+/* The live page sits over its picture, and shows once it has drawn. Clicks go to the frame, not the page: opening it is how to use it. */
+.library-frame iframe {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-frame iframe {
+    transition: none;
+  }
+}
+.library-frame iframe.loaded {
+  opacity: 1;
+  background: var(--card);
+}
