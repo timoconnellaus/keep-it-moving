@@ -89,6 +89,36 @@ test("the workspace's tabs", async ({ page }) => {
     ]);
   });
 
+  // What is on the clipboard: a picture's size, or the text.
+  const clipboard = () =>
+    page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      if (!item!.types.includes("image/png"))
+        return { text: await navigator.clipboard.readText() };
+      const bitmap = await createImageBitmap(await item!.getType("image/png"));
+      return { width: bitmap.width, height: bitmap.height };
+    });
+  const copy = async (label: string) => {
+    await page.getByRole("button", { name: label }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible({
+      timeout: 30_000,
+    });
+    return clipboard();
+  };
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+  await test.step("An open mockup copies as a picture of the whole page", async () => {
+    await page.getByRole("button", { name: "Preview Layout A" }).click();
+    await expect(
+      page
+        .frameLocator('iframe[title*="interactive preview"]')
+        .getByRole("heading"),
+    ).toHaveText("One column");
+    // The desktop width, at twice the size.
+    expect(await copy("Copy picture")).toMatchObject({ width: 2560 });
+    await page.keyboard.press("Escape");
+  });
+
   await test.step("Diagrams lists the design and the diagram", async () => {
     await tabs.getByRole("tab", { name: /Diagrams/ }).click();
     const list = page.getByRole("navigation", { name: "Designs" });
@@ -98,6 +128,14 @@ test("the workspace's tabs", async ({ page }) => {
     ]);
     await list.getByRole("button", { name: /Rollout/ }).click();
     await expect(panel.locator(".diagram img")).toBeVisible();
+    const diagram = await copy("Copy picture");
+    expect(diagram.width).toBeGreaterThan(300);
+    await list.getByRole("button", { name: /Sign-up flow/ }).click();
+    await expect(panel.locator("iframe")).toBeVisible();
+    // The design's own drawing, not the viewer around it.
+    const design = await copy("Copy picture");
+    expect(design.width).toBeGreaterThan(300);
+    expect(design.height).toBeGreaterThan(300);
   });
 
   await test.step("Document shows the plan", async () => {
@@ -105,5 +143,8 @@ test("the workspace's tabs", async ({ page }) => {
     await expect(
       panel.getByText("Sign up with an email address."),
     ).toBeVisible();
+    expect(await copy("Copy text")).toEqual({
+      text: "## Decisions\n\nSign up with an email address.\n",
+    });
   });
 });

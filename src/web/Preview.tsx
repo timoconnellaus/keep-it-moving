@@ -2,9 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ControlValues } from "../shared/bindings.js";
 import type { ArtifactView, PinView } from "../shared/schema.js";
 import { frameSize } from "./canvasLayout.js";
+import { CopyButton } from "./Copy.js";
 import {
   ArtifactDocument,
   pickIn,
+  shootFrame,
+  svgPicture,
   spotInDocument,
   useFrameSource,
   useFrameValues,
@@ -292,6 +295,7 @@ export function Preview({
   };
 
   const name = title.replace(/ · (Desktop|Mobile|Tablet)$/, "");
+  const svg = artifact.format === "svg" ? artifact.content : undefined;
   return (
     <div
       className={`preview${full ? " full" : ""}${embedded ? " embedded" : ""}`}
@@ -323,6 +327,22 @@ export function Preview({
           </div>
         )}
         {tools}
+        <CopyButton
+          name={name}
+          picture={
+            html
+              ? () => {
+                  const win = frame.ref.current?.contentWindow;
+                  return win
+                    ? shootFrame(win)
+                    : Promise.reject(new Error("Not loaded"));
+                }
+              : svg
+                ? () => svgPicture(svg)
+                : undefined
+          }
+          text={html || svg ? undefined : artifact.content}
+        />
         <button
           type="button"
           className={`pbtn${commenting ? " on" : ""}`}

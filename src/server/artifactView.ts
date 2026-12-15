@@ -203,6 +203,7 @@ export const COMMENTS_SOURCE = `(function (window, options) {
     if (!layer || !layer.isConnected) {
       layer = document.createElement("div");
       layer.setAttribute("aria-hidden", "true");
+      layer.setAttribute("data-kim-layer", "");
       layer.style.cssText = "position:absolute;top:0;left:0;width:0;height:0;z-index:2147483647;pointer-events:none";
       document.documentElement.appendChild(layer);
     }
@@ -402,6 +403,48 @@ export const COMMENTS_SOURCE = `(function (window, options) {
   }, true);
 })`;
 
+/**
+ * Copy picture inside a served page: a function source, run as
+ * `(source)(window)`. Asked `{ type: "kim-shot", req }` by the page framing
+ * it, it loads the capture script (src/design/shot.ts, built beside the
+ * design viewer and readable from a sandboxed frame) and answers
+ * `kim-shot-done` with the page as a PNG, or with what went wrong.
+ */
+export const SHOT_SOURCE = `(function (window) {
+  var loading;
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (event.source !== window.parent || !data || data.type !== "kim-shot") return;
+    function done(answer) {
+      answer.type = "kim-shot-done";
+      answer.req = data.req;
+      window.parent.postMessage(answer, "*");
+    }
+    // The address is a variable so the CLI's packer, which reads the
+    // addresses of dynamic imports as dependencies, doesn't take this one.
+    var address = "/design-viewer/shot.js";
+    loading = loading || import(address);
+    loading
+      .then(function (shot) { return shot.shoot(window, data.req); })
+      .then(function (blob) { done({ blob: blob }); })
+      .catch(function (error) { done({ error: String((error && error.message) || error) }); });
+  });
+})`;
+
+/** `script` in the head, but after a doctype: anything before one means quirks mode. */
+export function intoHead(content: string, script: string): string {
+  const anchor =
+    /<head\b[^>]*>/i.exec(content) ??
+    /<html\b[^>]*>/i.exec(content) ??
+    /^\s*<!doctype[^>]*>/i.exec(content);
+  const at = anchor ? anchor.index + anchor[0].length : 0;
+  return content.slice(0, at) + script + content.slice(at);
+}
+
+/** A library's page as served: the stored file, able to answer Copy picture. */
+export const withShot = (html: string) =>
+  intoHead(html, `<script>${SHOT_SOURCE}(window);</script>`);
+
 const escapeHtml = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unescapeHtml = (text: string) =>
@@ -449,12 +492,6 @@ export function renderArtifact(
     );
   }
   const state = JSON.stringify({ values, originals }).replace(/</g, "\\u003c");
-  const script = `${options.inline ? INLINE_SETUP : ""}<script>${APPLIER_SOURCE}(window, ${state});${COMMENTS_SOURCE}(window);</script>`;
-  // In the head, but after a doctype: anything before one means quirks mode.
-  const anchor =
-    /<head\b[^>]*>/i.exec(content) ??
-    /<html\b[^>]*>/i.exec(content) ??
-    /^\s*<!doctype[^>]*>/i.exec(content);
-  const at = anchor ? anchor.index + anchor[0].length : 0;
-  return content.slice(0, at) + script + content.slice(at);
+  const script = `${options.inline ? INLINE_SETUP : ""}<script>${APPLIER_SOURCE}(window, ${state});${COMMENTS_SOURCE}(window);${SHOT_SOURCE}(window);</script>`;
+  return intoHead(content, script);
 }

@@ -107,6 +107,46 @@ test("a project's library", async ({ page }) => {
         .frameLocator('.library-opened iframe[title="Timetable"]')
         .getByRole("heading"),
     ).toHaveText("This week");
+    // Copy picture: the whole page as a PNG on the clipboard, at twice its width.
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Copy picture" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible({
+      timeout: 30_000,
+    });
+    const copied = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const bitmap = await createImageBitmap(await item!.getType("image/png"));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d")!;
+      context.drawImage(bitmap, 0, 0);
+      // How many different colours it holds: a blank picture has one.
+      const all = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      const colours = new Set<number>();
+      for (let at = 0; at < all.data.length; at += 4)
+        colours.add(
+          (all.data[at]! << 16) | (all.data[at + 1]! << 8) | all.data[at + 2]!,
+        );
+      const png = await canvas.convertToBlob({ type: "image/png" });
+      const bytes = new Uint8Array(await png.arrayBuffer());
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        colours: colours.size,
+        png: btoa(binary),
+      };
+    });
+    // Kept with the run's results, to look at.
+    writeFileSync(
+      test.info().outputPath("copied.png"),
+      Buffer.from(copied.png, "base64"),
+    );
+    expect(copied.width).toBeGreaterThanOrEqual(780);
+    expect(copied.height).toBeGreaterThan(200);
+    expect(copied.colours).toBeGreaterThan(2);
     await page.keyboard.press("Escape");
     await expect(page.locator(".library-opened")).toHaveCount(0);
   });

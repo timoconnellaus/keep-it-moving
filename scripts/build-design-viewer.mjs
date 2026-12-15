@@ -53,7 +53,11 @@ const d2InPage = {
 
 rmSync(outdir, { recursive: true, force: true });
 const result = await build({
-  entryPoints: { viewer: `${root}/src/design/viewer.ts` },
+  entryPoints: {
+    viewer: `${root}/src/design/viewer.ts`,
+    // Copy picture's capture script, loaded by the frames that are asked for one.
+    shot: `${root}/src/design/shot.ts`,
+  },
   outdir,
   bundle: true,
   format: "esm",
