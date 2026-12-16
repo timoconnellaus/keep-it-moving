@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  changedFolders,
   pictureKey,
   scanLibrary,
   syncLibrary,
@@ -11,7 +12,9 @@ import {
 } from "../src/librarySync.js";
 import type { renderPictures } from "../src/render.js";
 import {
+  folderOfGroup,
   groupOf,
+  groupOfFolder,
   isLibraryPath,
   pageMeta,
   type LibraryView,
@@ -118,6 +121,29 @@ describe("what a library holds", () => {
   });
 });
 
+describe("a link to a folder", () => {
+  it("names a folder by its path under mockups, and back", () => {
+    const { id } = groupOf("mockups/gym/programs-changes/bank.html");
+    expect(folderOfGroup(id)).toBe("gym/programs-changes");
+    expect(groupOfFolder("gym/programs-changes")).toBe(id);
+    expect(groupOfFolder("/gym/programs-changes/")).toBe(id);
+    expect(groupOfFolder("design-system")).toBe("design-system");
+  });
+
+  it("links each folder of the pages sent once, in order", () => {
+    const links = changedFolders("https://kim.test/library/p1?branch=main", [
+      "mockups/trade/jobs/a.html",
+      "mockups/gym/b.html",
+      "mockups/gym/c.html",
+      "mockups/gym/shared.css",
+    ]);
+    expect(links.map((link) => link.url)).toEqual([
+      "https://kim.test/library/p1?branch=main&folder=gym",
+      "https://kim.test/library/p1?branch=main&folder=trade%2Fjobs",
+    ]);
+  });
+});
+
 describe("scanning .kim/", () => {
   it("lists the library's files and leaves the rest", () => {
     const { root } = repo({
@@ -207,6 +233,22 @@ describe("syncing", () => {
     const result = await sync(root, kim);
     expect(result).toMatchObject({ sent: 1, drawn: 1 });
     expect(kim.drawn.slice(2)).toEqual(["mockups/gym/pay.html"]);
+    // A link that opens the library on the folder that changed.
+    expect(result.folders).toEqual([
+      {
+        folder: "gym",
+        title: "Gym",
+        url: `${result.url}&folder=gym`,
+      },
+    ]);
+  });
+
+  it("links no folder when no page changed", async () => {
+    const { root, write } = repo(files);
+    const kim = client();
+    await sync(root, kim);
+    write("mockups/shared/app.css", "p{color:blue}");
+    expect((await sync(root, kim)).folders).toBeUndefined();
   });
 
   it("redraws every page when a file they share changes", async () => {

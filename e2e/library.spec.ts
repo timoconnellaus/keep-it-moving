@@ -180,4 +180,32 @@ test("a project's library", async ({ page }) => {
       { timeout: 30_000 },
     );
   });
+
+  await test.step("a link opens the library on one folder", async () => {
+    write(
+      "mockups/trade/jobs/board.html",
+      mockup("Jobs board", "Today's jobs"),
+    );
+    const again = library();
+    // The send names the folder that changed, with a link to it.
+    expect(again.folders).toEqual([
+      expect.objectContaining({ folder: "trade/jobs", title: "Trade / Jobs" }),
+    ]);
+    const link = new URL(again.folders[0].url);
+    await page.goto(link.pathname + link.search);
+    // The view is fitted to that folder: its frame sits in the middle of the canvas.
+    const frame = page.locator(".library-frame", { hasText: "Jobs board" });
+    await expect(frame).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = (await frame.boundingBox())!;
+        const stage = (await page.locator(".library-stage").boundingBox())!;
+        return Math.abs(box.x + box.width / 2 - (stage.x + stage.width / 2));
+      })
+      .toBeLessThan(40);
+    // Going to another folder puts it in the address.
+    await page.getByLabel("Go to a folder").selectOption({ label: "Gym (3)" });
+    await expect(page).toHaveURL(/[?&]folder=gym(&|$)/);
+    await expect(page.locator(".frame-name")).toContainText(["Book a class"]);
+  });
 });

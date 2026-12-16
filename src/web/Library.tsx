@@ -26,6 +26,8 @@ import {
   useState,
 } from "react";
 import {
+  folderOfGroup,
+  groupOfFolder,
   libraryFileUrl,
   libraryPictureUrl,
   type LibrarySummary,
@@ -474,11 +476,14 @@ function LibraryCanvas({
   library,
   query,
   jump,
+  start,
 }: {
   library: LibraryView;
   query: string;
   /** A row to bring into view, and a counter so the same row can be asked twice. */
   jump: { id: string; n: number } | null;
+  /** The row the page was opened on (a link's `?folder=`): shown first, in place of everything. */
+  start: string | null;
 }) {
   const stage = useRef<HTMLElement>(null);
   const flow = useReactFlow<LibraryNode>();
@@ -513,13 +518,28 @@ function LibraryCanvas({
     [rows, frames],
   );
 
-  // What is shown changed (a search, another branch): bring it all into view.
+  // What is shown changed (a search, another branch): bring it all into view;
+  // the first time, the folder a link named, when it has one.
   const shape = `${library.branch}\n${query}`;
+  // Set once the folder a link named has been shown: from then on, fit all.
+  const started = useRef(false);
   useEffect(() => {
-    const timer = setTimeout(
-      () => void flow.fitView({ padding: 0.1, duration: 0 }),
-      30,
-    );
+    const inStart =
+      !started.current && start
+        ? frames.filter((frame) => frame.row === start)
+        : [];
+    const timer = setTimeout(() => {
+      started.current = true;
+      void flow.fitView(
+        inStart.length
+          ? {
+              nodes: inStart.map((frame) => ({ id: frame.page.path })),
+              padding: 0.18,
+              duration: 0,
+            }
+          : { padding: 0.1, duration: 0 },
+      );
+    }, 30);
     return () => clearTimeout(timer);
   }, [shape, flow]);
   useEffect(() => {
@@ -644,6 +664,11 @@ export function Library() {
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState("");
   const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
+  // The folder a link opened on (`?folder=gym/programs`), as its row's id.
+  const [start] = useState(() => {
+    const folder = new URLSearchParams(location.search).get("folder");
+    return folder ? groupOfFolder(folder) : null;
+  });
   useLibraryPing((changed) => {
     if (!changed || changed === projectId) setVersion((value) => value + 1);
   });
@@ -675,6 +700,13 @@ export function Library() {
     setBranch(next);
     history.replaceState(null, "", `?branch=${encodeURIComponent(next)}`);
   };
+  // Going to a folder puts it in the address, so a copied link opens on it.
+  const goTo = (id: string) => {
+    setJump({ id, n: (jump?.n ?? 0) + 1 });
+    const params = new URLSearchParams(location.search);
+    params.set("folder", folderOfGroup(id));
+    history.replaceState(null, "", `?${params.toString()}`);
+  };
   return (
     <div className="library-page">
       <header className="library-bar">
@@ -705,8 +737,7 @@ export function Library() {
               <select
                 value=""
                 onChange={(event) =>
-                  event.target.value &&
-                  setJump({ id: event.target.value, n: (jump?.n ?? 0) + 1 })
+                  event.target.value && goTo(event.target.value)
                 }
               >
                 <option value="">Go to…</option>
@@ -738,7 +769,12 @@ export function Library() {
       </header>
       {library ? (
         <ReactFlowProvider>
-          <LibraryCanvas library={library} query={query} jump={jump} />
+          <LibraryCanvas
+            library={library}
+            query={query}
+            jump={jump}
+            start={start}
+          />
         </ReactFlowProvider>
       ) : (
         <div className="library-none standalone">
