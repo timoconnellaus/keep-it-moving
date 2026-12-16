@@ -219,6 +219,21 @@ export function groupOf(path: string): { id: string; title: string } {
   };
 }
 
+/**
+ * A folder as a library link names it (`?folder=`): its path under
+ * .kim/mockups ("gym/programs"), or "design-system". The other way, the
+ * group a link's folder opens.
+ */
+export function folderOfGroup(id: string): string {
+  return id.startsWith("mockups/") ? id.slice("mockups/".length) : id;
+}
+export function groupOfFolder(folder: string): string {
+  const trimmed = folder.replace(/^\/+|\/+$/g, "");
+  return trimmed === "design-system" || trimmed === "mockups"
+    ? trimmed
+    : `mockups/${trimmed}`;
+}
+
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",

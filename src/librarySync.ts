@@ -10,6 +10,8 @@ import {
   type ServedFile,
 } from "./render.js";
 import {
+  folderOfGroup,
+  groupOf,
   isLibraryPath,
   isPage,
   LIBRARY_LIMITS,
@@ -141,7 +143,29 @@ export interface SyncResult {
   /** What pages asked for that .kim/ doesn't have. */
   missing: Array<{ path: string; asked: string[] }>;
   skipped: Scan["skipped"];
+  /** The folders whose pages changed this time, each with a link that opens on it. */
+  folders?: Array<{ folder: string; title: string; url: string }>;
   note?: string;
+}
+
+/** The folders of the pages just sent, each linked: the library opened on that folder. */
+export function changedFolders(
+  url: string,
+  paths: string[],
+): Array<{ folder: string; title: string; url: string }> {
+  const seen = new Map<string, string>();
+  for (const path of paths.filter(isPage)) {
+    const { id, title } = groupOf(path);
+    if (!seen.has(id)) seen.set(id, title);
+  }
+  return [...seen]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, title]) => {
+      const folder = folderOfGroup(id);
+      const link = new URL(url);
+      link.searchParams.set("folder", folder);
+      return { folder, title, url: link.toString() };
+    });
 }
 
 interface Plan {
@@ -341,6 +365,10 @@ export async function syncLibrary(options: SyncOptions): Promise<SyncResult> {
         reason: options.pictures ? "no browser to draw it" : "--no-pictures",
       });
 
+  const folders = changedFolders(
+    plan.url,
+    toSend.map((file) => file.path),
+  );
   return {
     url: plan.url,
     branch: origin.branch,
@@ -351,6 +379,7 @@ export async function syncLibrary(options: SyncOptions): Promise<SyncResult> {
     undrawn,
     missing,
     skipped,
+    ...(folders.length ? { folders } : {}),
     ...(note ? { note } : {}),
   };
 }
