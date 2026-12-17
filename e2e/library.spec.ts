@@ -181,6 +181,60 @@ test("a project's library", async ({ page }) => {
     );
   });
 
+  await test.step("a mockup's recordings play on a loop", async () => {
+    const recorded = JSON.parse(
+      execFileSync(
+        "node",
+        [CLI, "record", ".kim/mockups/gym/waitlist.html", "--json", "-"],
+        {
+          env: { ...kimEnv(), KIM_BROWSER: browser },
+          cwd: repo,
+          encoding: "utf8",
+          input: JSON.stringify({
+            name: "Join the waitlist",
+            description: "Sees their place in the queue.",
+            steps: [{ hover: "You're third" }],
+          }),
+        },
+      ),
+    );
+    expect(recorded.recorded).toEqual([
+      expect.objectContaining({ id: "join-the-waitlist" }),
+    ]);
+    expect(library()).toMatchObject({ sent: 0, drawn: 0, recordings: 1 });
+    await page
+      .getByRole("button", { name: "Play the recordings of Waitlist" })
+      .click();
+    const video = page.getByLabel("Join the waitlist");
+    await expect(page.locator(".library-recordings p")).toHaveText(
+      "Sees their place in the queue.",
+    );
+    // Playing, and back at the start after the end.
+    await expect
+      .poll(() =>
+        video.evaluate((v: HTMLVideoElement) => !v.paused && v.currentTime > 0),
+      )
+      .toBe(true);
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.currentTime = v.duration - 0.2;
+    });
+    await expect
+      .poll(() =>
+        video.evaluate(
+          (v: HTMLVideoElement) => !v.paused && v.currentTime < v.duration / 2,
+        ),
+      )
+      .toBe(true);
+    await page.screenshot({ path: test.info().outputPath("recording.png") });
+    await page.getByRole("button", { name: "Live page" }).click();
+    await expect(
+      page
+        .frameLocator('.library-opened iframe[title="Waitlist"]')
+        .getByRole("heading"),
+    ).toHaveText("You're third");
+    await page.keyboard.press("Escape");
+  });
+
   await test.step("a link opens the library on one folder", async () => {
     write(
       "mockups/trade/jobs/board.html",

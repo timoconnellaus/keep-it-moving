@@ -55,7 +55,7 @@ const SANDBOX_HEADERS = {
   "x-content-type-options": "nosniff",
 };
 /** Where the page appears to come from. It never reaches the network. */
-const PAGE_URL = "http://artifact.localhost/";
+export const PAGE_URL = "http://artifact.localhost/";
 
 /** Waits for the page's fonts, then measures how tall it is. */
 const SETTLE_AND_MEASURE = `(async () => {
@@ -190,7 +190,7 @@ interface Message {
 }
 
 /** The DevTools protocol over --remote-debugging-pipe: JSON, NUL-separated. */
-function devtools(input: Writable, output: Readable) {
+export function devtools(input: Writable, output: Readable) {
   let next = 1;
   let buffer = "";
   const waiting = new Map<
@@ -315,7 +315,7 @@ export function renderStates(
 }
 
 /** The DevTools protocol, for one page. */
-type Send = (
+export type Send = (
   method: string,
   params?: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
@@ -324,7 +324,7 @@ type Send = (
  * Loads the page in a fresh headless browser, as its frame serves it, and
  * runs `work` on it. The browser and its profile go however it ends.
  */
-async function inBrowser<T>(
+export async function inBrowser<T>(
   input: RenderInput | null,
   browser: string,
   work: (send: Send) => Promise<T>,
@@ -371,7 +371,7 @@ async function inBrowser<T>(
     child.once("exit", (code) =>
       reject(
         new Error(
-          `${browser} exited (${code ?? "signal"}) before the screenshot${stderr.trim() ? `: ${stderr.trim().split("\n").pop()}` : ""}`,
+          `${browser} exited (${code ?? "signal"}) before it was done${stderr.trim() ? `: ${stderr.trim().split("\n").pop()}` : ""}`,
         ),
       ),
     );

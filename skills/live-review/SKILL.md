@@ -9,6 +9,8 @@ Use the `kim` CLI (Keep it moving) to put a running app in front of the user for
 
 A review is for something that runs. To ask the user questions, or to show a plan or a mockup before building, use the interviewer skill instead.
 
+If the user can't click where they are (watching on a TV, or on a call), record the flows instead: see "Recordings of a flow" in the interviewer skill.
+
 ## Before you start
 
 - If `kim` isn't installed, ask the user to install it (Node.js 22.13 or newer): `npm install -g https://keep-it-moving.zerobsai.com/cli.tgz`.

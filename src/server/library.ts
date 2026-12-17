@@ -38,6 +38,13 @@ const bytesOf = (base64: string): Uint8Array => {
 /** What a file is, as its manifest stores it. */
 type Manifest = LibraryEntry[];
 
+/** Every stored file an entry uses: its own, and its page's picture and recordings. */
+const hashesOf = ({ hash, page }: LibraryEntry): string[] => [
+  hash,
+  ...(page?.picture ? [page.picture.hash] : []),
+  ...(page?.recordings ?? []).map((recording) => recording.hash),
+];
+
 /**
  * Libraries in a workspace's database: one per project, a manifest per
  * branch (each file's path and hash), and the files themselves once each,
@@ -84,10 +91,8 @@ export function libraryStore(sql: Sql) {
   const sweep = () => {
     const used = new Set<string>();
     for (const row of sql.all("SELECT manifest FROM library_branches"))
-      for (const entry of JSON.parse(String(row.manifest)) as Manifest) {
-        used.add(entry.hash);
-        if (entry.page?.picture) used.add(entry.page.picture.hash);
-      }
+      for (const entry of JSON.parse(String(row.manifest)) as Manifest)
+        for (const hash of hashesOf(entry)) used.add(hash);
     const before = new Date(Date.now() - UNCLAIMED_MS).toISOString();
     for (const row of sql.all(
       "SELECT hash FROM library_files WHERE created_at < ?",
@@ -321,12 +326,7 @@ export function libraryRoutes(
       if (entry.page && !isPage(entry.path))
         throw new Error(`${entry.path} isn't a page`);
     }
-    const lacking = library.missing(
-      input.entries.flatMap((entry) => [
-        entry.hash,
-        ...(entry.page?.picture ? [entry.page.picture.hash] : []),
-      ]),
-    );
+    const lacking = library.missing(input.entries.flatMap(hashesOf));
     if (lacking.length)
       return c.json(
         { error: "Some files haven't been sent", missing: lacking },
@@ -399,20 +399,24 @@ export function libraryRoutes(
     return c.json(view);
   });
 
-  // A picture, by its hash: the same address for as long as it is the same picture.
-  app.get("/lf/:token/h/:hash", (c) => {
-    const body = library.hasToken(c.req.param("token"))
-      ? library.file(c.req.param("hash"))
-      : null;
-    if (!body) return c.text("Not found", 404);
-    return new Response(body as Uint8Array<ArrayBuffer>, {
-      headers: {
-        ...FILE_HEADERS,
-        "content-type": "image/jpeg",
-        "cache-control": "private, max-age=31536000, immutable",
-      },
+  // A picture or a recording, by its hash: the same address for as long as it is the same one.
+  for (const [kind, type] of [
+    ["h", "image/jpeg"],
+    ["v", "video/mp4"],
+  ] as const)
+    app.get(`/lf/:token/${kind}/:hash`, (c) => {
+      const body = library.hasToken(c.req.param("token"))
+        ? library.file(c.req.param("hash"))
+        : null;
+      if (!body) return c.text("Not found", 404);
+      return new Response(body as Uint8Array<ArrayBuffer>, {
+        headers: {
+          ...FILE_HEADERS,
+          "content-type": type,
+          "cache-control": "private, max-age=31536000, immutable",
+        },
+      });
     });
-  });
 
   // A file of one sync, at its path, so what a page links beside it loads.
   app.get("/lf/:token/:syncId/*", (c) => {

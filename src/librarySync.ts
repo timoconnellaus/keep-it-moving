@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { KIM_DIR } from "./designSync.js";
+import { listRecordings, sha256 } from "./recordings.js";
 import {
   NoBrowser,
   renderPictures,
@@ -22,6 +22,7 @@ import {
   type LibraryOrigin,
   type LibraryPicture,
 } from "./shared/library.js";
+import type { LibraryRecording } from "./shared/recordings.js";
 
 /**
  * `kim library`: sends the repo's mockups, and the files they share, to
@@ -48,9 +49,6 @@ export interface Scan {
   /** Files left out, and why. */
   skipped: Array<{ path: string; reason: string }>;
 }
-
-const sha256 = (bytes: Uint8Array | string) =>
-  createHash("sha256").update(bytes).digest("hex");
 
 /** Every file the library holds, from the repo's .kim/mockups and .kim/design-system. */
 export function scanLibrary(root: string): Scan {
@@ -138,6 +136,8 @@ export interface SyncResult {
   /** Files sent this time; the rest were there already. */
   sent: number;
   drawn: number;
+  /** Recordings of the pages' flows, when there are any (`kim record`). */
+  recordings?: number;
   /** Pages shown without a picture, and why. */
   undrawn: Array<{ path: string; reason: string }>;
   /** What pages asked for that .kim/ doesn't have. */
@@ -188,9 +188,50 @@ export async function syncLibrary(options: SyncOptions): Promise<SyncResult> {
       return { file, meta, key: pictureKey(file, meta, files) };
     });
 
+  // Each page's recordings, and where each video is.
+  const recordings = new Map<string, LibraryRecording[]>();
+  const videos = new Map<string, string>();
+  for (const { file } of pages) {
+    let found;
+    try {
+      found = listRecordings(root, file.path);
+    } catch (error) {
+      skipped.push({
+        path: file.path,
+        reason: `its recordings: ${error instanceof Error ? error.message : String(error)}`,
+      });
+      continue;
+    }
+    const kept: LibraryRecording[] = [];
+    for (const { id, flow, file: video, stale } of found) {
+      if (!video || !flow.video) continue;
+      const bytes = readFileSync(video);
+      if (bytes.length > LIBRARY_LIMITS.fileBytes) {
+        skipped.push({
+          path: file.path,
+          reason: `its recording "${flow.name}" is ${(bytes.length / 1e6).toFixed(1)} MB; a library file is at most 1.4 MB, so make it shorter`,
+        });
+        continue;
+      }
+      const hash = sha256(bytes);
+      videos.set(hash, video);
+      kept.push({
+        id,
+        name: flow.name,
+        description: flow.description,
+        hash,
+        seconds: flow.video.seconds,
+        w: flow.video.w,
+        h: flow.video.h,
+        ...(stale ? { stale } : {}),
+      });
+    }
+    if (kept.length) recordings.set(file.path, kept);
+  }
+
   let plan = (await api("/api/sessions/library/plan", {
     origin,
-    hashes: files.map((file) => file.hash),
+    hashes: [...files.map((file) => file.hash), ...videos.keys()],
   })) as Plan;
 
   // Pictures the library has that were drawn from the same files.
@@ -241,6 +282,14 @@ export async function syncLibrary(options: SyncOptions): Promise<SyncResult> {
   await upload(
     toSend.map((file) => ({ hash: file.hash, bytes: () => read(file.path) })),
   );
+  const newVideos = [...videos].filter(([hash]) => lacking.delete(hash));
+  if (newVideos.length) progress(`Sending ${newVideos.length} recordings`);
+  await upload(
+    newVideos.map(([hash, video]) => ({
+      hash,
+      bytes: () => readFileSync(video),
+    })),
+  );
 
   const pictures = new Map<string, LibraryPicture>();
   for (const page of pages) {
@@ -258,6 +307,9 @@ export async function syncLibrary(options: SyncOptions): Promise<SyncResult> {
               w: page.meta.w,
               h: page.meta.h,
               picture: pictures.get(file.path) ?? null,
+              ...(recordings.has(file.path)
+                ? { recordings: recordings.get(file.path)! }
+                : {}),
             },
           }
         : { ...file };
@@ -365,10 +417,13 @@ export async function syncLibrary(options: SyncOptions): Promise<SyncResult> {
         reason: options.pictures ? "no browser to draw it" : "--no-pictures",
       });
 
-  const folders = changedFolders(
-    plan.url,
-    toSend.map((file) => file.path),
-  );
+  const sentVideos = new Set(newVideos.map(([hash]) => hash));
+  const folders = changedFolders(plan.url, [
+    ...toSend.map((file) => file.path),
+    ...[...recordings].flatMap(([path, list]) =>
+      list.some((each) => sentVideos.has(each.hash)) ? [path] : [],
+    ),
+  ]);
   return {
     url: plan.url,
     branch: origin.branch,
@@ -376,6 +431,7 @@ export async function syncLibrary(options: SyncOptions): Promise<SyncResult> {
     pages: pages.length,
     sent: toSend.length,
     drawn,
+    ...(videos.size ? { recordings: videos.size } : {}),
     undrawn,
     missing,
     skipped,

@@ -30,9 +30,11 @@ import {
   groupOfFolder,
   libraryFileUrl,
   libraryPictureUrl,
+  libraryRecordingUrl,
   type LibrarySummary,
   type LibraryView,
 } from "../shared/library.js";
+import type { LibraryRecording } from "../shared/recordings.js";
 import { Account } from "./Account.js";
 import {
   layoutLibrary,
@@ -172,7 +174,8 @@ interface Shown {
   syncId: string;
   selected: string | null;
   select(path: string): void;
-  open(path: string): void;
+  /** Opens a mockup, live or playing one of its recordings. */
+  open(path: string, recording?: string): void;
 }
 const ShownContext = createContext<Shown | null>(null);
 
@@ -258,6 +261,21 @@ function FrameNode({
             </svg>
           </button>
           <span className="frame-name">{page.title}</span>
+          {page.recordings && (
+            <button
+              className="frame-recordings nodrag"
+              type="button"
+              title={page.recordings.map((each) => each.name).join("\n")}
+              aria-label={`Play the recordings of ${page.title}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                shown.open(page.path, page.recordings![0]!.id);
+              }}
+            >
+              {page.recordings.length}{" "}
+              {page.recordings.length === 1 ? "recording" : "recordings"}
+            </button>
+          )}
         </div>
       )}
       <div className="frame-body" style={{ width: w, height: h }}>
@@ -314,16 +332,76 @@ const SIZES: Array<{ id: "own" | Device; label: string }> = [
   { id: "mobile", label: "Mobile" },
 ];
 
+/**
+ * A recording, over and over, as large as there is room for. The video is
+ * fetched whole first: Safari plays a file from its address only when the
+ * server sends it in ranges, and these are small.
+ */
+function Looped({
+  src,
+  recording,
+}: {
+  src: string;
+  recording: LibraryRecording;
+}) {
+  const [video, setVideo] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let url: string | null = null;
+    let current = true;
+    setVideo(null);
+    setFailed(false);
+    void fetch(src)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        const blob = await response.blob();
+        if (!current) return;
+        url = URL.createObjectURL(blob);
+        setVideo(url);
+      })
+      .catch(() => current && setFailed(true));
+    return () => {
+      current = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [src]);
+  if (failed)
+    return (
+      <div className="library-none">
+        The recording didn't load. Close this and open it again.
+      </div>
+    );
+  return (
+    <video
+      className="library-video"
+      aria-label={recording.name}
+      src={video ?? undefined}
+      width={recording.w}
+      height={recording.h}
+      autoPlay
+      loop
+      muted
+      playsInline
+      controls
+    />
+  );
+}
+
 /** A mockup at full size, live: the page itself, at its own width or a device's. */
 function Opened({
   library,
   page,
   position,
+  playing,
+  onPlay,
   onClose,
   onStep,
 }: {
   library: LibraryView;
   page: LibraryItem;
+  /** The id of the recording shown in place of the live page. */
+  playing: string | null;
+  onPlay(recording: string | null): void;
   /** "3 of 12" among the pages shown. */
   position: string;
   onClose(): void;
@@ -360,6 +438,7 @@ function Opened({
   const scale = box ? Math.min(1, (box.w - pad * 2) / width) : 1;
   const height = box ? Math.max(200, (box.h - pad * 2) / scale) : page.h;
   const file = `.kim/${page.path}`;
+  const recording = page.recordings?.find((each) => each.id === playing);
   return (
     <div
       className="preview full library-opened"
@@ -385,31 +464,35 @@ function Opened({
           <code>{file}</code>
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
-        <div className="seg" role="group" aria-label="Width">
-          {SIZES.map((each) => (
-            <button
-              key={each.id}
-              type="button"
-              className={size === each.id ? "on" : ""}
-              aria-pressed={size === each.id}
-              onClick={() => setSize(each.id)}
-            >
-              {each.label}
-              <span className="seg-num">
-                {each.id === "own" ? page.w : DEVICES[each.id].w}
-              </span>
-            </button>
-          ))}
-        </div>
-        <CopyButton
-          name={page.title}
-          picture={() => {
-            const win = frame.current?.contentWindow;
-            return win
-              ? shootFrame(win)
-              : Promise.reject(new Error("Not loaded"));
-          }}
-        />
+        {!recording && (
+          <>
+            <div className="seg" role="group" aria-label="Width">
+              {SIZES.map((each) => (
+                <button
+                  key={each.id}
+                  type="button"
+                  className={size === each.id ? "on" : ""}
+                  aria-pressed={size === each.id}
+                  onClick={() => setSize(each.id)}
+                >
+                  {each.label}
+                  <span className="seg-num">
+                    {each.id === "own" ? page.w : DEVICES[each.id].w}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <CopyButton
+              name={page.title}
+              picture={() => {
+                const win = frame.current?.contentWindow;
+                return win
+                  ? shootFrame(win)
+                  : Promise.reject(new Error("Not loaded"));
+              }}
+            />
+          </>
+        )}
         <button
           type="button"
           className="pbtn"
@@ -446,8 +529,52 @@ function Opened({
           <span className="ptext">Close</span>
         </button>
       </div>
-      <div className="preview-body library-opened-body" ref={body}>
-        {box && (
+      {page.recordings && (
+        <div className="library-recordings">
+          <div className="seg" role="group" aria-label="Recordings">
+            <button
+              type="button"
+              className={recording ? "" : "on"}
+              aria-pressed={!recording}
+              onClick={() => onPlay(null)}
+            >
+              Live page
+            </button>
+            {page.recordings.map((each) => (
+              <button
+                key={each.id}
+                type="button"
+                className={recording === each ? "on" : ""}
+                aria-pressed={recording === each}
+                title={each.description}
+                onClick={() => onPlay(each.id)}
+              >
+                {each.name}
+                <span className="seg-num">{Math.round(each.seconds)}s</span>
+              </button>
+            ))}
+          </div>
+          {recording && (
+            <p>
+              {recording.description}
+              {recording.stale && (
+                <b> Recorded before the mockup last changed.</b>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+      <div
+        className={`preview-body library-opened-body${recording ? " playing" : ""}`}
+        ref={body}
+      >
+        {recording && (
+          <Looped
+            src={libraryRecordingUrl(library.token, recording.hash)}
+            recording={recording}
+          />
+        )}
+        {box && !recording && (
           <div
             className="library-live"
             style={{ width: width * scale, height: height * scale }}
@@ -489,6 +616,7 @@ function LibraryCanvas({
   const flow = useReactFlow<LibraryNode>();
   const [selected, setSelected] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
   const pages = useMemo(
     () => library.pages.filter((page) => matches(page, query)),
     [library.pages, query],
@@ -560,7 +688,10 @@ function LibraryCanvas({
     syncId: library.syncId,
     selected,
     select: setSelected,
-    open: setOpened,
+    open: (path, recording) => {
+      setOpened(path);
+      setPlaying(recording ?? null);
+    },
   };
   const order = frames.map((frame) => frame.page);
   const openedIndex = order.findIndex((page) => page.path === opened);
@@ -640,11 +771,14 @@ function LibraryCanvas({
           library={library}
           page={openedPage}
           position={`${openedIndex + 1} of ${order.length}`}
+          playing={playing}
+          onPlay={setPlaying}
           onClose={() => setOpened(null)}
           onStep={(by) => {
             const next =
               order[(openedIndex + by + order.length) % order.length]!;
             setOpened(next.path);
+            setPlaying(null);
             setSelected(next.path);
           }}
         />

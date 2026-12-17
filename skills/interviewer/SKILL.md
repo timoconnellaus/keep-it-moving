@@ -1,6 +1,6 @@
 ---
 name: interviewer
-description: Conduct a persistent browser-based interview and live planning session with adaptive questions, recommended defaults, a living plan document, diagrams, and mockups, through the Keep it moving CLI (`kim`). Use when gathering structured requirements or decisions from the user, working out a plan with them, or when they ask to be interviewed or grilled ("interview me about…", "grill me about…").
+description: Conduct a persistent browser-based interview and live planning session with adaptive questions, recommended defaults, a living plan document, diagrams, and mockups, through the Keep it moving CLI (`kim`). Use when gathering structured requirements or decisions from the user, working out a plan with them, or when they ask to be interviewed or grilled ("interview me about…", "grill me about…"). Also read it before giving the user a mockup or click-through of a UI flow to review, in an interview or not: it says how to record the flow (`kim record`).
 ---
 
 # Interviewer
@@ -161,11 +161,48 @@ The repo's `.kim/` folder holds what earlier interviews kept: `designs/`, `mocku
 - **Mockups that use it link it** (`<link rel="stylesheet" href="../design-system/tokens.css">`) and use `var(--…)`. In the interview they are drawn with its current tokens, and `kim design pull` brings the tokens along with such a mockup. The tokens stay out of sight until you change them: then they appear on a **Design system** tab with the change highlighted, and every mockup using them redraws. When the user asks for a visual change ("make it blue"), decide whether it's the brand (change the token) or one screen (change that mockup), and say which in your reply, e.g. "changed `--accent` in the design system, which affects 3 mockups".
 - **Stopping writes them.** Run `kim session stop` inside the repo: it writes the kept items to `.kim/`, each design with an `.svg` preview drawn in a Chrome, Edge or Chromium on this machine (without one, the design is written and `previewsFailed` says why), (pulled items to their own path, new ones under `designs/`, `mockups/` or `plans/`), for the user to commit with the code. If a file changed since you pulled it, nothing is written and the interview stays running. Merge the saved `ours`, `theirs` and `base` versions, run `kim design rebase <session> <artifact> --file <merged>`, tell the user what you merged (the canvas now compares with the repo's current version), and stop again.
 
+## Recordings of a flow
+
+The user often reviews from somewhere they can watch but not click: a TV across the room, a phone on a call. So **whenever you ask them to review a UI flow** (a click-through, or any mockup where the point is what happens when you press things), have recordings ready before you say it is ready. A recording is a short video of one flow, with the pointer drawn in, that plays on a loop. It belongs to its mockup and stays with it in `.kim/recordings`. A still screen needs none.
+
+- **Make three or four**, one per thing the user has to judge, each 10 to 25 seconds: the main path first, then the cases that were in question. Use believable data, and end on the result (the class on the calendar, not the Save button).
+- **Name each by what the user would call it**, in a few plain words ("Add a class at two times"), and describe it in one sentence. They ask for one aloud, by name, so give no two names that sound alike, and don't number them.
+- **Write the steps and record**, inside the repo:
+
+  ```sh
+  kim record .kim/mockups/gym/classes.html --json - <<'EOF'
+  [{
+    "name": "Add a class at two times",
+    "description": "Adds Hips and Hammies at 6am and 6pm, then finds both on the calendar.",
+    "steps": [
+      { "click": "Add class" },
+      { "type": "Hips and Hammies", "into": "Name" },
+      { "click": "Add a time" },
+      { "type": "18:00", "into": "Starts", "nth": 2, "pause": 1500 },
+      { "click": "Add class", "in": "Hips and Hammies" },
+      { "click": "Calendar", "pause": 2000 }
+    ]
+  }]
+  EOF
+  ```
+
+  - Steps are `click`, `hover`, `type` (with `into`; it replaces what is there; a time is `18:00`, a date `2027-01-31`), `select` (with `from`, for a native select), `press` (`Enter`, `Meta+K`), `scroll` (`down`, `up`, or to something), `drag` (with `to`, or `by: [x, y]`) and `wait` (milliseconds, or for something to appear).
+  - Name a control by the words on it or its label, or `css:<selector>`. When several match, `nth` picks one and `in` looks only inside a named dialog, panel or group.
+  - `pause` holds after a step, in milliseconds, where the user needs time to read.
+  - `before` is steps taken before the video starts, such as opening the right screen.
+  - It is laid out at the mockup's own size; `size` (`phone`, `tablet`, `desktop`) records another.
+
+- **Look at every `sheet` it prints**: a picture of the moment after each step. Check the flow did what its name says, with no error, leftover message or wrong click in view. A step that can't be taken is in `failed`, with what was on screen instead.
+- **A flow in the running app** goes with its mockup too: add `"url": "http://localhost:5173/classes"`, and sign in under `before`, where it isn't filmed. Never type a real password into a flow: the steps are kept in the repo. For a flow these steps can't take, record it with Playwright and add it: `kim record <mockup> --video <file> --name "…" --description "…"`.
+- **Keep them current.** When the mockup changes, run `kim record <mockup>` again: it redoes the ones that are out of date, and you fix any step that no longer fits. For a running app add `--again`, since kim can't tell that it changed.
+- **Tell the user** they are ready: each name with its sentence, and the link `kim library` prints, where they play on the mockup. On the user's TV, Claude lists and plays them by name.
+- It needs ffmpeg and a Chrome, Edge or Chromium on this machine. The flows go in git with the mockup; the videos don't, and `kim record <mockup>` makes them again in another checkout.
+
 ## The project's library
 
 The library is a page that shows every mockup in the repo's `.kim/mockups` on one canvas, a block per folder, so the user can look across all of a project's screens outside any interview. The repo is the source; the library is a copy of one branch.
 
-- **Send it** with `kim library`, run inside the repo. It sends `.kim/mockups` and `.kim/design-system` and prints the library's `url`, and `folders`: a link for each folder whose pages changed, which opens the library on that folder. When you have just drawn or changed mockups, give the user their folder's link, not the whole library; give `url` when they ask to see everything. Any folder opens with `&folder=<its path under .kim/mockups>` on `url`. Only files that changed go up, and a page's picture is drawn again (in a Chrome, Edge or Chromium on this machine) only when the page or a file pages share changed, so run it freely. `kim library --watch` stays and sends on every change, which suits a long run of mockup work. `kim session stop` sends it too when it writes a mockup to the repo.
+- **Send it** with `kim library`, run inside the repo. It sends `.kim/mockups` and `.kim/design-system` and prints the library's `url`, and `folders`: a link for each folder whose pages changed, which opens the library on that folder. When you have just drawn or changed mockups, give the user their folder's link, not the whole library; give `url` when they ask to see everything. A mockup's recordings go with it. Any folder opens with `&folder=<its path under .kim/mockups>` on `url`. Only files that changed go up, and a page's picture is drawn again (in a Chrome, Edge or Chromium on this machine) only when the page or a file pages share changed, so run it freely. `kim library --watch` stays and sends on every change, which suits a long run of mockup work. `kim session stop` sends it too when it writes a mockup to the repo.
 - **Folders are the rows.** Put a mockup where it belongs (`.kim/mockups/gym/member-phone/book-a-class.html` sits under "Gym / Member phone"). Its `<title>` is its name on the canvas.
 - **Say the frame in the page** when it isn't a desktop screen: `<meta name="kim-frame" content="phone">` (or `tablet`, or a size such as `390x844`). The words phone, mobile or tablet in the path or title work too.
 - **Shared files.** Mockups can link stylesheets, scripts, fonts and images that sit beside them in `.kim/mockups` or `.kim/design-system`, by relative path; put what many mockups use in one file instead of repeating it in each. A file outside those two folders doesn't load in the library: the result's `missing` lists what a page asked for that isn't there, and `undrawn` the pages without a picture, so fix those. A file over 1.4 MB is left out (`skipped`).

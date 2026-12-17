@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LibraryRecordingSchema } from "./recordings.js";
 
 /**
  * A project's library: every mockup in the repo's `.kim/mockups`, with the
@@ -75,6 +76,8 @@ const PageSchema = z.object({
   w: z.number().int().positive().max(4_000),
   h: z.number().int().positive().max(4_000),
   picture: PictureSchema.nullable(),
+  /** Videos of its flows; absent when it has none. */
+  recordings: z.array(LibraryRecordingSchema).max(40).optional(),
 });
 export type LibraryPage = z.infer<typeof PageSchema>;
 
@@ -156,6 +159,8 @@ export const libraryFileUrl = (token: string, syncId: string, path: string) =>
   `/lf/${token}/${syncId}/${path.split("/").map(encodeURIComponent).join("/")}`;
 export const libraryPictureUrl = (token: string, hash: string) =>
   `/lf/${token}/h/${hash}`;
+export const libraryRecordingUrl = (token: string, hash: string) =>
+  `/lf/${token}/v/${hash}`;
 
 /** "book-a-class.html" → "Book a class". */
 export function titleFromPath(path: string): string {

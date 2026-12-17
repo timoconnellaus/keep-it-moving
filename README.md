@@ -567,6 +567,15 @@ The view URL serves the artifact with a small script in its head (`APPLIER_SOURC
 - Mockups may link files beside them by relative path, so shared styles and scripts are one file each. The library serves a branch's files under `/lf/<token>/<sync>/<path>`, where the token is the credential: a mockup's frame is sandboxed, with an opaque origin and no cookie, so what it links couldn't load behind a sign-in. A page is only ever served into a frame, never as a tab of its own.
 - Limits: 4,000 files a branch, 1.4 MB a file, 30 branches a project. Not available to an account with end-to-end encryption on, since the library is stored as plain text; agent keys can't send to it.
 
+## Recordings of a mockup's flows
+
+`kim record <mockup>` makes short videos of a mockup's flows, for a user who can watch but not click. Each belongs to one mockup and plays on a loop: in the library, where the mockup's frame has a button for them and its opened page switches between them and the live page, and on the TV work screen.
+
+- **Where they are.** For `.kim/mockups/gym/classes.html`, `.kim/recordings/gym/classes/<id>.json` holds a flow's name, description and steps (`src/shared/recordings.ts`), and after recording, the video's size and length and a hash of each file it was made from. The video is `<id>.mp4` beside it, which `.kim/recordings/.gitignore` keeps out of git.
+- **How they are made** (`src/recorder.ts`). kim takes the steps in a headless browser on this machine, over the DevTools protocol, at a person's pace with a pointer drawn on the page, and ffmpeg makes an H.264 video of the frames, up to 1920 × 1080. A step that names something covered or missing fails, saying what was on screen. Each recording comes with a `sheet`, a picture of the moment after every step. `KIM_FFMPEG` and `KIM_BROWSER` name the programs to use.
+- **Out of date.** A recording is `stale` once its mockup, a file the mockup loads, or its steps change; `kim record <mockup>` makes those again. One of a running app (`url`) or added with `--video` can't tell.
+- **In the library** they go up with their page, by hash like any file, under the same 1.4 MB limit, which kim encodes to fit. They are served at `/lf/<token>/v/<hash>`.
+
 ## Embedding in Multica and other trackers
 
 An interview can live inside a tracker issue as a frame, so the user answers it there, on desktop, web or phone, without Google sign-in (Multica, like most apps, won't let Google's sign-in run in a frame).
