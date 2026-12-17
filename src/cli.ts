@@ -1194,6 +1194,10 @@ async function recordCommand(args: string[]) {
   const mockup = mockupAt(named!);
   const video = flag(args, "--video");
   if (video) {
+    if (!flag(args, "--name") || !flag(args, "--description"))
+      throw new Error(
+        "--video needs a --name the user would ask for and a one-sentence --description",
+      );
     const flow: Flow = FlowSchema.parse({
       name: flag(args, "--name"),
       description: flag(args, "--description"),
