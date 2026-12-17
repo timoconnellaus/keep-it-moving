@@ -79,6 +79,7 @@ export function QuestionCard({
   onPoint,
   onSelection,
   comparing,
+  viewing = null,
   onCompare,
   choose,
   valuesWith,
@@ -111,6 +112,8 @@ export function QuestionCard({
   onSelection(questionId: string, selected: string[] | null): void;
   /** Whether the canvas shows a copy of the artifact per option. */
   comparing: boolean;
+  /** The option whose design is in view on the canvas, if any. */
+  viewing?: string | null;
   /** Turns that comparison on or off; absent without a canvas. */
   onCompare?: (() => void) | undefined;
   /** An option chosen on the canvas ("Use …"), to pick here. */
@@ -396,8 +399,27 @@ export function QuestionCard({
                   return (
                     <div
                       key={option}
-                      className={`choice-card ${selected.includes(option) ? "selected" : ""} ${isDefaultOption ? "is-default" : ""}`}
+                      className={`choice-card ${selected.includes(option) ? "selected" : ""} ${isDefaultOption ? "is-default" : ""} ${viewing === option ? "viewing" : ""}`}
                     >
+                      {viewing === option && (
+                        <span className="choice-card-viewing">
+                          <svg
+                            width="12"
+                            height="12"
+                            viewBox="0 0 16 16"
+                            aria-hidden="true"
+                          >
+                            <path
+                              d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                            />
+                            <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+                          </svg>
+                          Viewing
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="choice-card-pick"

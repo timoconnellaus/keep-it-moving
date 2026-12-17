@@ -387,6 +387,8 @@ export interface CanvasProps {
   initial: string[];
   fit: FitRequest | null;
   onComment(pin: PlacedPin): void;
+  /** The frame in view: the one previewed, else the one selected. */
+  onViewing?: ((id: string | null) => void) | undefined;
 }
 
 /**
@@ -412,6 +414,7 @@ function Board({
   initial,
   fit,
   onComment,
+  onViewing,
 }: CanvasProps) {
   const flow = useReactFlow<CanvasNode>();
   const store = useStoreApi<CanvasNode>();
@@ -560,10 +563,20 @@ function Board({
     if (!fit) return;
     if (started.current) fitTo(fit.ids);
     // A preview in hand follows the focus to the new design.
-    if (!run || fit.ids.includes(run.id)) return;
-    const next = fit.ids.find((id) => frameData(id));
-    if (next) openPreview(next);
+    if (run) {
+      if (fit.ids.includes(run.id)) return;
+      const next = fit.ids.find((id) => frameData(id));
+      if (next) return openPreview(next);
+    }
+    // One design asked for is the one in view; several leave none picked out.
+    if (fit.ids.length === 1) setSelected(fit.ids[0]!);
+    else if (selected && !fit.ids.includes(selected)) setSelected(null);
   }, [fit?.key]);
+  const viewing = run?.id ?? selected;
+  useEffect(() => {
+    onViewing?.(viewing);
+  }, [viewing]);
+  useEffect(() => () => onViewing?.(null), []);
 
   const frameData = (id: string) =>
     nodes.find(
