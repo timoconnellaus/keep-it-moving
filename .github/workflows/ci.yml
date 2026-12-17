@@ -51,6 +51,8 @@ jobs:
           restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - run: npx playwright install --with-deps chromium
+      # `kim record` makes its videos with it.
+      - run: sudo apt-get install -y ffmpeg
       - run: npm run test:e2e
       - if: failure()
         uses: actions/upload-artifact@v4

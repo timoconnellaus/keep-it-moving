@@ -7,6 +7,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -21,7 +22,25 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { syncLibrary } from "./librarySync.js";
-import { LIBRARY_ROOTS } from "./shared/library.js";
+import { importVideo, recordFlow } from "./recorder.js";
+import {
+  flowHash,
+  listRecordings,
+  RECORDINGS,
+  recordingsFolder,
+  saveFlow,
+  sha256,
+  videoPath,
+  type Recording,
+} from "./recordings.js";
+import {
+  isLibraryPath,
+  isPage,
+  LIBRARY_ROOTS,
+  libraryType,
+  pageMeta,
+} from "./shared/library.js";
+import { FlowSchema, type Flow } from "./shared/recordings.js";
 import envPaths from "env-paths";
 import { checkbox } from "./checkbox.js";
 import { normalizeRemote, projectName } from "./shared/remote.js";
@@ -200,6 +219,10 @@ async function main(args: string[]): Promise<void> {
   if (group === "design") return designCommand(action, rest);
   if (group === "library")
     return libraryCommand(
+      [action, ...rest].filter((value): value is string => Boolean(value)),
+    );
+  if (group === "record")
+    return recordCommand(
       [action, ...rest].filter((value): value is string => Boolean(value)),
     );
   if (group === "stage") return stageCommand(action, rest);
@@ -1048,7 +1071,7 @@ function libraryStamp(root: string): string {
       }
     }
   };
-  for (const folder of LIBRARY_ROOTS) {
+  for (const folder of [...LIBRARY_ROOTS, RECORDINGS]) {
     const path = join(root, KIM_DIR, folder);
     if (existsSync(path)) walk(path);
   }
@@ -1102,6 +1125,203 @@ function sendChangedLibrary() {
   } catch {
     /* a hook never fails the agent's turn */
   }
+}
+
+/** A recording as `kim record` prints it. */
+const recordingView = ({ id, flow, file, stale }: Recording) => ({
+  id,
+  name: flow.name,
+  description: flow.description,
+  ...(file ? { seconds: flow.video!.seconds, file } : { recorded: false }),
+  ...(stale ? { stale: true } : {}),
+});
+
+/**
+ * `kim record`: short videos of a mockup's flows, kept with it under
+ * .kim/recordings. With a mockup, it records the flows given with --json
+ * and any of its others that are new, edited, or show an older mockup.
+ */
+async function recordCommand(args: string[]) {
+  const root = repoRoot(process.cwd());
+  if (!root)
+    throw new Error("Run `kim record` inside the repo the mockup is in");
+  const list = args[0] === "list";
+  const named = positionals(args)[list ? 1 : 0];
+  if (!named && !list)
+    throw new Error(
+      "Name the mockup: kim record .kim/mockups/<page>.html --json <flows>",
+    );
+  const mockupAt = (path: string) => {
+    const mockup = kimPath(root, process.cwd(), path).slice(KIM_DIR.length + 1);
+    if (
+      !mockup.startsWith("mockups/") ||
+      !isPage(mockup) ||
+      !existsSync(join(root, KIM_DIR, mockup))
+    )
+      throw new Error(
+        `${path} isn't a page in ${KIM_DIR}/mockups; a recording belongs to one`,
+      );
+    return mockup;
+  };
+  if (list) {
+    const mockups = named
+      ? [mockupAt(named)]
+      : existsSync(join(root, KIM_DIR, "mockups"))
+        ? (
+            readdirSync(join(root, KIM_DIR, "mockups"), {
+              recursive: true,
+            }) as string[]
+          )
+            .map((path) => `mockups/${path.split(sep).join("/")}`)
+            .filter(isPage)
+            .sort()
+        : [];
+    return output(
+      mockups.flatMap((mockup) => {
+        const recordings = listRecordings(root, mockup);
+        return recordings.length
+          ? [
+              {
+                mockup: `${KIM_DIR}/${mockup}`,
+                recordings: recordings.map(recordingView),
+              },
+            ]
+          : [];
+      }),
+    );
+  }
+
+  const mockup = mockupAt(named!);
+  const video = flag(args, "--video");
+  if (video) {
+    const flow: Flow = FlowSchema.parse({
+      name: flag(args, "--name"),
+      description: flag(args, "--description"),
+    });
+    const temporary = join(
+      mkdtempSync(join(tmpdir(), "kim-video-")),
+      "video.mp4",
+    );
+    try {
+      const made = await importVideo(resolve(video), temporary);
+      const id = saveFlow(root, mockup, {
+        ...flow,
+        video: {
+          ...made,
+          recordedAt: new Date().toISOString(),
+          files: {},
+        },
+      });
+      copyFileSync(temporary, videoPath(root, mockup, id));
+      return output({
+        mockup: `${KIM_DIR}/${mockup}`,
+        recorded: [
+          recordingView(
+            listRecordings(root, mockup).find((each) => each.id === id)!,
+          ),
+        ],
+      });
+    } finally {
+      rmSync(dirname(temporary), { recursive: true, force: true });
+    }
+  }
+
+  const json = flag(args, "--json");
+  const given = new Set<string>();
+  if (json) {
+    const parsed: unknown = JSON.parse(
+      readFileSync(json === "-" ? 0 : json, "utf8"),
+    );
+    const flows = (Array.isArray(parsed) ? parsed : [parsed]).map((each) => {
+      const flow = FlowSchema.omit({ video: true }).safeParse(each);
+      if (!flow.success)
+        throw new Error(
+          `${JSON.stringify(each).slice(0, 120)} isn't a flow: ${flow.error.issues.map((issue) => `${issue.path.join(".") || "it"}: ${issue.message}`).join("; ")}`,
+        );
+      if (!flow.data.steps) throw new Error(`"${flow.data.name}" has no steps`);
+      return flow.data;
+    });
+    for (const flow of flows) given.add(saveFlow(root, mockup, flow));
+  }
+
+  const html = readFileSync(join(root, KIM_DIR, mockup), "utf8");
+  const frame = pageMeta(mockup, html);
+  const sheets = mkdtempSync(join(tmpdir(), "kim-recordings-"));
+  const recorded: unknown[] = [];
+  const kept: unknown[] = [];
+  const failed: Array<{ name: string; error: string }> = [];
+  for (const each of listRecordings(root, mockup)) {
+    const { id, flow } = each;
+    const due =
+      given.has(id) || args.includes("--again") || !each.file || each.stale;
+    if (!due || !flow.steps) {
+      kept.push(recordingView(each));
+      continue;
+    }
+    process.stderr.write(`Recording "${flow.name}"\n`);
+    try {
+      const out = videoPath(root, mockup, id);
+      // Recorded aside, so a flow that fails leaves the video it had.
+      const fresh = join(sheets, `${id}.mp4`);
+      const made = await recordFlow(flow, {
+        page: mockup,
+        frame,
+        files: (path) => {
+          const type = libraryType(path);
+          const file = join(root, KIM_DIR, path);
+          return type && isLibraryPath(path) && existsSync(file)
+            ? { type, body: readFileSync(file) }
+            : null;
+        },
+        out: fresh,
+        sheet: join(sheets, `${id}.png`),
+      });
+      copyFileSync(fresh, out);
+      rmSync(fresh);
+      const { files, sheet, ...video } = made;
+      saveFlow(
+        root,
+        mockup,
+        {
+          ...flow,
+          video: {
+            ...video,
+            recordedAt: new Date().toISOString(),
+            flow: flowHash(flow),
+            files: Object.fromEntries(
+              files.map((path) => [
+                path,
+                sha256(readFileSync(join(root, KIM_DIR, path))),
+              ]),
+            ),
+          },
+        },
+        id,
+      );
+      recorded.push({
+        ...recordingView(
+          listRecordings(root, mockup).find((now) => now.id === id)!,
+        ),
+        sheet,
+      });
+    } catch (error) {
+      failed.push({
+        name: flow.name,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  if (!recorded.length && !kept.length && !failed.length)
+    throw new Error(
+      `${named} has no flows yet: give them with --json, or write them in ${KIM_DIR}/${recordingsFolder(mockup)}/`,
+    );
+  output({
+    mockup: `${KIM_DIR}/${mockup}`,
+    recorded,
+    ...(kept.length ? { kept } : {}),
+    ...(failed.length ? { failed } : {}),
+  });
+  if (failed.length) process.exitCode = 1;
 }
 
 const libraryApi = (path: string, body: unknown) =>
@@ -4020,6 +4240,7 @@ const BOOLEAN_FLAGS = new Set([
   "--full-page",
   "--register",
   "--remove",
+  "--again",
 ]);
 
 // A session token's shape. Tokens issued before they stopped starting with "-"
@@ -4139,6 +4360,14 @@ The repo's .kim/ folder (designs, mockups, design system, plans; run these insid
   library [--watch] [--no-pictures] [--open] [--branch B]   send .kim/mockups and .kim/design-system to the project's library, a page that shows
     every mockup on one canvas; only files that changed go up, and a page's picture is drawn again only when it or a shared file changed;
     --watch stays and sends on every change. Prints the library's url. \`library remove\` takes this branch out of it
+  record <mockup.html> [--json <flows|->] [--again]   record short looping videos of the mockup's flows, for a user who
+    can't click (a TV); they stay with the mockup in .kim/recordings. --json is a flow or an array of them:
+    {"name","description","steps":[…],"before"?:[…],"size"?:"phone|tablet|desktop|WxH","url"?:"http://localhost:…"}
+    steps: {"click":T} {"type":text,"into":T} {"select":option,"from":T} {"press":"Enter"} {"hover":T} {"scroll":"down|up"|T}
+      {"drag":T,"to":T | "by":[x,y]} {"wait":ms|T}; T is the words on it or "css:<selector>"; any step takes "nth", "in":T, "pause":ms
+    without --json it records again what changed (--again: all). Each has a \`sheet\`, a picture of every step: look at it
+  record <mockup.html> --video <file> --name <N> --description <D>   add a video made elsewhere, such as Playwright's
+  record list [<mockup.html>]   every mockup's recordings; \`stale\` ones show an older mockup
   design list   what .kim/ holds, to pull what the conversation needs
   design pull <session> <.kim/ file>… [--keep] [--show] [--title T]   a copy, compared with the repo as it changes
   design keep|drop <session> <artifact>   write it to .kim/ when the interview stops, or not (a badge shows it)

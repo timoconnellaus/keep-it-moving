@@ -3498,6 +3498,55 @@ html.previewing-full body {
     0 0 0 1px rgb(14 15 17 / 0.08),
     0 30px 60px -30px rgb(14 15 17 / 0.35);
 }
+/* A mockup's recordings: which one plays, over what plays. */
+.library-recordings {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+  overflow-x: auto;
+}
+.library-recordings p {
+  min-width: 220px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.library-recordings b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.library-opened-body.playing {
+  place-items: center;
+  overflow: hidden;
+}
+.library-video {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  background: var(--card);
+}
+.frame-recordings {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--blue);
+  font: 600 11px var(--display);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  cursor: pointer;
+}
+.frame-recordings:hover {
+  background: var(--blue);
+  color: #fff;
+  box-shadow: none;
+}
 .library-live iframe {
   display: block;
   border: 0;
