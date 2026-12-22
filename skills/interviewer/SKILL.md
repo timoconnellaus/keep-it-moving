@@ -168,9 +168,10 @@ The words on a mockup are part of the design, and the user judges them with the 
 1. **Load the UI wording skill**: `ux-writing` (in `~/.claude/skills` or the repo's skills). Read the repo's own word list too where it has one (a glossary, `CONTEXT.md`, a product's words). If no such skill is installed here, say so to the user in your report, and check against the same four tests: each piece of text has a purpose, is short, sounds like a person talking, and is clear.
 2. **Read every word on screen**, in every state the mockup has: titles, labels, buttons, links, menu items, hints, empty states, errors and other messages, and the sample data and sample customer pages. `kim record`'s sheets show the states a flow reaches.
 3. **Fix what it finds** in the mockup. Watch for text that describes the design instead of talking to the person using it. "Something else, not on the list" spells out the list's logic; "Something else" is what a person would say.
-4. **Then record**, or record again, and say in your report that the words were checked and what you changed.
+4. **Write the check down**: `kim words .kim/mockups/<page>.html --note "<what you changed, in a line>"` (say so when it found nothing to change). It is kept in `.kim/words`, in git with the mockup, for the file as it is now: any later edit makes it stale, and you check and write it down again.
+5. **Then record**, or record again, and say in your report that the words were checked and what you changed.
 
-`kim record` answers with a `wording` line as a reminder. It holds nothing up: if you have done the check, carry on.
+This is a gate. `kim record` refuses a mockup whose check is missing or stale, and so does the user's TV review list (`tv review add`); a mockup shown on the TV without one is reported to the user as unchecked. Recordings already made keep playing. Never write a check down without doing it. For a change that touched no words (a layout or script fix, a recording made again), say that instead: `kim words <page> --unchanged "<why no words changed>"`. It carries the check over and is written down as a skip.
 
 ## Recordings of a flow
 
