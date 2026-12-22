@@ -1127,6 +1127,13 @@ function sendChangedLibrary() {
   }
 }
 
+/**
+ * Said with every new recording. A reminder, never a gate: the video is
+ * already made, and an agent that has done the check carries on.
+ */
+const WORDING_REMINDER =
+  "Before the user sees this: has every word on screen been checked with the ux-writing skill (labels, buttons, links, empty states, messages, sample data)? If not, check and fix them, then run kim record again. The interviewer skill says how.";
+
 /** A recording as `kim record` prints it. */
 const recordingView = ({ id, flow, file, stale }: Recording) => ({
   id,
@@ -1224,6 +1231,7 @@ async function recordCommand(args: string[]) {
             listRecordings(root, mockup).find((each) => each.id === id)!,
           ),
         ],
+        wording: WORDING_REMINDER,
       });
     } finally {
       rmSync(dirname(temporary), { recursive: true, force: true });
@@ -1324,6 +1332,7 @@ async function recordCommand(args: string[]) {
     recorded,
     ...(kept.length ? { kept } : {}),
     ...(failed.length ? { failed } : {}),
+    ...(recorded.length ? { wording: WORDING_REMINDER } : {}),
   });
   if (failed.length) process.exitCode = 1;
 }
@@ -4371,6 +4380,7 @@ The repo's .kim/ folder (designs, mockups, design system, plans; run these insid
       {"drag":T,"to":T | "by":[x,y]} {"wait":ms|T}; T is the words on it or "css:<selector>"; any step takes "nth", "in":T, "pause":ms
     without --json it records again what changed (--again: all). Each has a \`sheet\`, a picture of every step: look at it
   record <mockup.html> --video <file> --name <N> --description <D>   add a video made elsewhere, such as Playwright's
+    its answer ends with \`wording\`, a reminder to check the mockup's words with the ux-writing skill before the user sees it
   record list [<mockup.html>]   every mockup's recordings; \`stale\` ones show an older mockup
   design list   what .kim/ holds, to pull what the conversation needs
   design pull <session> <.kim/ file>… [--keep] [--show] [--title T]   a copy, compared with the repo as it changes
