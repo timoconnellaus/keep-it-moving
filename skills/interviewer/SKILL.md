@@ -1,6 +1,6 @@
 ---
 name: interviewer
-description: Conduct a persistent browser-based interview and live planning session with adaptive questions, recommended defaults, a living plan document, diagrams, and mockups, through the Keep it moving CLI (`kim`). Use when gathering structured requirements or decisions from the user, working out a plan with them, or when they ask to be interviewed or grilled ("interview me about…", "grill me about…"). Also read it before giving the user a mockup or click-through of a UI flow to review, in an interview or not: it says how to record the flow (`kim record`).
+description: Conduct a persistent browser-based interview and live planning session with adaptive questions, recommended defaults, a living plan document, diagrams, and mockups, through the Keep it moving CLI (`kim`). Use when gathering structured requirements or decisions from the user, working out a plan with them, or when they ask to be interviewed or grilled ("interview me about…", "grill me about…"). Also read it before giving the user a mockup or click-through of a UI flow to review, in an interview or not: it says how to check its wording first and how to record the flow (`kim record`).
 ---
 
 # Interviewer
@@ -161,12 +161,25 @@ The repo's `.kim/` folder holds what earlier interviews kept: `designs/`, `mocku
 - **Mockups that use it link it** (`<link rel="stylesheet" href="../design-system/tokens.css">`) and use `var(--…)`. In the interview they are drawn with its current tokens, and `kim design pull` brings the tokens along with such a mockup. The tokens stay out of sight until you change them: then they appear on a **Design system** tab with the change highlighted, and every mockup using them redraws. When the user asks for a visual change ("make it blue"), decide whether it's the brand (change the token) or one screen (change that mockup), and say which in your reply, e.g. "changed `--accent` in the design system, which affects 3 mockups".
 - **Stopping writes them.** Run `kim session stop` inside the repo: it writes the kept items to `.kim/`, each design with an `.svg` preview drawn in a Chrome, Edge or Chromium on this machine (without one, the design is written and `previewsFailed` says why), (pulled items to their own path, new ones under `designs/`, `mockups/` or `plans/`), for the user to commit with the code. If a file changed since you pulled it, nothing is written and the interview stays running. Merge the saved `ours`, `theirs` and `base` versions, run `kim design rebase <session> <artifact> --file <merged>`, tell the user what you merged (the canvas now compares with the repo's current version), and stop again.
 
+## Check the words before the user sees a mockup
+
+The words on a mockup are part of the design, and the user judges them with the rest. So every time you draw or change a mockup, and before you record it, send the library, add it to a review list or tell the user it is ready, check its wording:
+
+1. **Load the UI wording skill**: `ux-writing` (in `~/.claude/skills` or the repo's skills). Read the repo's own word list too where it has one (a glossary, `CONTEXT.md`, a product's words). If no such skill is installed here, say so to the user in your report, and check against the same four tests: each piece of text has a purpose, is short, sounds like a person talking, and is clear.
+2. **Read every word on screen**, in every state the mockup has: titles, labels, buttons, links, menu items, hints, empty states, errors and other messages, and the sample data and sample customer pages. `kim record`'s sheets show the states a flow reaches.
+3. **Fix what it finds** in the mockup. Watch for text that describes the design instead of talking to the person using it. "Something else, not on the list" spells out the list's logic; "Something else" is what a person would say.
+4. **Write the check down**: `kim words .kim/mockups/<page>.html --note "<what you changed, in a line>"` (say so when it found nothing to change). It is kept in `.kim/words`, in git with the mockup, for the file as it is now: any later edit makes it stale, and you check and write it down again.
+5. **Then record**, or record again, and say in your report that the words were checked and what you changed.
+
+This is a gate. `kim record` refuses a mockup whose check is missing or stale, and so does the user's TV review list (`tv review add`); a mockup shown on the TV without one is reported to the user as unchecked. Recordings already made keep playing. Never write a check down without doing it. For a change that touched no words (a layout or script fix, a recording made again), say that instead: `kim words <page> --unchanged "<why no words changed>"`. It carries the check over and is written down as a skip.
+
 ## Recordings of a flow
 
 The user often reviews from somewhere they can watch but not click: a TV across the room, a phone on a call. So **whenever you ask them to review a UI flow** (a click-through, or any mockup where the point is what happens when you press things), have recordings ready before you say it is ready. A recording is a short video of one flow, with the pointer drawn in, that plays on a loop. It belongs to its mockup and stays with it in `.kim/recordings`. A still screen needs none.
 
 - **Make three or four**, one per thing the user has to judge, each 10 to 25 seconds: the main path first, then the cases that were in question. Use believable data, and end on the result (the class on the calendar, not the Save button).
 - **Name each by what the user would call it**, in a few plain words ("Add a class at two times"), and describe it in one sentence. They ask for one aloud, by name, so give no two names that sound alike, and don't number them.
+- **Check the words first** (the section above): a recording of text you then change has to be made again.
 - **Write the steps and record**, inside the repo:
 
   ```sh

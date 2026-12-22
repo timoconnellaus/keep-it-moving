@@ -182,6 +182,18 @@ test("a project's library", async ({ page }) => {
   });
 
   await test.step("a mockup's recordings play on a loop", async () => {
+    // Its words are checked first, and written down: record refuses it otherwise.
+    execFileSync(
+      "node",
+      [
+        CLI,
+        "words",
+        ".kim/mockups/gym/waitlist.html",
+        "--note",
+        "Read every word; nothing to change",
+      ],
+      { env: kimEnv(), cwd: repo, encoding: "utf8" },
+    );
     const recorded = JSON.parse(
       execFileSync(
         "node",

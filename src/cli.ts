@@ -41,6 +41,12 @@ import {
   pageMeta,
 } from "./shared/library.js";
 import { FlowSchema, type Flow } from "./shared/recordings.js";
+import {
+  saveWordsCheck,
+  wordsPath,
+  wordsRefusal,
+  wordsState,
+} from "./wording.js";
 import envPaths from "env-paths";
 import { checkbox } from "./checkbox.js";
 import { normalizeRemote, projectName } from "./shared/remote.js";
@@ -223,6 +229,10 @@ async function main(args: string[]): Promise<void> {
     );
   if (group === "record")
     return recordCommand(
+      [action, ...rest].filter((value): value is string => Boolean(value)),
+    );
+  if (group === "words")
+    return wordsCommand(
       [action, ...rest].filter((value): value is string => Boolean(value)),
     );
   if (group === "stage") return stageCommand(action, rest);
@@ -1192,6 +1202,9 @@ async function recordCommand(args: string[]) {
   }
 
   const mockup = mockupAt(named!);
+  // A gate, not a reminder: the user judges the words with the rest, so they are checked first.
+  const words = wordsState(root, mockup).state;
+  if (words !== "checked") throw new Error(wordsRefusal(mockup, words));
   const video = flag(args, "--video");
   if (video) {
     if (!flag(args, "--name") || !flag(args, "--description"))
@@ -1326,6 +1339,49 @@ async function recordCommand(args: string[]) {
     ...(failed.length ? { failed } : {}),
   });
   if (failed.length) process.exitCode = 1;
+}
+
+/**
+ * `kim words`: write down that a mockup's wording was checked, for the file
+ * as it is now. `kim record` and the TV's review list refuse one without it.
+ */
+function wordsCommand(args: string[]) {
+  const root = repoRoot(process.cwd());
+  if (!root)
+    throw new Error("Run `kim words` inside the repo the mockup is in");
+  const named = positionals(args)[0];
+  if (!named)
+    throw new Error(
+      'Name the mockup: kim words .kim/mockups/<page>.html --note "<what you changed>"',
+    );
+  const mockup = kimPath(root, process.cwd(), named).slice(KIM_DIR.length + 1);
+  if (
+    !mockup.startsWith("mockups/") ||
+    !isPage(mockup) ||
+    !existsSync(join(root, KIM_DIR, mockup))
+  )
+    throw new Error(`${named} isn't a page in ${KIM_DIR}/mockups`);
+  const note = flag(args, "--note")?.trim();
+  const unchanged = flag(args, "--unchanged")?.trim();
+  if (note && unchanged)
+    throw new Error(
+      "Give --note after a check, or --unchanged without one, not both",
+    );
+  if (args.includes("--note") && !note)
+    throw new Error(
+      "--note needs a line saying what the check changed, or that it found nothing",
+    );
+  if (args.includes("--unchanged") && !unchanged)
+    throw new Error("--unchanged needs a line saying why no words changed");
+  if (note || unchanged)
+    saveWordsCheck(root, mockup, (note ?? unchanged)!, !note);
+  const { state, last } = wordsState(root, mockup);
+  output({
+    mockup: `${KIM_DIR}/${mockup}`,
+    wording: state,
+    ...(last ? { last } : {}),
+    file: `${KIM_DIR}/${wordsPath(mockup)}`,
+  });
 }
 
 const libraryApi = (path: string, body: unknown) =>
@@ -4371,7 +4427,12 @@ The repo's .kim/ folder (designs, mockups, design system, plans; run these insid
       {"drag":T,"to":T | "by":[x,y]} {"wait":ms|T}; T is the words on it or "css:<selector>"; any step takes "nth", "in":T, "pause":ms
     without --json it records again what changed (--again: all). Each has a \`sheet\`, a picture of every step: look at it
   record <mockup.html> --video <file> --name <N> --description <D>   add a video made elsewhere, such as Playwright's
+    it refuses a mockup whose words weren't checked as it is now, and says how (\`kim words\`)
   record list [<mockup.html>]   every mockup's recordings; \`stale\` ones show an older mockup
+  words <mockup.html> --note <what you changed>   write down that every word on it was checked with the ux-writing skill,
+    for the file as it is now; any later edit makes it stale. Kept in .kim/words, in git with the mockup
+  words <mockup.html> --unchanged <why>   for a change that touched no words (a layout or script fix): carried over, and written down
+  words <mockup.html>   where its check stands: checked, stale or never
   design list   what .kim/ holds, to pull what the conversation needs
   design pull <session> <.kim/ file>… [--keep] [--show] [--title T]   a copy, compared with the repo as it changes
   design keep|drop <session> <artifact>   write it to .kim/ when the interview stops, or not (a badge shows it)

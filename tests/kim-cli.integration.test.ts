@@ -390,6 +390,7 @@ describe("the CLI package", () => {
       "package/dist/shared/workspace.js",
       "package/dist/skill.js",
       "package/dist/update.js",
+      "package/dist/wording.js",
       "package/package.json",
       "package/skills/interviewer/SKILL.md",
       "package/skills/live-review/SKILL.md",
