@@ -75,6 +75,7 @@ export function Workspace({
   initial,
   fit,
   onComment,
+  onViewing,
 }: {
   token: string;
   session: SessionView;
@@ -86,6 +87,7 @@ export function Workspace({
   initial: string[];
   fit: FitRequest | null;
   onComment(pin: PlacedPin): void;
+  onViewing?: ((id: string | null) => void) | undefined;
 }) {
   // The design system is loaded for the mockups that use it, but only
   // shown once the interview changes it (or makes one).
@@ -185,6 +187,7 @@ export function Workspace({
             initial={initial}
             fit={fit}
             onComment={onComment}
+            onViewing={onViewing}
           />
         ) : tab === "diagrams" ? (
           shown && (

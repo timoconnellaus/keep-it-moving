@@ -1035,6 +1035,30 @@ describe("questionnaire UI seam", () => {
       await screen.findByRole("dialog", { name: "Preview of Layout B" });
     });
 
+    it("marks the answer whose design is in view, apart from the one picked", async () => {
+      serve(layoutQuestion(workspace()));
+      const { container } = render(<App />);
+      await vi.waitFor(() => expect(frame("Layout B")).toBeDefined());
+      const viewing = () =>
+        [...container.querySelectorAll(".choice-card.viewing")].map(
+          (card) => card.querySelector(".choice-card-label")?.textContent,
+        );
+      expect(viewing()).toEqual([]);
+      fireEvent.click(
+        screen.getByRole("button", { name: "View Board on the canvas" }),
+      );
+      await vi.waitFor(() => expect(viewing()).toEqual(["Board"]));
+      expect(frame("Layout B")).toHaveClass("selected");
+      // Picking is its own mark: Sidebar is picked, Board is still in view.
+      fireEvent.click(screen.getByRole("button", { name: /^Sidebar/ }));
+      expect(viewing()).toEqual(["Board"]);
+      // A preview is what's in view.
+      fireEvent.click(
+        frame("Layout A")!.querySelector('[aria-label="Preview Layout A"]')!,
+      );
+      await vi.waitFor(() => expect(viewing()).toEqual(["SidebarRecommended"]));
+    });
+
     it("ignores Esc from a window that isn't one of its frames", async () => {
       serve(layoutQuestion(workspace()));
       render(<App />);
