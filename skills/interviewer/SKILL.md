@@ -1,6 +1,6 @@
 ---
 name: interviewer
-description: Conduct a persistent browser-based interview and live planning session with adaptive questions, recommended defaults, a living plan document, diagrams, and mockups, through the Keep it moving CLI (`kim`). Use when gathering structured requirements or decisions from the user, working out a plan with them, or when they ask to be interviewed or grilled ("interview me about…", "grill me about…"). Also read it before giving the user a mockup or click-through of a UI flow to review, in an interview or not: it says how to check its wording first and how to record the flow (`kim record`).
+description: Conduct a persistent browser-based interview and live planning session with adaptive questions, recommended defaults, a living plan document, diagrams, and mockups, through the Keep it moving CLI (`kim`). Use when gathering structured requirements or decisions from the user, working out a plan with them, or when they ask to be interviewed or grilled ("interview me about…", "grill me about…"). Also read it before giving the user a mockup or click-through of a UI flow to review, in an interview or not: it says how to check its wording, and compare it with the project's design rules and corrections, first, and how to record the flow (`kim record`).
 ---
 
 # Interviewer
@@ -173,13 +173,38 @@ The words on a mockup are part of the design, and the user judges them with the 
 
 This is a gate. `kim record` refuses a mockup whose check is missing or stale, and so does the user's TV review list (`tv review add`); a mockup shown on the TV without one is reported to the user as unchecked. Recordings already made keep playing. Never write a check down without doing it. For a change that touched no words (a layout or script fix, a recording made again), say that instead: `kim words <page> --unchanged "<why no words changed>"`. It carries the check over and is written down as a skip.
 
+## Compare with the project's design rules and corrections
+
+A project can keep what the user has already settled in `.kim/design-rules`: `rules.md`, and `corrections/`, a file for each thing they corrected on a mockup. In one that does, **read both before you draw** (`kim corrections` lists them, from the default branch as it is now, so a branch cut earlier still sees new ones), and compare every new or redrawn mockup with all of them, whichever product or agent they came from. `kim compare` says "not needed" in a project without them, and you skip this section.
+
+1. **See what needs an answer**: `kim compare .kim/mockups/<page>.html` prints each rule and correction still missing one, with its key.
+2. **Look at the mockup against each**, in every state it has, and fix what it misses. A correction the user already gave, missing again, is the one thing they shouldn't have to say twice.
+3. **Write down what you found**, an answer of its own for each: `{"met": "<what on the screen meets it>"}`, `{"not for this": "<why it doesn't apply here>"}` or `{"departs": "<why>"}`.
+
+   ```sh
+   kim compare .kim/mockups/<page>.html --json - <<'EOF'
+   {
+     "rule-1": { "met": "Read all 34 entries; the add button and consent question follow the ones they touch" },
+     "2026-12-22-first-name-and-last-name": { "not for this": "The calendar shows classes only, and asks for no names" }
+   }
+   EOF
+   ```
+
+   Answers that are missing, a few words long or the same for everything are refused. It is kept in `.kim/compared`, in git with the mockup. An edit makes it stale; a correction added later needs only its own answer. For an edit that touched nothing on the list, say that instead: `kim compare <page> --unchanged "<why>"`.
+
+4. **Tell the user what it departs from**, and why, before you show it.
+
+This is a gate too. In a project with the list, `kim record` refuses a mockup that hasn't been compared as it is now, and the user's TV neither lists nor shows it.
+
+**When the user corrects a mockup**, add it the same day, written as what holds for every design and not only this one: `kim correction add --product <product|every> --wrong "<what was wrong>" --lesson "<what holds from now on>"`. Say if it takes the place of an earlier one (`--replaces`) or had been asked for before and got lost (`--lost-once`). Keep names, quotes and anything private out when the repo is public. When its status changes: `kim correction set <id> --status done --where "<the mockup or code>"`. Commit it and get it onto the default branch that day, on its own if need be: other agents see it only from there.
+
 ## Recordings of a flow
 
 The user often reviews from somewhere they can watch but not click: a TV across the room, a phone on a call. So **whenever you ask them to review a UI flow** (a click-through, or any mockup where the point is what happens when you press things), have recordings ready before you say it is ready. A recording is a short video of one flow, with the pointer drawn in, that plays on a loop. It belongs to its mockup and stays with it in `.kim/recordings`. A still screen needs none.
 
 - **Make three or four**, one per thing the user has to judge, each 10 to 25 seconds: the main path first, then the cases that were in question. Use believable data, and end on the result (the class on the calendar, not the Save button).
 - **Name each by what the user would call it**, in a few plain words ("Add a class at two times"), and describe it in one sentence. They ask for one aloud, by name, so give no two names that sound alike, and don't number them.
-- **Check the words first** (the section above): a recording of text you then change has to be made again.
+- **Check the words first, then the design rules and corrections** (the two sections above): a recording of something you then change has to be made again.
 - **Write the steps and record**, inside the repo:
 
   ```sh

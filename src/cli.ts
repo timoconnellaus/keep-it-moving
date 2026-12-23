@@ -42,6 +42,18 @@ import {
 } from "./shared/library.js";
 import { FlowSchema, type Flow } from "./shared/recordings.js";
 import {
+  addCorrection,
+  comparedPath,
+  comparedState,
+  comparisonRefusal,
+  CorrectionSchema,
+  designList,
+  saveComparison,
+  setCorrection,
+  STATUSES,
+  type Correction,
+} from "./compared.js";
+import {
   saveWordsCheck,
   wordsPath,
   wordsRefusal,
@@ -233,6 +245,14 @@ async function main(args: string[]): Promise<void> {
     );
   if (group === "words")
     return wordsCommand(
+      [action, ...rest].filter((value): value is string => Boolean(value)),
+    );
+  if (group === "compare")
+    return compareCommand(
+      [action, ...rest].filter((value): value is string => Boolean(value)),
+    );
+  if (group === "corrections" || group === "correction")
+    return correctionsCommand(
       [action, ...rest].filter((value): value is string => Boolean(value)),
     );
   if (group === "stage") return stageCommand(action, rest);
@@ -1205,6 +1225,9 @@ async function recordCommand(args: string[]) {
   // A gate, not a reminder: the user judges the words with the rest, so they are checked first.
   const words = wordsState(root, mockup).state;
   if (words !== "checked") throw new Error(wordsRefusal(mockup, words));
+  // The same for the project's design rules and corrections, where it has them.
+  const held = comparisonRefusal(root, mockup);
+  if (held) throw new Error(held);
   const video = flag(args, "--video");
   if (video) {
     if (!flag(args, "--name") || !flag(args, "--description"))
@@ -1341,19 +1364,12 @@ async function recordCommand(args: string[]) {
   if (failed.length) process.exitCode = 1;
 }
 
-/**
- * `kim words`: write down that a mockup's wording was checked, for the file
- * as it is now. `kim record` and the TV's review list refuse one without it.
- */
-function wordsCommand(args: string[]) {
+/** The mockup a command names, which has to be a page in this repo's .kim/mockups. */
+function namedMockup(args: string[], usage: string) {
   const root = repoRoot(process.cwd());
-  if (!root)
-    throw new Error("Run `kim words` inside the repo the mockup is in");
+  if (!root) throw new Error("Run this inside the repo the mockup is in");
   const named = positionals(args)[0];
-  if (!named)
-    throw new Error(
-      'Name the mockup: kim words .kim/mockups/<page>.html --note "<what you changed>"',
-    );
+  if (!named) throw new Error(`Name the mockup: ${usage}`);
   const mockup = kimPath(root, process.cwd(), named).slice(KIM_DIR.length + 1);
   if (
     !mockup.startsWith("mockups/") ||
@@ -1361,6 +1377,18 @@ function wordsCommand(args: string[]) {
     !existsSync(join(root, KIM_DIR, mockup))
   )
     throw new Error(`${named} isn't a page in ${KIM_DIR}/mockups`);
+  return { root, mockup };
+}
+
+/**
+ * `kim words`: write down that a mockup's wording was checked, for the file
+ * as it is now. `kim record` and the TV's review list refuse one without it.
+ */
+function wordsCommand(args: string[]) {
+  const { root, mockup } = namedMockup(
+    args,
+    'kim words .kim/mockups/<page>.html --note "<what you changed>"',
+  );
   const note = flag(args, "--note")?.trim();
   const unchanged = flag(args, "--unchanged")?.trim();
   if (note && unchanged)
@@ -1381,6 +1409,138 @@ function wordsCommand(args: string[]) {
     wording: state,
     ...(last ? { last } : {}),
     file: `${KIM_DIR}/${wordsPath(mockup)}`,
+  });
+}
+
+/**
+ * `kim compare`: write down how a mockup stands against each of the project's
+ * design rules and corrections. `kim record` and the TV hold back one without it.
+ */
+function compareCommand(args: string[]) {
+  const { root, mockup } = namedMockup(
+    args,
+    "kim compare .kim/mockups/<page>.html",
+  );
+  const page = `${KIM_DIR}/${mockup}`;
+  const { list, error } = designList(root);
+  if (error !== undefined)
+    throw new Error(
+      `This project's design rules and corrections can't be read: ${error}`,
+    );
+  if (!list)
+    return output({
+      mockup: page,
+      comparison: "not needed: this project has no design rules",
+    });
+  const json = flag(args, "--json");
+  const unchanged = flag(args, "--unchanged")?.trim();
+  if (args.includes("--json") && !json)
+    throw new Error("--json needs a file of answers, or - to read them");
+  if (args.includes("--unchanged") && !unchanged)
+    throw new Error(
+      "--unchanged needs a line saying why the change touched nothing on the list",
+    );
+  const standing =
+    json || unchanged
+      ? saveComparison(
+          root,
+          mockup,
+          list,
+          json
+            ? JSON.parse(readFileSync(json === "-" ? 0 : json, "utf8"))
+            : undefined,
+          unchanged,
+        )
+      : comparedState(root, mockup, list);
+  const { state, missing, answers, departs } = standing;
+  output({
+    mockup: page,
+    comparison: state,
+    file: `${KIM_DIR}/${comparedPath(mockup)}`,
+    ...(list.notFetched
+      ? {
+          note: "The default branch couldn't be fetched, so this is its list as last seen here.",
+        }
+      : {}),
+    ...(departs.length
+      ? { departs, tellTheUser: "Say what it departs from before showing it." }
+      : {}),
+    ...(missing.length
+      ? {
+          how: `Look at the mockup in every state against each entry, fix what it misses, then write down what you found: kim compare ${page} --json - with {"<key>": {"met": "<what on the screen meets it>"} | {"not for this": "<why it doesn't apply>"} | {"departs": "<why>"}, …}. Each needs its own answer.`,
+          toAnswer: missing.map(({ key, ask }) => ({
+            key,
+            ask,
+            ...(answers[key]
+              ? { before: { [answers[key].is]: answers[key].how } }
+              : {}),
+          })),
+        }
+      : {}),
+  });
+}
+
+/** `kim corrections`: the project's list of what the user corrected on its mockups. */
+function correctionsCommand(args: string[]) {
+  const [did = "list", id] = positionals(args);
+  // For the TV's server and its `tv` command, which can't work the list out from a copy.
+  const forTv = flag(args, "--for-tv");
+  if (forTv) {
+    const { list, error } = designList(resolve(forTv));
+    return output(error === undefined ? { list } : { error });
+  }
+  const root = repoRoot(process.cwd());
+  if (!root) throw new Error("Run this inside the project's repo");
+  const status = flag(args, "--status")?.replace(/-/g, " ");
+  if (status && !STATUSES.some((each) => each === status))
+    throw new Error(`--status is one of: ${STATUSES.join(", ")}`);
+  const given: Partial<Correction> = {};
+  for (const field of [
+    "given",
+    "product",
+    "wrong",
+    "lesson",
+    "where",
+    "replaces",
+  ] as const) {
+    const value = flag(args, `--${field}`);
+    if (value) given[field] = value;
+  }
+  if (status) given.status = status as Correction["status"];
+  if (args.includes("--lost-once")) given.lostOnce = true;
+  const next =
+    "Commit this and merge it to the default branch today, on its own if need be: until then other checkouts don't see it.";
+  if (did === "add") {
+    const now = new Date();
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const read = CorrectionSchema.safeParse({
+      given: today,
+      status: "open",
+      ...given,
+    });
+    if (!read.success)
+      throw new Error(
+        `kim correction add --product <product|every> --wrong "<what was wrong>" --lesson "<what holds for every design>": ${read.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`,
+      );
+    return output({ added: addCorrection(root, read.data), next });
+  }
+  if (did === "set") {
+    if (!id)
+      throw new Error("Say which: kim correction set <id> --status done");
+    if (!Object.keys(given).length)
+      throw new Error("Say what to change, such as --status done");
+    return output({ id, ...setCorrection(root, id, given), next });
+  }
+  if (did !== "list") throw new Error("kim corrections, add or set");
+  const read = designList(root);
+  if (read.error !== undefined) throw new Error(read.error);
+  if (!read.list) return output({ corrections: [] });
+  output({
+    corrections: [...read.corrections]
+      .map(([key, each]) => ({ id: key, ...each }))
+      .filter((each) => !status || each.status === status)
+      .sort((a, b) => a.given.localeCompare(b.given)),
   });
 }
 
@@ -4301,6 +4461,7 @@ const BOOLEAN_FLAGS = new Set([
   "--register",
   "--remove",
   "--again",
+  "--lost-once",
 ]);
 
 // A session token's shape. Tokens issued before they stopped starting with "-"
@@ -4433,6 +4594,15 @@ The repo's .kim/ folder (designs, mockups, design system, plans; run these insid
     for the file as it is now; any later edit makes it stale. Kept in .kim/words, in git with the mockup
   words <mockup.html> --unchanged <why>   for a change that touched no words (a layout or script fix): carried over, and written down
   words <mockup.html>   where its check stands: checked, stale or never
+  compare <mockup.html>   where it stands against the project's design rules and corrections (.kim/design-rules), and what still
+    needs an answer. In a project that has them, record and the TV hold back a mockup until every one is answered
+  compare <mockup.html> --json <answers|->   write down what you found: {"<key>": {"met"|"not for this"|"departs": "<how or why>"}, …}.
+    An edit makes it stale; a correction added later needs only its own answer. Kept in .kim/compared, in git with the mockup
+  compare <mockup.html> --unchanged <why>   for an edit that touched nothing on the list: the answers are carried over, and that is written down
+  corrections [--status done|open|not-checked]   what the user corrected on mockups, on the default branch and in this checkout
+  correction add --product <P|every> --wrong <what was wrong> --lesson <what holds for every design>
+    [--status S] [--where <what it rests on>] [--replaces <what>] [--given "YYYY-MM-DD HH:MM"] [--lost-once]
+  correction set <id> [--status S] [--where …]   the same fields
   design list   what .kim/ holds, to pull what the conversation needs
   design pull <session> <.kim/ file>… [--keep] [--show] [--title T]   a copy, compared with the repo as it changes
   design keep|drop <session> <artifact>   write it to .kim/ when the interview stops, or not (a badge shows it)
