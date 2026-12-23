@@ -1422,7 +1422,8 @@ function compareCommand(args: string[]) {
     "kim compare .kim/mockups/<page>.html",
   );
   const page = `${KIM_DIR}/${mockup}`;
-  const { list, error } = designList(root);
+  const listed = designList(root);
+  const { list, error } = listed;
   if (error !== undefined)
     throw new Error(
       `This project's design rules and corrections can't be read: ${error}`,
@@ -1431,6 +1432,11 @@ function compareCommand(args: string[]) {
     return output({
       mockup: page,
       comparison: "not needed: this project has no design rules",
+      ...(listed.notFetched
+        ? {
+            note: "The default branch couldn't be fetched, so this is as last seen here.",
+          }
+        : {}),
     });
   const json = flag(args, "--json");
   const unchanged = flag(args, "--unchanged")?.trim();
@@ -1470,7 +1476,7 @@ function compareCommand(args: string[]) {
           how: `Look at the mockup in every state against each entry, fix what it misses, then write down what you found: kim compare ${page} --json - with {"<key>": {"met": "<what on the screen meets it>"} | {"not for this": "<why it doesn't apply>"} | {"departs": "<why>"}, …}. Each needs its own answer.`,
           toAnswer: missing.map(({ key, ask }) => ({
             key,
-            ask,
+            ask: listed.rules.get(key) ?? ask,
             ...(answers[key]
               ? { before: { [answers[key].is]: answers[key].how } }
               : {}),
@@ -1486,7 +1492,11 @@ function correctionsCommand(args: string[]) {
   // For the TV's server and its `tv` command, which can't work the list out from a copy.
   const forTv = flag(args, "--for-tv");
   if (forTv) {
-    const { list, error } = designList(resolve(forTv));
+    if (!existsSync(forTv))
+      return output({ error: `${forTv} isn't on this Mac` });
+    const { list, error } = designList(
+      repoRoot(resolve(forTv)) ?? resolve(forTv),
+    );
     return output(error === undefined ? { list } : { error });
   }
   const root = repoRoot(process.cwd());
@@ -1506,6 +1516,8 @@ function correctionsCommand(args: string[]) {
     const value = flag(args, `--${field}`);
     if (value) given[field] = value;
   }
+  const coveredBy = flag(args, "--covered-by");
+  if (coveredBy) given.coveredBy = coveredBy;
   if (status) given.status = status as Correction["status"];
   if (args.includes("--lost-once")) given.lostOnce = true;
   const next =
@@ -1537,6 +1549,7 @@ function correctionsCommand(args: string[]) {
   if (read.error !== undefined) throw new Error(read.error);
   if (!read.list) return output({ corrections: [] });
   output({
+    rules: [...read.rules.values()],
     corrections: [...read.corrections]
       .map(([key, each]) => ({ id: key, ...each }))
       .filter((each) => !status || each.status === status)

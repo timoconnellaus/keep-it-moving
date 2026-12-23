@@ -134,6 +134,26 @@ describe("a mockup's comparison", { timeout: 30_000 }, () => {
         all("The mockup meets this one in full"),
       ),
     ).toThrow("one answer given for all of them");
+    // Naming the entry makes an answer no more its own.
+    expect(() =>
+      saveComparison(
+        root,
+        MOCKUP,
+        list,
+        Object.fromEntries(
+          Object.keys(ANSWERS).map((key) => [
+            key,
+            { met: `Yes the mockup meets ${key.replace("-", " ")}` },
+          ]),
+        ),
+      ),
+    ).toThrow("one answer given for all of them");
+    expect(() =>
+      saveComparison(root, MOCKUP, list, {
+        ...ANSWERS,
+        consent: { "not for this": "Does not apply to this mockup" },
+      }),
+    ).toThrow("doesn't say why it doesn't apply");
     expect(() =>
       saveComparison(root, MOCKUP, list, {
         ...ANSWERS,
@@ -229,7 +249,7 @@ describe("a mockup's comparison", { timeout: 30_000 }, () => {
     const broken = project();
     write(broken, ".kim/design-rules/corrections/bad.json", "{");
     expect(comparisonRefusal(broken, MOCKUP)).toMatch(
-      /held back.*can't be read \(corrections\/bad\.json isn't JSON\)/,
+      /held back.*can't be read \(in this checkout: corrections\/bad\.json isn't JSON\)/,
     );
   });
 });
@@ -254,7 +274,6 @@ describe("the list a branch is held to", { timeout: 30_000 }, () => {
 
   it("is the default branch's as it is now, for a branch cut before it existed", () => {
     const { origin, old } = clones();
-    git(old, "fetch", "-q");
     expect(existsSync(join(old, ".kim/design-rules"))).toBe(false);
     expect(entries(listOf(old))).toHaveLength(3);
     // One merged since is fetched, not missed.
@@ -271,6 +290,61 @@ describe("the list a branch is held to", { timeout: 30_000 }, () => {
       names: { "not for this": "There is no person's name on this page" },
     });
     expect(comparisonRefusal(old, MOCKUP)).toBeNull();
+  });
+
+  it("is found from a clone of one branch, and under the default branch's new name", () => {
+    const { origin, old } = clones();
+    git(old, "push", "-q", "origin", "old");
+    const one = temporary();
+    git(tmpdir(), "clone", "-q", "--single-branch", "-b", "old", origin, one);
+    expect(entries(listOf(one))).toHaveLength(3);
+    git(origin, "branch", "-m", "main", "trunk");
+    expect(entries(listOf(old))).toHaveLength(3);
+  });
+
+  it("drops the branch's own copy once the default branch has had it, however it got there", () => {
+    const { origin, old } = clones();
+    git(old, "pull", "-q", "origin", "main");
+    const id = addCorrection(old, { ...CORRECTION, lesson: "Mine alone" });
+    commit(old);
+    const file = `.kim/design-rules/corrections/${id}.json`;
+    write(origin, file, readFileSync(join(old, file), "utf8"));
+    commit(origin);
+    write(
+      origin,
+      file,
+      JSON.stringify({ ...CORRECTION, lesson: "Mine, reworded" }),
+    );
+    commit(origin);
+    const now = listOf(old);
+    expect(now.own).toEqual([]);
+    expect(entries(now).find((entry) => entry.key === id)?.ask).toBe(
+      "Mine, reworded",
+    );
+    rmSync(join(origin, file));
+    commit(origin);
+    expect(entries(listOf(old))).toHaveLength(3);
+  });
+
+  it("isn't held up by a mistake since fixed, and says whose copy has one", () => {
+    const { origin, old } = clones();
+    write(origin, ".kim/design-rules/corrections/bad.json", "{");
+    commit(origin);
+    git(old, "pull", "-q", "origin", "main");
+    expect(designList(old).error).toBe(
+      "on origin/main: corrections/bad.json isn't JSON",
+    );
+    write(
+      origin,
+      ".kim/design-rules/corrections/bad.json",
+      JSON.stringify({ ...CORRECTION, lesson: "Fixed" }),
+    );
+    commit(origin);
+    expect(designList(old).error).toBe(
+      "in this checkout: corrections/bad.json isn't JSON",
+    );
+    git(old, "pull", "-q", "origin", "main");
+    expect(entries(listOf(old))).toHaveLength(4);
   });
 
   it("adds what the branch adds, and takes the default branch's wording of what it is only behind on", () => {

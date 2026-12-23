@@ -71,10 +71,12 @@ export interface DesignList {
   notFetched?: true;
 }
 export type Listed =
-  | { list: null; error?: undefined }
+  | { list: null; notFetched?: true; error?: undefined }
   | {
       list: DesignList;
       corrections: Map<string, Correction>;
+      /** Each rule in full, by its key. */
+      rules: Map<string, string>;
       error?: undefined;
     }
   | { list?: undefined; error: string };
@@ -83,16 +85,22 @@ const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
 const versionOf = (text: string) =>
   sha256(Buffer.from(tidy(text))).slice(0, 12);
 
-/** The numbered rules in rules.md. Any other heading (such as Taste) is for reading, and isn't asked about. */
-export function parseRules(markdown: string): Entry[] {
+/** The numbered rules in rules.md, each in full. Any other heading (such as Taste) is for reading, and isn't asked about. */
+export function parseRules(markdown: string): (Entry & { text: string })[] {
+  if (/^(<{7}|>{7}) /m.test(markdown))
+    throw new Error("rules.md has a merge conflict in it");
   const rules = markdown.split(/^(?=## )/m).flatMap((section) => {
-    const head = /^## (\d+)\. (.+)$/m.exec(section.split("\n")[0]!);
+    const title = section.split("\n")[0]!;
+    const head = /^## (\d+)\. (.+)$/.exec(title);
+    if (!head && /^## \d/.test(title))
+      throw new Error(`rules.md: "${title}" needs a dot after its number`);
     return head
       ? [
           {
             key: `rule-${head[1]}`,
             ask: head[2]!.trim(),
             of: versionOf(section),
+            text: section.trim(),
           },
         ]
       : [];
@@ -105,36 +113,49 @@ export function parseRules(markdown: string): Entry[] {
 }
 
 interface Source {
-  rules: Entry[];
+  rules: ReturnType<typeof parseRules>;
   corrections: Map<string, Correction>;
 }
 type Files = Map<string, string>;
 
-/** The files of .kim/design-rules, by their path in it, read into rules and corrections. */
-function parse(files: Files): Source {
-  const rules = files.get("rules.md");
-  if (rules === undefined) throw new Error("rules.md is missing");
-  const corrections = new Map<string, Correction>();
-  for (const [path, text] of files) {
-    const id = /^corrections\/([^/]+)\.json$/.exec(path)?.[1];
-    if (!id) continue;
-    let read;
-    try {
-      read = CorrectionSchema.safeParse(JSON.parse(text));
-    } catch {
-      throw new Error(`${path} isn't JSON`);
-    }
-    if (!read.success)
-      throw new Error(
-        `${path}: ${read.error.issues.map((issue) => `${issue.path.join(".") || "it"}: ${issue.message}`).join("; ")}`,
-      );
-    corrections.set(id, read.data);
+const correctionId = (path: string) =>
+  /^corrections\/([^/]+)\.json$/.exec(path)?.[1];
+
+const issuesOf = (error: z.ZodError) =>
+  error.issues
+    .map((issue) => `${issue.path.join(".") || "it"}: ${issue.message}`)
+    .join("; ");
+
+function parseCorrection(path: string, text: string): Correction {
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`${path} isn't JSON`);
   }
-  return { rules: parseRules(rules), corrections };
+  const read = CorrectionSchema.safeParse(json);
+  if (!read.success) throw new Error(`${path}: ${issuesOf(read.error)}`);
+  return read.data;
+}
+
+/** The files of .kim/design-rules, by their path in it, read into rules and corrections. `at` says whose they are. */
+function parse(files: Files, at: string): Source {
+  try {
+    const rules = files.get("rules.md");
+    if (rules === undefined) throw new Error("rules.md is missing");
+    const corrections = new Map<string, Correction>();
+    for (const [path, text] of files) {
+      const id = correctionId(path);
+      if (id) corrections.set(id, parseCorrection(path, text));
+    }
+    return { rules: parseRules(rules), corrections };
+  } catch (error) {
+    throw new Error(`${at}: ${(error as Error).message}`);
+  }
 }
 
 const entriesOf = ({ rules, corrections }: Source): Entry[] => [
-  ...rules,
+  ...rules.map(({ key, ask, of }) => ({ key, ask, of })),
   ...[...corrections]
     .filter(([, each]) => !each.coveredBy)
     .sort(([a, x], [b, y]) =>
@@ -186,29 +207,85 @@ function defaultBranch(root: string): string | null {
   );
 }
 
-/** .kim/design-rules at a commit; empty when it has none. */
-function filesAt(root: string, commit: string): Files {
-  const folder = `${KIM_DIR}/${DESIGN_RULES}/`;
-  const files: Files = new Map();
-  const tree = git(root, ["ls-tree", "-r", "-z", commit, "--", folder]);
-  for (const line of tree.split("\0")) {
-    const at = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(line);
-    if (at) files.set(at[2]!.slice(folder.length), at[1]!);
-  }
-  if (!files.size) return files;
-  // All in one go: a git call a file would take seconds.
+const FOLDER = `${KIM_DIR}/${DESIGN_RULES}/`;
+
+/** Blobs' contents, in the order given. All in one go: a git call each would take seconds. */
+function blobs(root: string, ids: string[]): string[] {
+  if (!ids.length) return [];
   const out = Buffer.from(
-    git(root, ["cat-file", "--batch"], `${[...files.values()].join("\n")}\n`),
+    git(root, ["cat-file", "--batch"], `${ids.join("\n")}\n`),
   );
   let at = 0;
-  for (const path of files.keys()) {
+  return ids.map((id) => {
     const end = out.indexOf("\n", at);
     const size = Number(out.subarray(at, end).toString().split(" ")[2]);
-    if (!Number.isInteger(size)) throw new Error(`git couldn't read ${path}`);
-    files.set(path, out.subarray(end + 1, end + 1 + size).toString("utf8"));
+    if (!Number.isInteger(size)) throw new Error(`git couldn't read ${id}`);
     at = end + 1 + size + 1;
+    return out.subarray(end + 1, end + 1 + size).toString("utf8");
+  });
+}
+
+/** .kim/design-rules at a commit; empty when it has none. */
+function filesAt(root: string, commit: string): Files {
+  const tree = git(root, ["ls-tree", "-r", "-z", commit, "--", FOLDER]);
+  const found = tree.split("\0").flatMap((line) => {
+    const at = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(line);
+    return at ? [{ id: at[1]!, path: at[2]!.slice(FOLDER.length) }] : [];
+  });
+  const texts = blobs(
+    root,
+    found.map(({ id }) => id),
+  );
+  return new Map(found.map(({ path }, n) => [path, texts[n]!]));
+}
+
+/**
+ * Everything the default branch has ever said: each correction as it stood,
+ * and each wording of each rule. What a checkout has beyond this is its own;
+ * the rest it is only behind on, however it got there (a merge, a squash, a
+ * cherry-pick).
+ */
+function everOn(root: string, ref: string) {
+  const log = git(root, [
+    "log",
+    "-m",
+    "--raw",
+    "--no-abbrev",
+    "--no-renames",
+    "--format=",
+    ref,
+    "--",
+    FOLDER,
+  ]);
+  const seen = new Map<string, { id: string; path: string }>();
+  for (const line of log.split("\n")) {
+    const at = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w+\t(.+)$/.exec(line);
+    if (at && !/^0+$/.test(at[1]!))
+      seen.set(`${at[1]} ${at[2]}`, {
+        id: at[1]!,
+        path: at[2]!.slice(FOLDER.length),
+      });
   }
-  return files;
+  const versions = [...seen.values()];
+  const texts = blobs(
+    root,
+    versions.map(({ id }) => id),
+  );
+  const said = new Set<string>();
+  versions.forEach(({ path }, n) => {
+    // One that couldn't be read then says nothing now.
+    try {
+      const id = correctionId(path);
+      if (id)
+        said.add(`${id} ${JSON.stringify(parseCorrection(path, texts[n]!))}`);
+      else if (path === "rules.md")
+        for (const rule of parseRules(texts[n]!))
+          said.add(`${rule.key} ${rule.of}`);
+    } catch {
+      /* as above */
+    }
+  });
+  return said;
 }
 
 /** .kim/design-rules as it is in the checkout, uncommitted edits and all. */
@@ -226,6 +303,35 @@ function filesHere(root: string): Files {
 }
 
 /**
+ * Bring origin's default branch up to date here. Asked of origin itself: a
+ * checkout can be behind it, not have it (one branch cloned), or remember an
+ * old name for it. `fresh` is false when origin couldn't be asked.
+ */
+function latestDefault(root: string): { ref: string | null; fresh: boolean } {
+  if (!maybe(root, "remote", "get-url", "origin"))
+    return { ref: defaultBranch(root), fresh: true };
+  try {
+    const told = git(root, ["ls-remote", "--symref", "origin", "HEAD"]);
+    const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(told)?.[1];
+    const commit = /^([0-9a-f]{40,})\tHEAD$/m.exec(told)?.[1];
+    if (!branch || !commit) return { ref: defaultBranch(root), fresh: true };
+    const ref = `origin/${branch}`;
+    const full = `refs/remotes/${ref}`;
+    if (maybe(root, "rev-parse", "--verify", "-q", full) !== commit)
+      git(root, [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "origin",
+        `+refs/heads/${branch}:${full}`,
+      ]);
+    return { ref, fresh: true };
+  } catch {
+    return { ref: defaultBranch(root), fresh: false };
+  }
+}
+
+/**
  * The rules and corrections a mockup in this checkout is compared with: the
  * default branch's as it is now, so a branch cut before a correction (or
  * before the list itself) still meets it, with what this checkout adds or
@@ -233,54 +339,41 @@ function filesHere(root: string): Files {
  */
 export function designList(root: string): Listed {
   try {
-    let ref = defaultBranch(root);
+    const { ref, fresh } = latestDefault(root);
     const here = filesHere(root);
-    if (
-      !here.size &&
-      !(ref && git(root, ["ls-tree", ref, "--", `${KIM_DIR}/${DESIGN_RULES}`]))
-    )
-      return { list: null };
-    const remote = maybe(root, "remote", "get-url", "origin");
-    const fetched =
-      !ref || !remote || fetch(root, ref.replace(/^origin\//, ""));
-    ref = defaultBranch(root);
     const mainFiles: Files = ref ? filesAt(root, ref) : new Map();
-    const main = mainFiles.size ? parse(mainFiles) : null;
-    // What this checkout changed itself, not what it is merely behind on.
-    const own = here.size ? parse(here) : null;
-    const fork = ref && maybe(root, "merge-base", "HEAD", ref);
-    const forkFiles: Files = fork ? filesAt(root, fork) : new Map();
-    const base = forkFiles.size ? parse(forkFiles) : null;
-    const was = new Map(
-      (base ? entriesOf(base) : []).map((entry) => [entry.key, entry.of]),
-    );
-    const corrections = new Map(main?.corrections);
-    for (const [id, each] of own?.corrections ?? [])
-      if (JSON.stringify(each) !== JSON.stringify(base?.corrections.get(id)))
-        corrections.set(id, each);
+    const notFetched = fresh ? {} : { notFetched: true as const };
+    if (!here.size && !mainFiles.size) return { list: null, ...notFetched };
+    const main = mainFiles.size
+      ? parse(mainFiles, `on ${ref}`)
+      : { rules: [], corrections: new Map<string, Correction>() };
+    const own = here.size
+      ? parse(here, "in this checkout")
+      : { rules: [], corrections: new Map<string, Correction>() };
+    const said = ref && here.size ? everOn(root, ref) : new Set<string>();
+    own.rules = own.rules.filter((rule) => !said.has(`${rule.key} ${rule.of}`));
+    for (const [id, each] of own.corrections)
+      if (said.has(`${id} ${JSON.stringify(each)}`)) own.corrections.delete(id);
+    const mains = entriesOf(main);
+    const wording = new Map(mains.map((entry) => [entry.key, entry.of]));
+    const remote = maybe(root, "remote", "get-url", "origin");
     return {
       list: {
         remote: remote && normalizeRemote(remote),
         readAt: new Date().toISOString(),
-        main: main ? entriesOf(main) : [],
-        own: own
-          ? entriesOf(own).filter((entry) => was.get(entry.key) !== entry.of)
-          : [],
-        ...(fetched ? {} : { notFetched: true as const }),
+        main: mains,
+        own: entriesOf(own).filter(
+          (entry) => wording.get(entry.key) !== entry.of,
+        ),
+        ...notFetched,
       },
-      corrections,
+      corrections: new Map([...main.corrections, ...own.corrections]),
+      rules: new Map(
+        [...main.rules, ...own.rules].map(({ key, text }) => [key, text]),
+      ),
     };
   } catch (error) {
     return { error: (error as Error).message.split("\n")[0]! };
-  }
-}
-
-function fetch(root: string, branch: string): boolean {
-  try {
-    git(root, ["fetch", "--quiet", "--no-tags", "origin", branch]);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -379,29 +472,54 @@ const plain = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-/** Why a set of answers isn't a comparison: too thin to show anyone looked. */
+/** An answer without what only names the entry it is for: "Yes, meets rule 3" says as much as "yes, meets it". */
+const said = (key: string, how: string) =>
+  plain(
+    plain(how)
+      .replace(plain(key), "")
+      .replace(/\b(rule|\d+)\b/g, ""),
+  );
+const NOT_A_REASON =
+  /^(it |this |the )?(mockup |page |screen |one |entry )?(does not|doesn t|do not|is not|isn t|not) (apply|applicable|relevant|for)( (to|for|on|in|at|here|this|the|mockup|page|screen|one|all))*$/;
+
+/** Why a set of answers isn't a comparison: too thin to show anyone looked. `kept` are ones given before. */
 function thin(
   given: Map<string, { is: (typeof ANSWERS)[number]; how: string }>,
   all: Map<string, Entry>,
+  kept: Compared["answers"],
 ): string[] {
   const problems: string[] = [];
-  const said = new Map<string, string[]>();
+  const same = new Map<string, string[]>();
+  const count = (key: string, is: string, words: string) => {
+    const text = `${is === "not for this" ? "" : "met "}${words}`;
+    same.set(text, [...(same.get(text) ?? []), key]);
+  };
   for (const [key, { is, how }] of given) {
-    const words = plain(how);
-    if (words.split(" ").length < 5)
+    const words = said(key, how);
+    if (
+      plain(how).split(" ").length < 5 ||
+      words.split(" ").length < 3 ||
+      (is === "not for this" && NOT_A_REASON.test(words))
+    )
       problems.push(
         `${key}: "${how}" doesn't say ${is === "met" ? "how the mockup meets it: name what is on the screen" : is === "departs" ? "why it departs" : "why it doesn't apply to this mockup"}`,
       );
-    else if (words === plain(all.get(key)!.ask))
+    else if (plain(how) === plain(all.get(key)!.ask))
       problems.push(`${key}: that is the entry itself, not an answer to it`);
-    const same = `${is === "not for this" ? "" : "met "}${words}`;
-    said.set(same, [...(said.get(same) ?? []), key]);
+    count(key, is, words);
   }
-  for (const [text, keys] of said)
-    if (keys.length > (text.startsWith("met ") ? 1 : 5))
+  for (const [key, { is, how }] of Object.entries(kept))
+    if (!given.has(key) && all.has(key)) count(key, is, said(key, how));
+  for (const [text, keys] of same) {
+    // One reason can hold for a few entries ("it has no form"), never for most of a list.
+    const most = text.startsWith("met ")
+      ? 1
+      : Math.max(1, Math.min(5, Math.floor(all.size / 3)));
+    if (keys.length > most && keys.some((key) => given.has(key)))
       problems.push(
         `${keys.join(", ")}: one answer given for all of them; look at each and say what is true of it`,
       );
+  }
   return problems;
 }
 
@@ -438,7 +556,7 @@ export function saveComparison(
   const read = GivenSchema.safeParse(given ?? {});
   if (!read.success)
     throw new Error(
-      `Answers are {"<key>": {"met": "<how>"}, …}: ${read.error.issues.map((issue) => `${issue.path.join(".") || "it"}: ${issue.message}`).join("; ")}`,
+      `Answers are {"<key>": {"met": "<how>"}, …}: ${issuesOf(read.error)}`,
     );
   const answers = new Map(
     Object.entries(read.data).map(([key, each]) => {
@@ -448,15 +566,15 @@ export function saveComparison(
   );
   const unknown = [...answers.keys()].filter((key) => !all.has(key));
   if (unknown.length) throw new Error(`Not on the list: ${unknown.join(", ")}`);
-  const problems = thin(answers, all);
-  if (problems.length)
-    throw new Error(
-      `Not written down: a comparison says what was found for each entry.\n${problems.join("\n")}`,
-    );
   const before = compared(root, mockup);
   // An edited mockup is looked at afresh; the same one keeps the answers it has.
   const keep =
     unchanged || now.state === "new entries" || now.state === "compared";
+  const problems = thin(answers, all, keep ? before.answers : {});
+  if (problems.length)
+    throw new Error(
+      `Not written down: a comparison says what was found for each entry.\n${problems.join("\n")}`,
+    );
   const left = now.missing.filter(
     (entry) =>
       !answers.has(entry.key) &&
@@ -498,7 +616,7 @@ export function comparisonRefusal(root: string, mockup: string): string | null {
   if (error !== undefined)
     return [
       `${page} is held back: this project has a list of design rules and corrections, and it can't be read (${error}).`,
-      `Fix ${KIM_DIR}/${DESIGN_RULES}, then:`,
+      `Fix that copy of ${KIM_DIR}/${DESIGN_RULES}, then:`,
       `  kim compare ${page}`,
     ].join("\n");
   if (!list) return null;
@@ -543,14 +661,16 @@ export function setCorrection(
   change: Partial<Correction>,
 ): Correction {
   const file = join(root, CORRECTIONS_DIR, `${id}.json`);
-  if (!/^[\w-]+$/.test(id) || !existsSync(file))
+  if (!/^[^./\\][^/\\]*$/.test(id) || !existsSync(file))
     throw new Error(
       `No correction ${id} in this checkout: \`kim corrections\` lists them (one on the default branch only needs merging in first)`,
     );
-  const correction = CorrectionSchema.parse({
+  const read = CorrectionSchema.safeParse({
     ...JSON.parse(readFileSync(file, "utf8")),
     ...change,
   });
+  if (!read.success) throw new Error(issuesOf(read.error));
+  const correction = read.data;
   writeCorrection(root, id, correction);
   return correction;
 }

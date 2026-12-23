@@ -175,7 +175,7 @@ This is a gate. `kim record` refuses a mockup whose check is missing or stale, a
 
 ## Compare with the project's design rules and corrections
 
-A project can keep what the user has already settled in `.kim/design-rules`: `rules.md`, and `corrections/`, a file for each thing they corrected on a mockup. In one that does, **read both before you draw** (`kim corrections` lists them, from the default branch as it is now, so a branch cut earlier still sees new ones), and compare every new or redrawn mockup with all of them, whichever product or agent they came from. `kim compare` says "not needed" in a project without them, and you skip this section.
+A project can keep what the user has already settled in `.kim/design-rules`: `rules.md`, and `corrections/`, a file for each thing they corrected on a mockup. In one that does, **read both before you draw** (`kim corrections` prints both, from the default branch as it is now, so a branch cut earlier still sees new ones), and compare every new or redrawn mockup with all of them, whichever product or agent they came from. `kim compare` says "not needed" in a project without them, and you skip this section.
 
 1. **See what needs an answer**: `kim compare .kim/mockups/<page>.html` prints each rule and correction still missing one, with its key.
 2. **Look at the mockup against each**, in every state it has, and fix what it misses. A correction the user already gave, missing again, is the one thing they shouldn't have to say twice.
@@ -190,7 +190,7 @@ A project can keep what the user has already settled in `.kim/design-rules`: `ru
    EOF
    ```
 
-   Answers that are missing, a few words long or the same for everything are refused. It is kept in `.kim/compared`, in git with the mockup. An edit makes it stale; a correction added later needs only its own answer. For an edit that touched nothing on the list, say that instead: `kim compare <page> --unchanged "<why>"`.
+   Answers that are missing, a few words long, the same for several entries or only "doesn't apply" are refused. It is kept in `.kim/compared`, in git with the mockup. An edit makes it stale; a correction added later needs only its own answer. For an edit that touched nothing on the list, say that instead: `kim compare <page> --unchanged "<why>"`.
 
 4. **Tell the user what it departs from**, and why, before you show it.
 
