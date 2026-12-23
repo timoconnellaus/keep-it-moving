@@ -351,6 +351,7 @@ describe("the CLI package", () => {
       "package/build.json",
       "package/dist/checkbox.js",
       "package/dist/cli.js",
+      "package/dist/compared.js",
       "package/dist/design/align.js",
       "package/dist/design/api.js",
       "package/dist/design/dataModel.js",
