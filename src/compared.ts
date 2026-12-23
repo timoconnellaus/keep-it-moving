@@ -77,9 +77,10 @@ export type Listed =
       corrections: Map<string, Correction>;
       /** Each rule in full, by its key. */
       rules: Map<string, string>;
+      notFetched?: undefined;
       error?: undefined;
     }
-  | { list?: undefined; error: string };
+  | { list?: undefined; notFetched?: undefined; error: string };
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
 const versionOf = (text: string) =>
@@ -250,6 +251,7 @@ function everOn(root: string, ref: string) {
     "log",
     "-m",
     "--raw",
+    "-z",
     "--no-abbrev",
     "--no-renames",
     "--format=",
@@ -258,14 +260,14 @@ function everOn(root: string, ref: string) {
     FOLDER,
   ]);
   const seen = new Map<string, { id: string; path: string }>();
-  for (const line of log.split("\n")) {
-    const at = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w+\t(.+)$/.exec(line);
-    if (at && !/^0+$/.test(at[1]!))
-      seen.set(`${at[1]} ${at[2]}`, {
-        id: at[1]!,
-        path: at[2]!.slice(FOLDER.length),
+  for (const [, id, path] of log.matchAll(
+    /:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w+\0([^\0]+)\0/g,
+  ))
+    if (!/^0+$/.test(id!))
+      seen.set(`${id} ${path}`, {
+        id: id!,
+        path: path!.slice(FOLDER.length),
       });
-  }
   const versions = [...seen.values()];
   const texts = blobs(
     root,
@@ -276,9 +278,11 @@ function everOn(root: string, ref: string) {
     // One that couldn't be read then says nothing now.
     try {
       const id = correctionId(path);
-      if (id)
-        said.add(`${id} ${JSON.stringify(parseCorrection(path, texts[n]!))}`);
-      else if (path === "rules.md")
+      if (id) {
+        const correction = parseCorrection(path, texts[n]!);
+        said.add(`${id} ${versionOf(correction.lesson)}`);
+        said.add(`${id} ${JSON.stringify(correction)}`);
+      } else if (path === "rules.md")
         for (const rule of parseRules(texts[n]!))
           said.add(`${rule.key} ${rule.of}`);
     } catch {
@@ -351,25 +355,40 @@ export function designList(root: string): Listed {
       ? parse(here, "in this checkout")
       : { rules: [], corrections: new Map<string, Correction>() };
     const said = ref && here.size ? everOn(root, ref) : new Set<string>();
-    own.rules = own.rules.filter((rule) => !said.has(`${rule.key} ${rule.of}`));
-    for (const [id, each] of own.corrections)
-      if (said.has(`${id} ${JSON.stringify(each)}`)) own.corrections.delete(id);
     const mains = entriesOf(main);
-    const wording = new Map(mains.map((entry) => [entry.key, entry.of]));
+    // A shallow clone can't tell its own wording from an old one: the default branch's stands.
+    const shallow =
+      maybe(root, "rev-parse", "--is-shallow-repository") === "true";
+    const onMain = new Set(mains.map((entry) => entry.key));
+    const isOwn = ({ key, of }: Entry) =>
+      !said.has(`${key} ${of}`) && !(shallow && onMain.has(key));
+    const owns = entriesOf(own).filter(isOwn);
+    // Nothing left to ask: the list was taken off the default branch.
+    if (!mains.length && !owns.length) return { list: null, ...notFetched };
     const remote = maybe(root, "remote", "get-url", "origin");
     return {
       list: {
         remote: remote && normalizeRemote(remote),
         readAt: new Date().toISOString(),
         main: mains,
-        own: entriesOf(own).filter(
-          (entry) => wording.get(entry.key) !== entry.of,
-        ),
+        own: owns,
         ...notFetched,
       },
-      corrections: new Map([...main.corrections, ...own.corrections]),
+      // As they read now, a change of status here included.
+      corrections: new Map([
+        ...main.corrections,
+        ...[...own.corrections].filter(
+          ([id, each]) =>
+            isOwn({ key: id, ask: "", of: versionOf(each.lesson) }) ||
+            (each.lesson === main.corrections.get(id)?.lesson &&
+              !said.has(`${id} ${JSON.stringify(each)}`)),
+        ),
+      ]),
       rules: new Map(
-        [...main.rules, ...own.rules].map(({ key, text }) => [key, text]),
+        [...main.rules, ...own.rules.filter(isOwn)].map(({ key, text }) => [
+          key,
+          text,
+        ]),
       ),
     };
   } catch (error) {
@@ -472,13 +491,18 @@ const plain = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-/** An answer without what only names the entry it is for: "Yes, meets rule 3" says as much as "yes, meets it". */
-const said = (key: string, how: string) =>
-  plain(
-    plain(how)
-      .replace(plain(key), "")
-      .replace(/\b(rule|\d+)\b/g, ""),
-  );
+/** An answer without what only names or repeats the entry it is for: "Yes, meets rule 3" says as much as "yes, meets it". */
+const said = ({ key, ask }: Entry, how: string) => {
+  const number = /^rule-(\d+)$/.exec(key)?.[1];
+  let words = ` ${plain(how)} `;
+  for (const name of [
+    plain(ask),
+    plain(key),
+    ...(number ? ["rule", number] : []),
+  ])
+    words = words.replaceAll(` ${name} `, " ");
+  return plain(words);
+};
 const NOT_A_REASON =
   /^(it |this |the )?(mockup |page |screen |one |entry )?(does not|doesn t|do not|is not|isn t|not) (apply|applicable|relevant|for)( (to|for|on|in|at|here|this|the|mockup|page|screen|one|all))*$/;
 
@@ -495,8 +519,10 @@ function thin(
     same.set(text, [...(same.get(text) ?? []), key]);
   };
   for (const [key, { is, how }] of given) {
-    const words = said(key, how);
-    if (
+    const words = said(all.get(key)!, how);
+    if (plain(how) === plain(all.get(key)!.ask))
+      problems.push(`${key}: that is the entry itself, not an answer to it`);
+    else if (
       plain(how).split(" ").length < 5 ||
       words.split(" ").length < 3 ||
       (is === "not for this" && NOT_A_REASON.test(words))
@@ -504,12 +530,11 @@ function thin(
       problems.push(
         `${key}: "${how}" doesn't say ${is === "met" ? "how the mockup meets it: name what is on the screen" : is === "departs" ? "why it departs" : "why it doesn't apply to this mockup"}`,
       );
-    else if (plain(how) === plain(all.get(key)!.ask))
-      problems.push(`${key}: that is the entry itself, not an answer to it`);
     count(key, is, words);
   }
   for (const [key, { is, how }] of Object.entries(kept))
-    if (!given.has(key) && all.has(key)) count(key, is, said(key, how));
+    if (!given.has(key) && all.has(key))
+      count(key, is, said(all.get(key)!, how));
   for (const [text, keys] of same) {
     // One reason can hold for a few entries ("it has no form"), never for most of a list.
     const most = text.startsWith("met ")
@@ -612,7 +637,11 @@ export function saveComparison(
 /** What holds a mockup back, and how to clear it; null when nothing does. */
 export function comparisonRefusal(root: string, mockup: string): string | null {
   const page = `${KIM_DIR}/${mockup}`;
-  const { list, error } = designList(root);
+  const { list, error, notFetched } = designList(root);
+  if (notFetched)
+    process.stderr.write(
+      "The default branch couldn't be fetched: a list of design rules added there since isn't checked.\n",
+    );
   if (error !== undefined)
     return [
       `${page} is held back: this project has a list of design rules and corrections, and it can't be read (${error}).`,

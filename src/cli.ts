@@ -1494,10 +1494,14 @@ function correctionsCommand(args: string[]) {
   if (forTv) {
     if (!existsSync(forTv))
       return output({ error: `${forTv} isn't on this Mac` });
-    const { list, error } = designList(
+    const { list, error, notFetched } = designList(
       repoRoot(resolve(forTv)) ?? resolve(forTv),
     );
-    return output(error === undefined ? { list } : { error });
+    return output(
+      error === undefined
+        ? { list, ...(notFetched ? { notFetched } : {}) }
+        : { error },
+    );
   }
   const root = repoRoot(process.cwd());
   if (!root) throw new Error("Run this inside the project's repo");

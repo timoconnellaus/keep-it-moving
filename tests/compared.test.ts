@@ -151,6 +151,15 @@ describe("a mockup's comparison", { timeout: 30_000 }, () => {
     expect(() =>
       saveComparison(root, MOCKUP, list, {
         ...ANSWERS,
+        consent: { met: `Yes it meets this: ${CORRECTION.lesson}` },
+        "rule-2": {
+          met: "Yes it meets this: draw the whole job",
+        },
+      }),
+    ).toThrow("one answer given for all of them");
+    expect(() =>
+      saveComparison(root, MOCKUP, list, {
+        ...ANSWERS,
         consent: { "not for this": "Does not apply to this mockup" },
       }),
     ).toThrow("doesn't say why it doesn't apply");
@@ -324,6 +333,24 @@ describe("the list a branch is held to", { timeout: 30_000 }, () => {
     rmSync(join(origin, file));
     commit(origin);
     expect(entries(listOf(old))).toHaveLength(3);
+  });
+
+  it("keeps the default branch's wording when the branch changed only a status, whatever the id's letters", () => {
+    const { origin, old } = clones();
+    const id = addCorrection(origin, {
+      ...CORRECTION,
+      lesson: "Café names keep their accents",
+    });
+    commit(origin);
+    git(old, "pull", "-q", "origin", "main");
+    setCorrection(old, "consent", { status: "done" });
+    setCorrection(origin, "consent", { lesson: "Reworded" });
+    setCorrection(origin, id, { lesson: "Reworded too" });
+    commit(origin);
+    expect(listOf(old).own).toEqual([]);
+    rmSync(join(origin, ".kim/design-rules"), { recursive: true });
+    commit(origin);
+    expect(designList(old).list).toBeNull();
   });
 
   it("isn't held up by a mistake since fixed, and says whose copy has one", () => {
